@@ -52,6 +52,13 @@ test("review-5: his five by default, five companies, each priced; a verdict need
   // the shipped settings are fine with Carbon in review-5's five (his decision), and a bad five stops the service
   assert.equal(newModelsProblems(SHIPPED).join(" | "), "");
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: [FABLE, OPUS, LUNA, CARBON, MISTRAL].join(",") }).join(" | "), /review-5 takes five models from five different companies/);
+  // six models: refused as written, not cut to the first five (review-3 of Nov 28, part A)
+  assert.match(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: [...FIVE, KIMI].join(",") }).join(" | "), /review-5 takes five models from five different companies/);
+  assert.match(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: FIVE.slice(0, 4).join(",") }).join(" | "), /review-5 takes five/);
+  // naming review-5's own five (Astra and Carbon are new models) is taken like the default, even for the public with the
+  // new-model switch off; another new model named on review-5 is still checked
+  assert.deepEqual((await reviewCommitment("review-5", {}, FIVE)).models, FIVE);
+  await assert.rejects(reviewCommitment("review-5", {}, [FABLE, ASTRA, "google/gemini-4-neon", DEEPSEEK, MISTRAL]), /gemini-4-neon is a new model that isn't open yet/);
 });
 
 test("review-5's panel: five named models from five companies, the default, or rotate across five companies; four or six refused", async () => {

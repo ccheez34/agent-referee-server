@@ -155,7 +155,10 @@ export async function reviewCommitment(
   const picked = panel ? choosePanel(panel, REVIEW_SIZE[tier], drawPool, rand, allowed) : undefined;
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
   // gets the same answer. They're off for the public until NEW_MODELS_ENABLED; a team-allowance call may name one.
-  const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m)))];
+  // On review-5, its own five are its default by his decision (Astra and Carbon are new models), so naming one is taken as
+  // the default is: no open-switch or price check for those (found by the review-3 of Nov 28, part A). Other new models
+  // named on review-5 are checked as on every tier.
+  const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !r5.includes(m)))];
   if (news.length && !newModelsOpen(env) && caller.team !== true) throw new Error(newModelsNotOpen(news));
   // And each is taken only while its price is at or under the dearest model this request could take: the pool, without
   // the light models on a long input (a model the request can't name can't be the one that covers the new model's price).

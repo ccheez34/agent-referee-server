@@ -41,7 +41,9 @@ export function newModelsProblems(env: SettingsEnv): string[] {
   }
   // review-5's panel may hold a new model as its default: his decision of Nov 27 (Gemini 4 Carbon in the five; review.ts
   // DEFAULT_REVIEW_5_MODELS). Every other setting keeps the rule. Its five must still come from five companies.
-  const r5 = reviewModels("review-5", env);
+  // The setting as written, not reviewModels' first five: a six-model setting must stop the service, not be cut to five
+  // (found by the review-3 of Nov 28, part A).
+  const r5 = env.REVIEW_5_MODELS ? split(env.REVIEW_5_MODELS) : reviewModels("review-5", env);
   if (r5.length !== 5 || new Set(r5.map(companyOf)).size !== 5) out.push(`REVIEW_5_MODELS gives ${r5.join(", ")}: review-5 takes five models from five different companies.`);
   for (const [key, models] of Object.entries(defaultModelsBySetting(env)))
     for (const m of new Set(models)) if (key !== "REVIEW_5_MODELS" && news.includes(m)) out.push(`${key} gives ${m}, a new model (NEW_MODELS): a new model is never drawn and never a default. Change ${key}, or take ${m} out of NEW_MODELS once its trials are done.`);

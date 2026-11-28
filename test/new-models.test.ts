@@ -433,7 +433,7 @@ routeTest("new models: the routes list them (GET /reviewers and GET /judge), eac
   const r = await (await app.fetch(new Request("https://x/reviewers"), env, ctx)).json();
   assert.deepEqual(r.new_models, NEW);
   assert.equal(r.new_models_open, false, "shipped switched off");
-  assert.match(r.new_models_note, /While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment\./);
+  assert.match(r.new_models_note, /While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment \(on review-5, its own five are the exception/);
   assert.match(r.new_models_note, /On review and review-3 they're never drawn by "rotate" and never a default \(review-5 has its own default and "rotate" pool, which tiers\["review-5"\] gives\); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers/);
   assert.equal((await (await app.fetch(new Request("https://x/reviewers"), { ...env, ...OPEN }, ctx)).json()).new_models_open, true);
   for (const m of NEW) assert.ok(!r.model_pool.includes(m) && !r.opt_in_models.includes(m), `${m} in another list`);

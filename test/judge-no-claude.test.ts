@@ -667,6 +667,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // review-5's wording (Nov 28) changed four values and added one key, and nothing else (checked key by key):
   // tiers.review-5.open (false as shipped), its note (says not open yet), how_votes_combine, split and choosing_the_reviewers
   // now name review-5.
+  // The review-3 rounds of Nov 28 changed one value, new_models_note (review-5's own five are the exception to the
+  // open switch), and nothing else.
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).
