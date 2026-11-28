@@ -14,7 +14,7 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, missingReviewKey, reviewCommitment, type ReviewerCall, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier,
+  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, missingReviewKey, reviewCommitment, type ReviewerCall, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier,
 } from "./review.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
 import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
@@ -117,7 +117,8 @@ function prices(env: Env) {
 
 // Sealed review: one agent, one paid call, priced per review (not per seat).
 function reviewPrices(env: Env): Record<ReviewTier, string> {
-  return { review: env.PRICE_REVIEW || "$0.05", "review-3": env.PRICE_REVIEW_3 || "$0.20" };
+  // review-5: his price of Nov 27 until the price look (5.0, due Wed Dec 2).
+  return { review: env.PRICE_REVIEW || "$0.05", "review-3": env.PRICE_REVIEW_3 || "$0.20", "review-5": env.PRICE_REVIEW_5 || "$0.35" };
 }
 // Multi-part review: one price per route (x402 prices are fixed per route). Defaults set after the live cost test.
 function multiPrices(env: Env): Record<MultiTier, string> {
@@ -264,6 +265,7 @@ function getPaywall(env: Env): MiddlewareHandler {
       "/join/judge-3x3": route(p["judge-3x3"], judged(multiJudgeText(3)), undefined, multiJudgeOnForAll(env)),
       "/review": reviewRoute(rp.review, "Agent Referee sealed review — one AI reviewer checks your agent's output against its task and returns a verdict (pass, needs_changes, fail or cannot_assess), the problems it found and a signed receipt. One agent, one call; charged only if the review completes."),
       "/review-3": reviewRoute(rp["review-3"], "Agent Referee sealed review — three independent AI reviewers from three different companies check your agent's output in parallel, without seeing each other's verdicts; majority verdict, every vote in a signed receipt. One agent, one call; charged only if the review completes."),
+      "/review-5": reviewRoute(rp["review-5"], "Agent Referee sealed review — five independent AI reviewers from five different companies check your agent's output in parallel, without seeing each other's verdicts; a verdict needs 3 of the 5 votes, every vote in a signed receipt. One agent, one call; charged only if the review completes."),
       "/review-3x2": multiRoute(mp["review-3x2"], 2),
       "/review-3x3": multiRoute(mp["review-3x3"], 3),
       // Invite matches: the host pays for both seats here; the guest joins free with the invite token.
@@ -488,7 +490,8 @@ const paidRoute = async (c: any, next: any) => {
  * review, so a verified payment never meets a full pool. Any refusal here is before payment: nothing is charged.
  */
 async function reviewGuard(c: any, next: any) {
-  const tier: ReviewTier = routePath(c) === "/review-3" ? "review-3" : "review";
+  const path = routePath(c);
+  const tier: ReviewTier = path === "/review-5" ? "review-5" : path === "/review-3" ? "review-3" : "review";
   const team = c.get("team") as TeamCaller | undefined;
   const t0 = Date.now();
   if (await paidPausedNow(c.env)) return err(503, PAUSED_MSG);
@@ -724,17 +727,20 @@ for (const [alias, tier] of Object.entries(COMPARE_ALIASES))
   }
 app.use("/review", reviewGuard);
 app.use("/review-3", reviewGuard);
+app.use("/review-5", reviewGuard);
 app.use("/review-3x2", multiGuard);
 app.use("/review-3x3", multiGuard);
 app.use("/join/*", paidRoute);
 app.use("/host/join/*", paidRoute);
 app.use("/review", paidRoute);
 app.use("/review-3", paidRoute);
+app.use("/review-5", paidRoute);
 app.use("/review-3x2", paidRoute);
 app.use("/review-3x3", paidRoute);
 // The owner's team allowance (see "team allowance" below): the same checks, no paywall.
 app.use("/team/review", teamAuth, reviewGuard, teamBudget);
 app.use("/team/review-3", teamAuth, reviewGuard, teamBudget);
+app.use("/team/review-5", teamAuth, reviewGuard, teamBudget);
 app.use("/team/review-3x2", teamAuth, multiGuard, teamBudget);
 app.use("/team/review-3x3", teamAuth, multiGuard, teamBudget);
 
@@ -1360,6 +1366,7 @@ async function handleReview(c: any, tier: ReviewTier) {
 
 app.post("/review", (c) => handleReview(c, "review"));
 app.post("/review-3", (c) => handleReview(c, "review-3"));
+app.post("/review-5", (c) => handleReview(c, "review-5"));
 
 /** Multi-part review (spec section 1): every reviewer reads every piece in one call, in parallel. Like handleReview,
  * a failure answers >= 400, so the payment never settles; a failure here uses up as many allowed failures as pieces. */
@@ -1475,6 +1482,7 @@ app.post("/review-3x2", (c) => handleMultiReview(c, "review-3x2"));
 app.post("/review-3x3", (c) => handleMultiReview(c, "review-3x3"));
 app.post("/team/review", (c) => handleReview(c, "review"));
 app.post("/team/review-3", (c) => handleReview(c, "review-3"));
+app.post("/team/review-5", (c) => handleReview(c, "review-5"));
 app.post("/team/review-3x2", (c) => handleMultiReview(c, "review-3x2"));
 app.post("/team/review-3x3", (c) => handleMultiReview(c, "review-3x3"));
 // ---------- proof receipts (research\specs\proof-receipts-2026-10-31\SPEC.md v0.5) ----------
@@ -1732,7 +1740,7 @@ function freeReviewConfig(env: Env, pool: "" | "ext" = "") {
     budgetMicro: Number.isFinite(usd) && usd > 0 ? Math.round(usd * 1_000_000) : 0,
     perCaller: (pool
       ? { review: whole(env.EXT_FREE_REVIEWS_PER_DAY, 3), "review-3": whole(env.EXT_FREE_REVIEW3_PER_DAY, 1) }
-      : { review: whole(env.FREE_REVIEWS_PER_DAY, 3), "review-3": whole(env.FREE_REVIEW3_PER_DAY, 1) }) as Record<ReviewTier, number>,
+      : { review: whole(env.FREE_REVIEWS_PER_DAY, 3), "review-3": whole(env.FREE_REVIEW3_PER_DAY, 1) }) as Record<FreeReviewTier, number>,
   };
 }
 
@@ -1759,7 +1767,7 @@ function freeReviewInfo(env: Env) {
 const FREE_PAID_HINT = "Paid reviews (POST /review or /review-3 with x402) have no daily allowance.";
 
 /** ext: a review sent by the hosted MCP server (ChatGPT) on behalf of one of its users, with its own budget. */
-async function handleFreeReview(c: any, tier: ReviewTier, ext?: { caller: string }) {
+async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: string }) {
   const pool = ext ? "ext" : "";
   const p = ext ? "ext_" : "free_"; // usage-count prefix
   const t = tier.replace("-", "");
@@ -1927,7 +1935,7 @@ async function extCallerHash(c: any): Promise<string> {
   return `ext:${(await sha256Hex(`${c.env.SIGNING_KEY || "demo"}|${day}|ext|${id}`)).slice(0, 20)}`;
 }
 
-async function handleInternalFree(c: any, tier: ReviewTier) {
+async function handleInternalFree(c: any, tier: FreeReviewTier) {
   if (!c.env.INTERNAL_TOKEN) return err(404, "Not found. GET / for how to use this service.");
   if (!(await internalOk(c.env, c.req.header("x-internal-auth")))) return err(401, "Wrong or missing internal token.");
   return handleFreeReview(c, tier, { caller: await extCallerHash(c) });
@@ -1946,6 +1954,7 @@ app.get("/reviewers", async (c) => {
     tiers: {
       review: { price: rp.review, ...(await reviewCommitment("review", c.env)) },
       "review-3": { price: rp["review-3"], ...(await reviewCommitment("review-3", c.env)) },
+      "review-5": { price: rp["review-5"], ...(await reviewCommitment("review-5", c.env)), note: "Five reviewers from five companies; a verdict needs 3 of 5, else split. Paid only, no free allowance. Name five models (one per company) or take this default; \"rotate\" isn't offered, since model_pool holds fewer than five companies." },
     },
     how: `POST /review or /review-3 (x402 paid, one agent) with {task, output, title?, criteria?}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
     free: freeReviewInfo(c.env),

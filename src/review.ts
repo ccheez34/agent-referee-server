@@ -14,8 +14,10 @@ import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, 
 import type { CutOff } from "./cutoffs.ts";
 import { allowedModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
-export type ReviewTier = "review" | "review-3";
-export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3"];
+export type ReviewTier = "review" | "review-3" | "review-5";
+export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3", "review-5"];
+/** The tiers with a free daily allowance: review-5 has none (his choice, Nov 27). */
+export type FreeReviewTier = Exclude<ReviewTier, "review-5">;
 export const isReviewTier = (t: string): t is ReviewTier => (REVIEW_TIERS as string[]).includes(t);
 
 export const REVIEW_VERDICTS = ["pass", "needs_changes", "fail", "cannot_assess"] as const;
@@ -76,8 +78,8 @@ export const REVIEW_MESSAGE_FORMAT = [
 ].join("\n");
 
 export type ReviewDecisionRule = "single" | "majority";
-export const REVIEW_RULE: Record<ReviewTier, ReviewDecisionRule> = { review: "single", "review-3": "majority" };
-export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 3 };
+export const REVIEW_RULE: Record<ReviewTier, ReviewDecisionRule> = { review: "single", "review-3": "majority", "review-5": "majority" };
+export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 3, "review-5": 5 };
 
 export function buildReviewMessage(task: string, output: string, title?: string, criteria?: Criterion[]): string {
   return [
@@ -164,11 +166,16 @@ export async function reviewCommitment(
 /** review-3's default panel when REVIEW_3_MODELS isn't set: the list review-3 used before the judge settings changed
  * (judge-tier spec v2.1, §3 rule 5). A fixed constant, never the judge settings, so judge changes can't move reviews. */
 export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash";
+/** review-5's default panel when REVIEW_5_MODELS isn't set: five AI companies (his choice of a flat five, Nov 27). The pool
+ * holds three companies, so two of the five are opt-in models, named here as this tier's default and nowhere else; they're
+ * still never drawn at random (review-5 has no "rotate": the pool can't give five companies). Settled by him before deploy. */
+export const DEFAULT_REVIEW_5_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-4-argon,moonshotai/kimi-k3,mistralai/mistral-large-4-0";
 
 /** review: one model (REVIEW_MODEL, default Claude Sonnet). review-3: three AI companies (REVIEW_3_MODELS). Claude may
  * still review: reviews aren't judge panels. */
-export function reviewModels(tier: ReviewTier, env: PanelEnv & { REVIEW_MODEL?: string; REVIEW_3_MODELS?: string }): string[] {
+export function reviewModels(tier: ReviewTier, env: PanelEnv & { REVIEW_MODEL?: string; REVIEW_3_MODELS?: string; REVIEW_5_MODELS?: string }): string[] {
   if (tier === "review") return [env.REVIEW_MODEL || "claude-sonnet-5-5"];
+  if (tier === "review-5") return (env.REVIEW_5_MODELS || DEFAULT_REVIEW_5_MODELS).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 5);
   return (env.REVIEW_3_MODELS || DEFAULT_REVIEW_3_MODELS).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3);
 }
 
