@@ -35,11 +35,11 @@ const add = async (id, what, payload, given, expect) => cases.push({ id, what, g
 const given = { task, output };
 
 // ---------- valid: a pass, a not-pass, a split (3.0's ask) ----------
-const pass = await make(["pass", "pass", "needs_changes", "pass", "pass"], { payer: "0x28275fa8fe39996501e160104a23e1af5e005f58" });
+const pass = await make(["pass", "pass", "needs_changes", "pass", "pass"], { payer: "0x00000000000000000000000000000000000000a1" });
 await add("valid-pass", "A paid receipt: 4 pass and 1 needs_changes; the verdict is pass (3 of 5).", pass, given, { ok: true, verdict: "pass" });
 const fail = await make(["fail", "pass", "fail", "fail", "pass"], { funding: "team" });
 await add("valid-fail", "A team-allowance receipt (funding team, payer null): 3 fail and 2 pass; the verdict is fail.", fail, given, { ok: true, verdict: "fail" });
-const split = await make(["pass", "needs_changes", "pass", "needs_changes", "fail"], { payer: "0x28275fa8fe39996501e160104a23e1af5e005f58" });
+const split = await make(["pass", "needs_changes", "pass", "needs_changes", "fail"], { payer: "0x00000000000000000000000000000000000000a1" });
 await add("valid-split", "A paid receipt: 2 pass, 2 needs_changes, 1 fail; no verdict has 3 votes, so split.", split, given, { ok: true, verdict: "split" });
 
 // ---------- the verifier's inputs don't match ----------

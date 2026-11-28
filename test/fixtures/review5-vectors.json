@@ -1,7 +1,7 @@
 {
   "generated_by": "agent-referee-server scripts/gen-review5-vectors.mjs",
   "tier": "review-5",
-  "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA=",
+  "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA=",
   "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
   "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
   "notes": [
@@ -26,7 +26,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -99,9 +99,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "e8uSXH3PKTCQJjGOjyOpu1wX6aapjl/04s6dBQUYlXxguHqYmQHE5hCCobxM7tFwbabidN6TA0/r9CLndEsaBA==",
+        "signature": "2eK/nvMy1RVZN9I1phGUUWaCO6kI8vBwCwxKDKLx9jMyfgsEqKCmYNJxwHK1KADFkPnFsrx1SDk2oaUbRLHlBA==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": true,
@@ -201,9 +201,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "jF5hQvDUxB/NISjJJD1kUOJ0Laxfg21nmHi+5mJuD8xbg0EqIZv+5D+P7fA4dNogR6nZE4HFNoCR45ndIS60Dw==",
+        "signature": "MLQmYmcL/iuIxcFm1W8QftPmNSZRGrCiF+0vTJWo9Sy/G68kH0Q3S4Cg/+Mn5ZHtDRJnwrKfnlbs8G13Ur3dAg==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": true,
@@ -225,7 +225,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -302,9 +302,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "KypRvtDgXqN5gEOqrG7kAP17X4MjkqrhsD2ze5C3XC94tvNP/dd1JTV+SUQnHCWMnJKayNlCve/X8Geu/LwdDg==",
+        "signature": "+vLSywUMyjBFZ2aLQsUDTdkVPQ8zrR68m5l7ld+HbPqmvQyt1IBnajoD3ppXeO+2ApVMWvrXzIdtIU/PXWnpBg==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": true,
@@ -326,7 +326,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -399,9 +399,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "e8uSXH3PKTCQJjGOjyOpu1wX6aapjl/04s6dBQUYlXxguHqYmQHE5hCCobxM7tFwbabidN6TA0/r9CLndEsaBA==",
+        "signature": "2eK/nvMy1RVZN9I1phGUUWaCO6kI8vBwCwxKDKLx9jMyfgsEqKCmYNJxwHK1KADFkPnFsrx1SDk2oaUbRLHlBA==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -423,7 +423,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -496,9 +496,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "e8uSXH3PKTCQJjGOjyOpu1wX6aapjl/04s6dBQUYlXxguHqYmQHE5hCCobxM7tFwbabidN6TA0/r9CLndEsaBA==",
+        "signature": "2eK/nvMy1RVZN9I1phGUUWaCO6kI8vBwCwxKDKLx9jMyfgsEqKCmYNJxwHK1KADFkPnFsrx1SDk2oaUbRLHlBA==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -520,7 +520,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -597,9 +597,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "g1nPO/TKSPCa+2JJWlt/cLrDvxCUy3kpyLcpvU2y123RY9JrSL96q4/DzunFzbNMUDVBDkBqjy31QUVHlX8aDw==",
+        "signature": "pZX65PQYQ1Qe0dxCsb+FvJGVGJf5tek7kWyHcs9B6lZNT2n9SGLFv4UbImlr5EUjxKh32qkYQVsCg511qjiMCw==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -621,7 +621,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -694,9 +694,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "SUH5TkHxc/rNVisZpmP7CcA26f3C74uhfI/z7oIYU0Lc1PQ55T9WzyEtZ42zjQonDRkPE6qGlda15nATZMEXDw==",
+        "signature": "eh75vk5txSGi0h3ZfQM/u1IccVQ79l1UgS0Cq7JWhXw+HSeu5LeMQEl+Y3+uPQ1rnmfOs6A2J4STQBZO788/DQ==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -718,7 +718,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -782,9 +782,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "nz/OId9B8xW1/cyosCgwlMeojppCowMQBhaNXhEHCUOsNRB3wtRvVy5xHkFnJO5ailZbFDEo2vUULKVPHpKaAw==",
+        "signature": "i344zVM3hoiMx6BIBmcm2gMNcJ5I31My4A04xYKr/ZOsrj9mpKmOKzZpAv3yoNWM5Y15bp7GCcXGeyp7MNRzCg==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -806,7 +806,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -879,9 +879,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "aDuRZKEqZSnUv1VR6iwIbAFMK/vVzWVWANWcMmdZi7LeZp00JAAw6ticSBkmWL84kCWk3PvIHwFYs9ClsJ4cCQ==",
+        "signature": "9Anzuv6ABDkMCPqd0Y393XL/adsUrReHV6qNnI7biJ9E/ojz8LqbyAjEf6gAsSbjGtJY83jybABXDU9WTPCWAA==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -903,7 +903,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -976,9 +976,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "Dr0Gs1rjvelycvBzFCF3isEX28yGAxNlVcnfcL4L5DqzRgm+nYzb2B4u1lExeRnHZ5FEIPEVcIPZJRKB+0sLAA==",
+        "signature": "dGlfgsKPN/MOYBFAyeTpnMsGASe0qVXF051GyEgprtv2JDEGQGeWbzCECOX+UMJH8pPJnhXo/kFEFSVqdVugAQ==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -1000,7 +1000,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -1073,9 +1073,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "GKMdMeBus8d2DywSR9wmfJA/BFh+GtjPUdBX+WHeIZzbfkMWCNcgG2gM46YNnftdE3Ezh+ttKfyweY1LJauNCw==",
+        "signature": "3+KFVSozByuJCfG9FpfQruHnHKGuiypKnkFkXpsRRAdclR5YaHrGT/5JAxeiqXb30kYWmhJWXIsdR5b8zhDAAw==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -1097,7 +1097,7 @@
           "tier": "review-3",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -1170,9 +1170,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "M0Z0zYv90R6Z/w0bxWieyEUGMhnFSn8vauF1vurYrsmTs8j683nw6OAjHyNmW+2cBnt8Ktoxns0iTISGhcgRCw==",
+        "signature": "zET1X20wv49PcNZY5C/k8ZjaSKhgL26MiNxWr/29YEQHePfBwAUpcxFAQcCnJLI5JYZ5H2q+wEnCJ16vJ1EFBQ==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
@@ -1194,7 +1194,7 @@
           "tier": "review-5",
           "created_at": "2026-11-28T15:00:00.000Z",
           "network": "base",
-          "payer": "0x28275fa8fe39996501e160104a23e1af5e005f58",
+          "payer": "0x00000000000000000000000000000000000000a1",
           "title": "Handoff v6",
           "task_sha256": "7a4f37922fe2e2e74cd88f73feb73f121d9558657ccacf48de314aa0d9834324",
           "output_sha256": "d0eb785f49c0b15292eb0dd89d487ee87a2b218721b2406a8141734f738d11dd",
@@ -1271,9 +1271,9 @@
           },
           "note": "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict."
         },
-        "signature": "KypRvtDgXqN5gEOqrG7kAP17X4MjkqrhsD2ze5C3XC94tvNP/dd1JTV+SUQnHCWMnJKayNlCve/X8Geu/LwdDg==",
+        "signature": "+vLSywUMyjBFZ2aLQsUDTdkVPQ8zrR68m5l7ld+HbPqmvQyt1IBnajoD3ppXeO+2ApVMWvrXzIdtIU/PXWnpBg==",
         "algorithm": "Ed25519",
-        "public_key": "9Hz5v2fJcx3B9mwPbHQPP4fFAByBzP3Rfm6BZRFoEXA="
+        "public_key": "AuE9bkgeWFx9EbWIHsPKE2jbrcTx9crvMXXjrYVWmFA="
       },
       "expect": {
         "ok": false,
