@@ -215,7 +215,7 @@ export function modelPool(env: { MODEL_POOL?: string }): string[] {
  * review "rotate" uses modelPool only. Judges draw from judgePool, which may include one of them (Mistral, since
  * Oct 30). Their calls go only to OpenRouter hosts that don't collect request data (see privacyRouting).
  */
-export const DEFAULT_OPT_IN_MODELS = "mistralai/mistral-large-4-0,deepseek/deepseek-v4-pro-0813,qwen/qwen3.8-max-0902,moonshotai/kimi-k3,z-ai/glm-5.3";
+export const DEFAULT_OPT_IN_MODELS = "mistralai/mistral-large-4-0,deepseek/deepseek-v4-pro-0813,qwen/qwen3.8-max-0902,moonshotai/kimi-k3,moonshotai/kimi-k3.1-pro,z-ai/glm-5.3";
 export function optInModels(env: { OPT_IN_MODELS?: string }): string[] {
   return splitModels(env.OPT_IN_MODELS ?? DEFAULT_OPT_IN_MODELS);
 }
@@ -233,7 +233,8 @@ export function allowedModels(env: { MODEL_POOL?: string; OPT_IN_MODELS?: string
  * never drawn ("rotate" draws from modelPool only), never a default, never a judge until
  * a judge trial puts them in TRIALED_JUDGES, and in this version never on the multi-part tiers.
  */
-export const DEFAULT_NEW_MODELS = "google/gemini-4-carbon,google/gemini-4-neon,google/gemini-4-hydrogen,google/gemini-3.8-flash";
+// GPT-6 Sol and Astra (his 07:05 Nov 28: "we need Sol and Astra"): OpenAI is in the pool, so they come in as new models.
+export const DEFAULT_NEW_MODELS = "google/gemini-4-carbon,google/gemini-4-neon,google/gemini-4-hydrogen,google/gemini-3.8-flash,openai/gpt-6-sol,openai/gpt-6-astra";
 export function newModels(env: { NEW_MODELS?: string }): string[] {
   return splitModels(env.NEW_MODELS ?? DEFAULT_NEW_MODELS);
 }

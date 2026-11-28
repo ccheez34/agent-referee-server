@@ -28,9 +28,9 @@ import { newModelsProblems } from "../src/settings.ts";
 import { companyOf } from "../src/judge.ts";
 import { hasPriceRows } from "../src/prices.ts";
 
-const FABLE = "claude-fable-5-2", LUNA = "openai/gpt-6-luna", CARBON = "google/gemini-4-carbon", DEEPSEEK = "deepseek/deepseek-v4-pro-0813", MISTRAL = "mistralai/mistral-large-4-0";
+const FABLE = "claude-fable-5-2", ASTRA = "openai/gpt-6-astra", LUNA = "openai/gpt-6-luna", CARBON = "google/gemini-4-carbon", DEEPSEEK = "deepseek/deepseek-v4-pro-0813", MISTRAL = "mistralai/mistral-large-4-0";
 const OPUS = "claude-opus-5-5", ARGON = "google/gemini-4-argon", KIMI = "moonshotai/kimi-k3", QWEN = "qwen/qwen3.8-max-0902";
-const FIVE = [FABLE, LUNA, CARBON, DEEPSEEK, MISTRAL];
+const FIVE = [FABLE, ASTRA, CARBON, DEEPSEEK, MISTRAL];
 const SHIPPED = { JUDGE_MODEL: "google/gemini-3.7-flash", JUDGE_MODEL_POOL: [LUNA, ARGON, "google/gemini-3.7-flash"].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, "google/gemini-3.7-flash"].join(","), REVIEW_3_MODELS: [OPUS, LUNA, "google/gemini-3.7-flash"].join(",") };
 
 test("review-5: his five by default, five companies, each priced; a verdict needs 3 of 5", async () => {

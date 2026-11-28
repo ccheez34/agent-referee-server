@@ -159,7 +159,9 @@ export async function reviewCommitment(
   if (news.length && !newModelsOpen(env) && caller.team !== true) throw new Error(newModelsNotOpen(news));
   // And each is taken only while its price is at or under the dearest model this request could take: the pool, without
   // the light models on a long input (a model the request can't name can't be the one that covers the new model's price).
-  for (const m of news) {
+  // A team-allowance call skips the price cover (his 07:05 Nov 28: team-only until there's a better price): the
+  // public price is what protects the margin, and the team's runs are paid from his own pool either way.
+  for (const m of caller.team === true ? [] : news) {
     const why = newModelPriceProblem(env, m, tier, at, pool);
     if (why) throw new Error(why);
   }
@@ -177,11 +179,12 @@ export async function reviewCommitment(
  * (judge-tier spec v2.1, §3 rule 5). A fixed constant, never the judge settings, so judge changes can't move reviews. */
 export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash";
 /** review-5's default panel when REVIEW_5_MODELS isn't set: five AI companies, his choice (Nov 27, 21:35 MST, 5.0's chat:
- * "Fable, Luna, Carbon, Deepseek, Mistral agreed"). Three of them sit outside model_pool: Claude Fable (in no list but this
+ * "Fable, Luna, Carbon, Deepseek, Mistral agreed"), with GPT-6 Astra for Luna on his word of Nov 28, 07:05 (the strongest
+ * five: "yes do that"). Three of them sit outside model_pool: Claude Fable (in no list but this
  * one), Gemini 4 Carbon (a new model) and DeepSeek and Mistral (opt-in). They're this tier's default by his decision and
  * nowhere else. review-5's "rotate" draws five companies from model_pool, these five and the opt-in models (his word of
  * 22:36); a request may name these five too. settings.ts exempts this setting from the new-model rule. */
-export const DEFAULT_REVIEW_5_MODELS = "claude-fable-5-2,openai/gpt-6-luna,google/gemini-4-carbon,deepseek/deepseek-v4-pro-0813,mistralai/mistral-large-4-0";
+export const DEFAULT_REVIEW_5_MODELS = "claude-fable-5-2,openai/gpt-6-astra,google/gemini-4-carbon,deepseek/deepseek-v4-pro-0813,mistralai/mistral-large-4-0";
 
 /** review: one model (REVIEW_MODEL, default Claude Sonnet). review-3: three AI companies (REVIEW_3_MODELS). Claude may
  * still review: reviews aren't judge panels. */

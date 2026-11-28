@@ -41,7 +41,13 @@ const OPUS = "claude-opus-5-5", SONNET = "claude-sonnet-5-5", HAIKU = "claude-ha
 const LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash";
 const CARBON = "google/gemini-4-carbon", NEON = "google/gemini-4-neon", HYDROGEN = "google/gemini-4-hydrogen", FLASH38 = "google/gemini-3.8-flash";
 const MISTRAL = "mistralai/mistral-large-4-0", KIMI = "moonshotai/kimi-k3";
-const NEW = [CARBON, NEON, HYDROGEN, FLASH38];
+const SOL = "openai/gpt-6-sol", ASTRA = "openai/gpt-6-astra";
+// Sol and Astra joined the list on his word of Nov 28 (07:05): "we need Sol and Astra".
+const NEW = [CARBON, NEON, HYDROGEN, FLASH38, SOL, ASTRA];
+/** The new models priced at or under Opus: every one but Astra ($10 / $50). */
+const NEW_COVERED = NEW.filter((m) => m !== ASTRA);
+/** A three-company review-3 panel naming m last: Opus, then Luna, or Argon where m is OpenAI's own (Sol, Astra). */
+const trio = (m: string) => [OPUS, m.startsWith("openai/") ? ARGON : LUNA, m];
 /** The judge settings wrangler.jsonc ships (as in judge-no-claude.test.ts). */
 const SHIPPED = { JUDGE_MODEL: FLASH, JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, FLASH].join(","), REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(",") };
 
@@ -92,14 +98,16 @@ test("new models: the default list is Carbon, Neon, Hydrogen and 3.8 Flash; NEW_
 });
 
 test("new models, once open: a request may name one on review and review-3 (an exact list, an agreed set), and the receipt's selection says so", async () => {
-  for (const m of NEW) {
+  // Astra stays team-only on price (see the money-rule test), so the public calls here name the others.
+  for (const m of NEW_COVERED) {
     assert.ok(allowedModels({}).includes(m));
     const one = await reviewCommitment("review", OPEN, [m], undefined, 0, NOV_24);
     assert.deepEqual(one.models, [m]);
     assert.equal(one.panel_selection?.mode, "custom");
-    const three = await reviewCommitment("review-3", OPEN, [OPUS, LUNA, m], undefined, 0, NOV_24);
-    assert.deepEqual(three.models, [OPUS, LUNA, m]);
+    const three = await reviewCommitment("review-3", OPEN, trio(m), undefined, 0, NOV_24);
+    assert.deepEqual(three.models, trio(m));
   }
+  assert.ok(allowedModels({}).includes(ASTRA));
   const set = await reviewCommitment("review-3", OPEN, [[SONNET, LUNA, NEON], [OPUS, LUNA, HYDROGEN]], () => 0.99, 0, NOV_24);
   assert.deepEqual(set.models, [OPUS, LUNA, HYDROGEN]);
   assert.equal(set.panel_selection?.mode, "random_set");
@@ -121,7 +129,7 @@ test("new models ship switched off: until NEW_MODELS_ENABLED is exactly \"true\"
     for (const r of [0, 0.5, 0.99])
       await assert.rejects(reviewCommitment("review-3", env, [[SONNET, LUNA, ARGON], [OPUS, LUNA, HYDROGEN], [OPUS, LUNA, FLASH38]], () => r, 0, NOV_24), /google\/gemini-4-hydrogen, google\/gemini-3\.8-flash are new models that aren't open yet: the service is trying them first/);
     // A team-allowance call (the owner's own sessions): taken, for the trials.
-    for (const m of NEW) assert.deepEqual((await reviewCommitment("review-3", env, [OPUS, LUNA, m], undefined, 0, NOV_24, TEAM_CALL)).models, [OPUS, LUNA, m]);
+    for (const m of NEW) assert.deepEqual((await reviewCommitment("review-3", env, trio(m), undefined, 0, NOV_24, TEAM_CALL)).models, trio(m));
     assert.deepEqual((await reviewCommitment("review", env, [NEON], undefined, 0, NOV_24, TEAM_CALL)).models, [NEON]);
     // Requests that name none are as before, for everyone.
     assert.deepEqual((await reviewCommitment("review-3", env, [OPUS, LUNA, ARGON], undefined, 0, NOV_24)).models, [OPUS, LUNA, ARGON]);
@@ -343,8 +351,13 @@ test("the price table: well formed, every pool and new model priced today, and e
 });
 
 test("the money rule on review and review-3: a new model is taken while its price is at or under the dearest pool model, on the day", async () => {
-  // Today all four pass; on Dec 1 Carbon costs what Opus does ($4 / $20) and still passes.
-  for (const t of [NOV_24, DEC_1, JAN_1]) for (const m of NEW) assert.equal(newModelPriceProblem({}, m, "review-3", t), null, `${m} at ${new Date(t).toISOString()}`);
+  // Today every new model but Astra passes; on Dec 1 Carbon costs what Opus does ($4 / $20) and still passes.
+  for (const t of [NOV_24, DEC_1, JAN_1]) for (const m of NEW_COVERED) assert.equal(newModelPriceProblem({}, m, "review-3", t), null, `${m} at ${new Date(t).toISOString()}`);
+  // Astra ($10 / $50) is above Opus: refused for the public, taken from the team allowance (his 07:05 Nov 28: team-only
+  // until there's a better price).
+  for (const t of [NOV_24, DEC_1]) assert.match(String(newModelPriceProblem({}, ASTRA, "review-3", t)), /above the dearest model this tier already takes/);
+  await assert.rejects(reviewCommitment("review-3", OPEN, [OPUS, ASTRA, ARGON], undefined, 0, NOV_24), /openai\/gpt-6-astra isn't taken on review-3 for now: its price/);
+  assert.deepEqual((await reviewCommitment("review-3", OPEN, [OPUS, ASTRA, ARGON], undefined, 0, NOV_24, TEAM_CALL)).models, [OPUS, ASTRA, ARGON]);
   // A model that isn't new is never refused here, priced or not.
   for (const m of [OPUS, HAIKU, MISTRAL, "nobody/unknown"]) assert.equal(newModelPriceProblem({}, m, "review", NOV_24), null, m);
   // A stand-in above Opus on output only, on input only, and on both: refused before payment, with the reason.
@@ -364,8 +377,9 @@ test("the money rule on review and review-3: a new model is taken while its pric
     const env = { ...OPEN, NEW_MODELS: RISES };
     assert.deepEqual((await reviewCommitment("review", env, [RISES], undefined, 0, at("2026-11-30T23:59:59Z"))).models, [RISES]);
     await assert.rejects(reviewCommitment("review", env, [RISES], undefined, 0, DEC_1), /isn't taken on review for now: its price \(\$5 \/ \$25/);
-    // The money rule binds a team-allowance call too (with the switch off), and every named model, not only a drawn set.
-    await assert.rejects(reviewCommitment("review", { NEW_MODELS: RISES }, [RISES], undefined, 0, DEC_1, TEAM_CALL), /isn't taken on review for now: its price/);
+    // A team-allowance call skips the money rule (his 07:05 Nov 28: team-only until there's a better price; before, it bound
+    // the team too). The rule still binds every named model of a public call, not only a drawn set.
+    assert.deepEqual((await reviewCommitment("review", { NEW_MODELS: RISES }, [RISES], undefined, 0, DEC_1, TEAM_CALL)).models, [RISES]);
     for (const r of [0, 0.99])
       await assert.rejects(reviewCommitment("review-3", env, [[OPUS, LUNA, ARGON], [OPUS, LUNA, RISES]], () => r, 0, DEC_1), /google\/stand-in-rises isn't taken on review-3 for now/);
   });
@@ -420,7 +434,7 @@ routeTest("new models: the routes list them (GET /reviewers and GET /judge), eac
   assert.deepEqual(r.new_models, NEW);
   assert.equal(r.new_models_open, false, "shipped switched off");
   assert.match(r.new_models_note, /While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment\./);
-  assert.match(r.new_models_note, /never drawn by "rotate" and never a default, don't judge until they pass a judge trial, and aren't taken on the multi-part tiers/);
+  assert.match(r.new_models_note, /On review and review-3 they're never drawn by "rotate" and never a default \(review-5 has its own default and "rotate" pool, which tiers\["review-5"\] gives\); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers/);
   assert.equal((await (await app.fetch(new Request("https://x/reviewers"), { ...env, ...OPEN }, ctx)).json()).new_models_open, true);
   for (const m of NEW) assert.ok(!r.model_pool.includes(m) && !r.opt_in_models.includes(m), `${m} in another list`);
   assert.deepEqual(r.opt_in_models, optInModels({}), "opt_in_models keeps its form");
@@ -484,9 +498,9 @@ routeTest("shipped switched off, on the routes: a public or free request naming 
   assert.equal((await post(off, "/review", WORK)).status, 200);
   // A team-allowance call: it runs, the new model sits where it was named, and the receipt says so.
   for (const m of NEW) {
-    const t = await post(off, "/team/review-3", { ...WORK, panel: [OPUS, LUNA, m] }, asTeam);
+    const t = await post(off, "/team/review-3", { ...WORK, panel: trio(m) }, asTeam);
     assert.equal(t.status, 200, `${m}: ${JSON.stringify(t.body).slice(0, 300)}`);
-    assert.deepEqual(t.body.receipt.payload.reviewers.models, [OPUS, LUNA, m]);
+    assert.deepEqual(t.body.receipt.payload.reviewers.models, trio(m));
     assert.equal(t.body.receipt.payload.funding, "team");
     assert.equal(t.body.receipt.payload.votes[2].model, m);
   }

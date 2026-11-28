@@ -661,6 +661,9 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // nothing else: new_models, new_models_note, and the multi-part panel line now naming new models as refused.
   // The consent step (consent.ts, Nov 26) added one key, consent, and changed nothing else (checked key by key).
   // review-5 (Nov 27) added one entry, tiers["review-5"], and changed nothing else (checked key by key).
+  // Sol, Astra and Kimi K3.1 Pro (Nov 28, his 07:05 word) changed three values and nothing else (checked key by key):
+  // new_models and opt_in_models gained them, review-5's default took Astra for Luna, and new_models_note now says
+  // its no-rotate/no-default line is for review and review-3 (review-5's default already held Carbon).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).
