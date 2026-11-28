@@ -138,6 +138,10 @@ routeTest("review-5 on the routes: the team's route runs his five and signs five
   assert.equal(t.body.receipt.payload.votes.length, 5);
   assert.equal(t.body.receipt.payload.reviewers.decision_rule, "majority");
   assert.equal(t.body.receipt.payload.funding, "team");
+  // the team's caller gets each reviewer call's tokens and time (for the trials), outside the signed receipt
+  assert.equal(t.body.calls.length, 5);
+  for (const call of t.body.calls) assert.ok(FIVE.includes(call.model) && call.outcome === "answered" && call.input_tokens > 0 && call.output_tokens > 0, JSON.stringify(call));
+  assert.equal(JSON.stringify(t.body.receipt).includes("input_tokens"), false);
   // the team's allowance is charged review-5's price
   const allowance = await req(e, "/team/allowance", undefined, asTeam);
   assert.equal(allowance.body.prices["review-5"], "$0.35");
@@ -149,6 +153,7 @@ routeTest("review-5 on the routes: the team's route runs his five and signs five
   const open = await req(service({ REVIEW_5_OPEN: "true" }), "/review-5", WORK);
   assert.equal(open.status, 200, JSON.stringify(open.body).slice(0, 400));
   assert.equal(open.body.receipt.payload.votes.length, 5);
+  assert.equal(open.body.calls, undefined, "a public caller gets no call details");
   // no free allowance: there's no free route for it
   assert.equal((await req(e, "/free/review-5", WORK)).status, 404);
   // /reviewers lists it with its price, its five and its note
@@ -165,4 +170,22 @@ routeTest("review-5 on the routes: the team's route runs his five and signs five
   assert.equal(ro.body.tiers["review-5"].open, true);
   assert.match(ro.body.tiers["review-5"].note, /^Five reviewers/);
   assert.match(ro.body.how, /or \/review-5 \(x402/);
+});
+
+routeTest("review-5 closed with payments on: refused before the paywall (no 402, no payment asked); once open, the paywall answers", async () => {
+  const closed = await req(service({ PAYMENTS_ENABLED: "true" }), "/review-5", WORK);
+  assert.equal(closed.status, 503, JSON.stringify(closed.body).slice(0, 300));
+  assert.match(closed.body.error, /review-5 isn't open yet/);
+  const opened = await req(service({ PAYMENTS_ENABLED: "true", REVIEW_5_OPEN: "true" }), "/review-5", WORK);
+  assert.equal(opened.status, 402, `the paywall is live in this service: ${JSON.stringify(opened.body).slice(0, 300)}`);
+});
+
+routeTest("a team call whose reviewers fail gets the calls with the 502 (the trials count timeouts and cut-offs); nothing charged", async () => {
+  const e = service();
+  const t = await req(e, "/team/review-3", WORK, { ...asTeam, "x-test-fake-mix": "cut:1" });
+  assert.equal(t.status, 502, JSON.stringify(t.body).slice(0, 300));
+  assert.ok(Array.isArray(t.body.calls) && t.body.calls.length >= 3 && t.body.calls.every((c: any) => c.outcome === "cut_off"), JSON.stringify(t.body.calls).slice(0, 300));
+  const pub = await req(service({ REVIEW_5_OPEN: "true" }), "/review-3", WORK, { "x-test-fake-mix": "cut:1" });
+  assert.equal(pub.status, 502);
+  assert.equal(pub.body.calls, undefined);
 });

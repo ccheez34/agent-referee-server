@@ -1276,11 +1276,19 @@ async function callerHash(c: any): Promise<string | undefined> {
 
 /** Runs every committed reviewer in parallel, so no reviewer sees another's verdict. All are waited for before the
  * caller gives the slots back. */
-function runReviewers(c: any, commitment: any, input: any, lease: SlotLease, budgetMs: number) {
+function runReviewers(c: any, commitment: any, input: any, lease: SlotLease, budgetMs: number, calls?: ReviewerCall[]) {
   const fake = fakeAiConfig(c.env, { mix: c.req.header("x-test-fake-mix"), delay: c.req.header("x-test-fake-delay") });
   const keys = { ANTHROPIC_API_KEY: c.env.ANTHROPIC_API_KEY, OPENROUTER_API_KEY: c.env.OPENROUTER_API_KEY, fake };
   return Promise.allSettled(
-    commitment.models.map((m: string, i: number) => runOneReviewer(keys, m, i + 1, input, undefined, { budgetMs, observe: (o) => lease.observe(i, o), onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)), onAccountProblem: (who, problem) => void inBackground(c, recordAccountProblem(c.env, who, problem)) })),
+    commitment.models.map((m: string, i: number) =>
+      runOneReviewer(keys, m, i + 1, input, undefined, {
+        budgetMs,
+        observe: (o) => lease.observe(i, o),
+        onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)),
+        onAccountProblem: (who, problem) => void inBackground(c, recordAccountProblem(c.env, who, problem)),
+        onCall: calls ? (call) => void calls.push(call) : undefined,
+      }),
+    ),
   );
 }
 
@@ -1308,6 +1316,10 @@ async function handleReview(c: any, tier: ReviewTier) {
     g.lease = late.lease;
   }
   const { input, commitment, caller } = g;
+  // Each reviewer call's model, time, outcome and token counts, for the team's trials and the operator's cost checks
+  // (his 07:55 and 08:09 Nov 28: price by measured cost). Returned only to a team-allowance or operator caller, and
+  // never in the signed receipt; a public caller's response is unchanged.
+  const calls: ReviewerCall[] | undefined = c.get("team") || (await isOperator(c)) ? [] : undefined;
   const lease = g.lease;
   const started = Date.now();
   let settled: PromiseSettledResult<any>[];
@@ -1321,7 +1333,7 @@ async function handleReview(c: any, tier: ReviewTier) {
       g.recorded = true;
       return busy(10, "not enough time was left in this payment's window for a full review.");
     }
-    settled = await runReviewers(c, commitment, input, lease, budgetMs);
+    settled = await runReviewers(c, commitment, input, lease, budgetMs, calls);
   } finally {
     await lease.release();
   }
@@ -1342,7 +1354,9 @@ async function handleReview(c: any, tier: ReviewTier) {
     }
     await record("record");
     if (!c.get("team")) stat(c, "paid_failed"); // team reviews are counted as team_<member>_* instead
-    return err(502, `A reviewer didn't return a usable verdict (${msg.slice(0, 200)}). Nothing was charged; try again.`);
+    const why = `A reviewer didn't return a usable verdict (${msg.slice(0, 200)}). Nothing was charged; try again.`;
+    // A failed review's calls too (timeouts and cut-offs are what the trials measure), to the same callers only.
+    return calls ? new Response(JSON.stringify({ error: why, calls }), { status: 502, headers: { "content-type": "application/json" } }) : err(502, why);
   }
   const votes = settled.map((r) => (r as PromiseFulfilledResult<any>).value);
   console.log(`review ${tier} ok in ${Date.now() - started}ms: ${votes.map((v) => `${v.model}=${v.verdict}`).join(" ")}`);
@@ -1366,6 +1380,7 @@ async function handleReview(c: any, tier: ReviewTier) {
     result: payload.result,
     votes,
     receipt,
+    ...(calls ? { calls } : {}),
     note: "Save the receipt with the task and output: anyone holding all three can check the signature and that task_sha256 and output_sha256 match (sha256 of the exact UTF-8 text, no normalization). The service keeps no copy of the review; the receipt you hold is the only record. It is not a guarantee the output is correct.",
   });
 }
