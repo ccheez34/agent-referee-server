@@ -76,6 +76,10 @@ test("review-5's panel: five named models from five companies, the default, or r
   // a request may name Fable on review-5 (it's in review-5's five), not on review-3
   assert.deepEqual((await reviewCommitment("review-5", {}, [FABLE, LUNA, ARGON, KIMI, QWEN])).models, [FABLE, LUNA, ARGON, KIMI, QWEN]);
   await assert.rejects(reviewCommitment("review-3", {}, [FABLE, LUNA, ARGON]), /Not in the approved model pool: claude-fable-5-2/);
+  // ... except from the team allowance (his 22:41), on review-3 and review; never drawn there
+  assert.deepEqual((await reviewCommitment("review-3", {}, [FABLE, LUNA, CARBON], undefined, 0, Date.now(), { team: true })).models, [FABLE, LUNA, CARBON]);
+  assert.deepEqual((await reviewCommitment("review", {}, [FABLE], undefined, 0, Date.now(), { team: true })).models, [FABLE]);
+  await assert.rejects(reviewCommitment("review", {}, [FABLE]), /Not in the approved model pool/);
   // review-3's rotate is unchanged: model_pool only
   for (let k = 0; k < 20; k++) for (const m of (await reviewCommitment("review-3", {}, "rotate", rand)).models) assert.ok(!m.includes("kimi") && m !== FABLE, m);
   await assert.rejects(reviewCommitment("review-5", {}, [OPUS, "claude-sonnet-5-5", LUNA, ARGON, KIMI]), /compan/i);

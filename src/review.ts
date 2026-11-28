@@ -146,7 +146,11 @@ export async function reviewCommitment(
   // name review-5's five (Fable is in no other list). Every other tier draws from model_pool only, as before.
   const r5 = tier === "review-5" ? reviewModels("review-5", env as any) : [];
   const drawPool = tier === "review-5" ? [...new Set([...pool, ...r5, ...optInModels(env)])].filter((m) => !(long && light(m))) : pool;
-  const allowed = tier === "review-5" ? [...new Set([...allowedModels(env), ...r5])] : allowedModels(env);
+  // On review and review-3, review-5's own models that no other list holds (Claude Fable) may be named by a team-allowance
+  // call only (his 22:41: "need more fable carbon n neon on review3"), until the price look prices them for everyone:
+  // Fable's list price is twice Opus's, which review-3's public price doesn't cover.
+  const teamExtra = caller.team === true ? reviewModels("review-5", env as any) : [];
+  const allowed = tier === "review-5" ? [...new Set([...allowedModels(env), ...r5])] : [...new Set([...allowedModels(env), ...teamExtra])];
   // Throws a readable Error if the request names a model outside the pool.
   const picked = panel ? choosePanel(panel, REVIEW_SIZE[tier], drawPool, rand, allowed) : undefined;
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
