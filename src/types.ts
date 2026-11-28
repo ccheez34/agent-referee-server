@@ -82,6 +82,7 @@ export interface Env {
   CLAUDE_JUDGES_ENABLED?: string; // only "true" lets Claude models judge (off until the lawyer; judge-tier spec v2.1). Reviews aren't affected
   JUDGE_MODEL_POOL?: string; // what judge panels draw from and agents may name (default: MODEL_POOL's list); never Anthropic while the switch is off
   REVIEW_3_MODELS?: string; // review-3's default panel (default DEFAULT_REVIEW_3_MODELS in review.ts), apart from the judge settings
+  REVIEW_5_OPEN?: string; // "true" opens /review-5 to everyone; until then only /team/review-5 (his Nov 27: tested first)
   REVIEW_5_MODELS?: string; // review-5's default panel, five companies (default DEFAULT_REVIEW_5_MODELS in review.ts)
   REVEAL_WINDOW_SECONDS?: string;
   JOIN_WAIT_SECONDS?: string; // how long a paid join waits for the other seats (default 15, max 60)

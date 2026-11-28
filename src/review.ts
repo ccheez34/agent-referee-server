@@ -166,10 +166,12 @@ export async function reviewCommitment(
 /** review-3's default panel when REVIEW_3_MODELS isn't set: the list review-3 used before the judge settings changed
  * (judge-tier spec v2.1, §3 rule 5). A fixed constant, never the judge settings, so judge changes can't move reviews. */
 export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash";
-/** review-5's default panel when REVIEW_5_MODELS isn't set: five AI companies (his choice of a flat five, Nov 27). The pool
- * holds three companies, so two of the five are opt-in models, named here as this tier's default and nowhere else; they're
- * still never drawn at random (review-5 has no "rotate": the pool can't give five companies). Settled by him before deploy. */
-export const DEFAULT_REVIEW_5_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-4-argon,moonshotai/kimi-k3,mistralai/mistral-large-4-0";
+/** review-5's default panel when REVIEW_5_MODELS isn't set: five AI companies, his choice (Nov 27, 21:35 MST, 5.0's chat:
+ * "Fable, Luna, Carbon, Deepseek, Mistral agreed"). Three of them sit outside model_pool: Claude Fable (in no list but this
+ * one), Gemini 4 Carbon (a new model) and DeepSeek and Mistral (opt-in). They're this tier's default by his decision and
+ * nowhere else: never drawn at random (review-5 has no "rotate": model_pool holds three companies), and a request naming
+ * its own five is checked against allowedModels as on review-3. settings.ts exempts this setting from the new-model rule. */
+export const DEFAULT_REVIEW_5_MODELS = "claude-fable-5-2,openai/gpt-6-luna,google/gemini-4-carbon,deepseek/deepseek-v4-pro-0813,mistralai/mistral-large-4-0";
 
 /** review: one model (REVIEW_MODEL, default Claude Sonnet). review-3: three AI companies (REVIEW_3_MODELS). Claude may
  * still review: reviews aren't judge panels. */

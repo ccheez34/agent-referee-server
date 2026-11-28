@@ -175,7 +175,12 @@ test("new models: each bad setting is a problem that names its entry", () => {
   // ... and the code's own defaults count: a default reviewer or judge listed as new, with a pool that doesn't hold it
   assert.match(p({ MODEL_POOL: [SONNET, LUNA, ARGON].join(","), NEW_MODELS: OPUS }), /REVIEW_3_MODELS gives claude-opus-5-5, a new model/);
   assert.match(p({ MODEL_POOL: [OPUS, LUNA, ARGON].join(","), NEW_MODELS: HAIKU }), /JUDGE_MODEL gives claude-haiku-5-5, a new model/);
-  assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);
+  assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_5_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);
+  // review-5's panel may hold a new model (his decision of Nov 27: Carbon is in its default), but it needs five companies
+  assert.equal(p({}), "", "the shipped defaults, review-5's Carbon included, are fine");
+  assert.equal(p({ REVIEW_5_MODELS: `claude-fable-5-2,${LUNA},${HYDROGEN},deepseek/deepseek-v4-pro-0813,${MISTRAL}` }), "", "another new model in review-5's five is fine too");
+  assert.match(p({ REVIEW_5_MODELS: `claude-fable-5-2,${OPUS},${LUNA},${ARGON},${MISTRAL}` }), /REVIEW_5_MODELS gives .*: review-5 takes five models from five different companies/, "two from one company");
+  assert.match(p({ REVIEW_5_MODELS: `${OPUS},${LUNA},${ARGON},${MISTRAL}` }), /review-5 takes five models from five different companies/, "only four");
   // a trialed judge that isn't new
   assert.match(p({ TRIALED_JUDGES: ARGON }), /TRIALED_JUDGES: google\/gemini-4-argon isn't in NEW_MODELS/);
   assert.equal(p({ TRIALED_JUDGES: NEON }), "");

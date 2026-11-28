@@ -115,6 +115,9 @@ function prices(env: Env) {
   } satisfies Record<Tier, string>;
 }
 
+/** review-5 is open to everyone only when REVIEW_5_OPEN is exactly "true"; until then, only the team allowance's route. */
+const review5Open = (env: Env) => env.REVIEW_5_OPEN === "true";
+const REVIEW_5_NOT_OPEN = "review-5 isn't open yet: the service is testing it first. Nothing was charged. POST /review-3 has three reviewers from three companies.";
 // Sealed review: one agent, one paid call, priced per review (not per seat).
 function reviewPrices(env: Env): Record<ReviewTier, string> {
   // review-5: his price of Nov 27 until the price look (5.0, due Wed Dec 2).
@@ -199,7 +202,7 @@ function getPaywall(env: Env): MiddlewareHandler {
   // x402.org is testnet-only. For real money set FACILITATOR_URL to a mainnet facilitator (see README).
   const facilitator = facilitatorConfig(env);
   const rp = reviewPrices(env);
-  const reviewRoute = (price: string, description: string) => ({
+  const reviewRoute = (price: string, description: string, discoverable = true) => ({
     price,
     network,
     config: {
@@ -221,7 +224,7 @@ function getPaywall(env: Env): MiddlewareHandler {
         votes: { type: "array", description: "Each reviewer's verdict, issues found, reasoning and scores" },
         receipt: { type: "object", description: "Ed25519-signed receipt with hashes of the task and output" },
       },
-      discoverable: true,
+      discoverable,
     },
   });
   const mp = multiPrices(env);
@@ -265,7 +268,7 @@ function getPaywall(env: Env): MiddlewareHandler {
       "/join/judge-3x3": route(p["judge-3x3"], judged(multiJudgeText(3)), undefined, multiJudgeOnForAll(env)),
       "/review": reviewRoute(rp.review, "Agent Referee sealed review — one AI reviewer checks your agent's output against its task and returns a verdict (pass, needs_changes, fail or cannot_assess), the problems it found and a signed receipt. One agent, one call; charged only if the review completes."),
       "/review-3": reviewRoute(rp["review-3"], "Agent Referee sealed review — three independent AI reviewers from three different companies check your agent's output in parallel, without seeing each other's verdicts; majority verdict, every vote in a signed receipt. One agent, one call; charged only if the review completes."),
-      "/review-5": reviewRoute(rp["review-5"], "Agent Referee sealed review — five independent AI reviewers from five different companies check your agent's output in parallel, without seeing each other's verdicts; a verdict needs 3 of the 5 votes, every vote in a signed receipt. One agent, one call; charged only if the review completes."),
+      "/review-5": reviewRoute(rp["review-5"], review5Open(env) ? "Agent Referee sealed review — five independent AI reviewers from five different companies check your agent's output in parallel, without seeing each other's verdicts; a verdict needs 3 of the 5 votes, every vote in a signed receipt. One agent, one call; charged only if the review completes." : "Agent Referee review-5 (not open yet: the service is testing it first).", review5Open(env)),
       "/review-3x2": multiRoute(mp["review-3x2"], 2),
       "/review-3x3": multiRoute(mp["review-3x3"], 3),
       // Invite matches: the host pays for both seats here; the guest joins free with the invite token.
@@ -494,6 +497,9 @@ async function reviewGuard(c: any, next: any) {
   const tier: ReviewTier = path === "/review-5" ? "review-5" : path === "/review-3" ? "review-3" : "review";
   const team = c.get("team") as TeamCaller | undefined;
   const t0 = Date.now();
+  // review-5 is the team's to test first (his words, Nov 27: "we'll be testing it before it goes out"): the public route
+  // refuses before anything else until REVIEW_5_OPEN is exactly "true"; the team allowance's route is open.
+  if (tier === "review-5" && !team && !review5Open(c.env)) return err(503, REVIEW_5_NOT_OPEN);
   if (await paidPausedNow(c.env)) return err(503, PAUSED_MSG);
   if (await reviewsPausedNow(c.env)) return err(503, REVIEWS_PAUSED_MSG);
   const body = await c.req.json().catch(() => null);

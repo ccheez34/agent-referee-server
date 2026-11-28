@@ -37,6 +37,7 @@ export const MODEL_PRICES: Record<string, PriceRow[]> = {
     { from: "2026-09-02", in: 0.75, out: 3.75, source: "Google's launch post: introductory through Dec 31, 2026 (as quoted by several outlets, read Nov 23, 2026)" },
     { from: "2027-01-01", in: 1.5, out: 7.5, source: "Google's launch post's footnote: from Jan 1, 2027 (as above)" },
   ],
+  "claude-fable-5-2": [{ from: "2026-11-09", in: 8, out: 40, source: "Anthropic's list price for Claude Fable 5.2 (its Nov 9 launch; techjacksolutions.com and cloudzero.com, read Nov 27, 2026)" }],
   "google/gemini-4-carbon": [
     { from: "2026-11-10", in: 2, out: 10, source: "Google's Gemini API pricing page, through Nov 30, 2026 (as quoted; OpenRouter's page, read Nov 23, 2026)" },
     { from: "2026-12-01", in: 4, out: 20, source: "Google's Gemini API pricing page: from Dec 1, 2026 (as quoted, read Nov 23, 2026)" },

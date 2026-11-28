@@ -1,0 +1,126 @@
+// review-5 (his decision of Nov 27, 2026, in 5.0's chat): five reviewers from five AI companies, a verdict by 3 of 5 votes
+// (else split), $0.35 until the price look, no free allowance. Default panel by his choice: Claude Fable, GPT-6 Luna, Gemini 4
+// Carbon, DeepSeek V4 Pro, Mistral Large 4. Tested by the team first: /review-5 refuses until REVIEW_5_OPEN is "true", while
+// /team/review-5 runs. No "rotate" (model_pool holds three companies). Route tests need the installed dependencies.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MatchRoom } from "../src/match.ts";
+import { Health, _resetHealthCaches } from "../src/health.ts";
+import { Gate } from "../src/gate.ts";
+import { Ledger } from "../src/ledger.ts";
+import { _clearSnapshots } from "../src/gateclient.ts";
+import { randomToken } from "../src/logic.ts";
+
+let app: any = null;
+try {
+  app = (await import("../src/index.ts")).default;
+} catch (e) {
+  console.log(`new-models route tests skipped (dependencies not installed here): ${String((e as any)?.message ?? e).slice(0, 120)}`);
+}
+const routeTest = app ? test : test.skip;
+const ctx = { waitUntil() {}, passThroughOnException() {} };
+
+const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+const b64 = (b: ArrayBuffer) => Buffer.from(b).toString("base64");
+const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privateKey)), PUBLIC_KEY: b64((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer) };
+import { DEFAULT_REVIEW_5_MODELS, REVIEW_SIZE, decideReview, reviewCommitment, reviewModels, validateReview } from "../src/review.ts";
+import { newModelsProblems } from "../src/settings.ts";
+import { companyOf } from "../src/judge.ts";
+import { hasPriceRows } from "../src/prices.ts";
+
+const FABLE = "claude-fable-5-2", LUNA = "openai/gpt-6-luna", CARBON = "google/gemini-4-carbon", DEEPSEEK = "deepseek/deepseek-v4-pro-0813", MISTRAL = "mistralai/mistral-large-4-0";
+const OPUS = "claude-opus-5-5", ARGON = "google/gemini-4-argon", KIMI = "moonshotai/kimi-k3", QWEN = "qwen/qwen3.8-max-0902";
+const FIVE = [FABLE, LUNA, CARBON, DEEPSEEK, MISTRAL];
+const SHIPPED = { JUDGE_MODEL: "google/gemini-3.7-flash", JUDGE_MODEL_POOL: [LUNA, ARGON, "google/gemini-3.7-flash"].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, "google/gemini-3.7-flash"].join(","), REVIEW_3_MODELS: [OPUS, LUNA, "google/gemini-3.7-flash"].join(",") };
+
+test("review-5: his five by default, five companies, each priced; a verdict needs 3 of 5", async () => {
+  assert.deepEqual(reviewModels("review-5", {}), FIVE);
+  assert.equal(DEFAULT_REVIEW_5_MODELS, FIVE.join(","));
+  assert.equal(new Set(FIVE.map(companyOf)).size, 5);
+  // Fable is in no list but this one, so its price is in the table for the price look; the opt-in models get theirs there.
+  assert.ok(hasPriceRows(FABLE));
+  assert.equal(REVIEW_SIZE["review-5"], 5);
+  const c = await reviewCommitment("review-5", {});
+  assert.deepEqual(c.models, FIVE);
+  assert.equal(c.decision_rule, "majority");
+  // 3 of 5 wins; 2-2-1 is split; cannot_assess counts as a vote
+  assert.equal(decideReview("majority", ["pass", "pass", "pass", "fail", "fail"]).verdict, "pass");
+  assert.equal(decideReview("majority", ["pass", "pass", "needs_changes", "needs_changes", "fail"]).verdict, "split");
+  assert.equal(decideReview("majority", ["cannot_assess", "cannot_assess", "cannot_assess", "pass", "pass"]).verdict, "cannot_assess");
+  assert.equal(decideReview("majority", ["fail", "fail", "fail", "fail", "pass"]).verdict, "fail");
+  // the shipped settings are fine with Carbon in review-5's five (his decision), and a bad five stops the service
+  assert.equal(newModelsProblems(SHIPPED).join(" | "), "");
+  assert.match(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: [FABLE, OPUS, LUNA, CARBON, MISTRAL].join(",") }).join(" | "), /review-5 takes five models from five different companies/);
+});
+
+test("review-5's panel: five named models from five companies, or the default; no rotate; four or six refused", async () => {
+  assert.equal(validateReview({ task: "A task long enough", output: "ok", panel: [OPUS, LUNA, ARGON, KIMI, QWEN] }, "review-5").ok, true);
+  for (const panel of [[OPUS, LUNA, ARGON, KIMI], [OPUS, LUNA, ARGON, KIMI, QWEN, MISTRAL]]) {
+    const v = validateReview({ task: "A task long enough", output: "ok", panel }, "review-5");
+    assert.equal(v.ok, false, String(panel.length));
+    assert.match((v as any).error, /an array of 5 model ids/);
+  }
+  await assert.rejects(reviewCommitment("review-5", {}, "rotate"), /a rotating panel of 5 needs 5/);
+  await assert.rejects(reviewCommitment("review-5", {}, [OPUS, "claude-sonnet-5-5", LUNA, ARGON, KIMI]), /compan/i);
+  const named = await reviewCommitment("review-5", {}, [OPUS, LUNA, ARGON, KIMI, QWEN]);
+  assert.deepEqual(named.models, [OPUS, LUNA, ARGON, KIMI, QWEN]);
+});
+
+const TEAM_TOKEN = "t".repeat(40);
+function memFull() {
+  const d = new Map<string, unknown>();
+  return { storage: { async get(k: string) { return structuredClone(d.get(k)); }, async put(k: string, v: unknown) { d.set(k, structuredClone(v)); }, async delete(k: any) { for (const x of [k].flat()) d.delete(x); return true; }, async list(o: { prefix?: string } = {}) { return new Map([...d.keys()].filter((k) => k.startsWith(o.prefix ?? "")).sort().map((k) => [k, structuredClone(d.get(k))])); }, async deleteAll() { d.clear(); }, async setAlarm() {} } };
+}
+const ns = (make: () => any) => { const objs = new Map<string, any>(); return { idFromName: (n: string) => n, get: (id: string) => { if (!objs.has(id)) objs.set(id, make()); const o = objs.get(id); return { fetch: (u: any, i?: any) => o.fetch(u instanceof Request ? u : new Request(u, i)) }; } }; };
+function service(extra: Record<string, unknown> = {}) {
+  _clearSnapshots();
+  _resetHealthCaches();
+  const e: any = {
+    ...keys, ...SHIPPED,
+    PAY_TO: "0x0000000000000000000000000000000000000001", NETWORK: "base-sepolia", PAYMENTS_ENABLED: "false", STAGING: "true",
+    FAKE_AI: "true", FAKE_AI_DELAY_MS: "1-5", ANTHROPIC_API_KEY: "fake", OPENROUTER_API_KEY: "fake",
+    FREE_REVIEW_DAILY_BUDGET_USD: "3.00",
+    TEAM_TOKEN, TEAM_MEMBERS: "1.0,2.0,3.0,4.0,5.0", TEAM_MEMBER_DAILY_USD: "5.00", TEAM_DAILY_USD: "8.00",
+    GATES: ns(() => new Gate(memFull() as any)),
+    HEALTH: ns(() => new Health(memFull() as any)),
+    ...extra,
+  };
+  e.LEDGER = ns(() => new Ledger(memFull() as any, e));
+  e.MATCHES = ns(() => new MatchRoom(memFull() as any, e));
+  return e;
+}
+const req = async (e: any, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const res = await app.fetch(new Request(`https://x${path}`, body === undefined ? { headers: { "cf-connecting-ip": "203.0.113.7", ...headers } } : { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7", ...headers }, body: JSON.stringify(body) }), e, ctx);
+  return { status: res.status, body: (await res.json().catch(() => null)) as any };
+};
+const asTeam = { "x-team-token": TEAM_TOKEN, "x-team-member": "5.0" };
+const WORK = { task: "Add 2 and 2 and give only the number.", output: "4" };
+
+routeTest("review-5 on the routes: the team's route runs his five and signs five votes; the public route refuses until REVIEW_5_OPEN; no free route", async () => {
+  const e = service();
+  const t = await req(e, "/team/review-5", WORK, asTeam);
+  assert.equal(t.status, 200, JSON.stringify(t.body).slice(0, 400));
+  assert.equal(t.body.receipt.payload.tier, "review-5");
+  assert.deepEqual(t.body.receipt.payload.reviewers.models, FIVE);
+  assert.equal(t.body.receipt.payload.votes.length, 5);
+  assert.equal(t.body.receipt.payload.reviewers.decision_rule, "majority");
+  assert.equal(t.body.receipt.payload.funding, "team");
+  // the team's allowance is charged review-5's price
+  const allowance = await req(e, "/team/allowance", undefined, asTeam);
+  assert.equal(allowance.body.prices["review-5"], "$0.35");
+  // public route, closed: refused before anything else
+  const pub = await req(e, "/review-5", WORK);
+  assert.equal(pub.status, 503);
+  assert.match(pub.body.error, /review-5 isn't open yet: the service is testing it first\. Nothing was charged\./);
+  // opened: the public route runs (payments are off in this test service)
+  const open = await req(service({ REVIEW_5_OPEN: "true" }), "/review-5", WORK);
+  assert.equal(open.status, 200, JSON.stringify(open.body).slice(0, 400));
+  assert.equal(open.body.receipt.payload.votes.length, 5);
+  // no free allowance: there's no free route for it
+  assert.equal((await req(e, "/free/review-5", WORK)).status, 404);
+  // /reviewers lists it with its price, its five and its note
+  const r = await req(e, "/reviewers");
+  assert.equal(r.body.tiers["review-5"].price, "$0.35");
+  assert.deepEqual(r.body.tiers["review-5"].models, FIVE);
+  assert.match(r.body.tiers["review-5"].note, /3 of 5/);
+});
