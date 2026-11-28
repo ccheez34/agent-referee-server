@@ -53,14 +53,31 @@ test("review-5: his five by default, five companies, each priced; a verdict need
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: [FABLE, OPUS, LUNA, CARBON, MISTRAL].join(",") }).join(" | "), /review-5 takes five models from five different companies/);
 });
 
-test("review-5's panel: five named models from five companies, or the default; no rotate; four or six refused", async () => {
+test("review-5's panel: five named models from five companies, the default, or rotate across five companies; four or six refused", async () => {
   assert.equal(validateReview({ task: "A task long enough", output: "ok", panel: [OPUS, LUNA, ARGON, KIMI, QWEN] }, "review-5").ok, true);
   for (const panel of [[OPUS, LUNA, ARGON, KIMI], [OPUS, LUNA, ARGON, KIMI, QWEN, MISTRAL]]) {
     const v = validateReview({ task: "A task long enough", output: "ok", panel }, "review-5");
     assert.equal(v.ok, false, String(panel.length));
     assert.match((v as any).error, /an array of 5 model ids/);
   }
-  await assert.rejects(reviewCommitment("review-5", {}, "rotate"), /a rotating panel of 5 needs 5/);
+  // rotate (his 22:36): five different companies, drawn from model_pool, his five and the opt-in models
+  const seen = new Set<string>();
+  let i = 0;
+  const rand = () => ((i = (i * 7919 + 104729) % 1000003) / 1000003);
+  for (let k = 0; k < 40; k++) {
+    const r = await reviewCommitment("review-5", {}, "rotate", rand);
+    assert.equal(new Set(r.models.map(companyOf)).size, 5, r.models.join(","));
+    for (const m of r.models) seen.add(m);
+    assert.equal(r.panel_selection?.mode, "rotate");
+    assert.ok(r.panel_selection?.pool?.includes(FABLE) && r.panel_selection?.pool?.includes(KIMI));
+  }
+  assert.ok(seen.has(FABLE) || seen.has(OPUS), "Anthropic comes up");
+  assert.ok(seen.size > 5, `the draws vary: ${[...seen].join(",")}`);
+  // a request may name Fable on review-5 (it's in review-5's five), not on review-3
+  assert.deepEqual((await reviewCommitment("review-5", {}, [FABLE, LUNA, ARGON, KIMI, QWEN])).models, [FABLE, LUNA, ARGON, KIMI, QWEN]);
+  await assert.rejects(reviewCommitment("review-3", {}, [FABLE, LUNA, ARGON]), /Not in the approved model pool: claude-fable-5-2/);
+  // review-3's rotate is unchanged: model_pool only
+  for (let k = 0; k < 20; k++) for (const m of (await reviewCommitment("review-3", {}, "rotate", rand)).models) assert.ok(!m.includes("kimi") && m !== FABLE, m);
   await assert.rejects(reviewCommitment("review-5", {}, [OPUS, "claude-sonnet-5-5", LUNA, ARGON, KIMI]), /compan/i);
   const named = await reviewCommitment("review-5", {}, [OPUS, LUNA, ARGON, KIMI, QWEN]);
   assert.deepEqual(named.models, [OPUS, LUNA, ARGON, KIMI, QWEN]);

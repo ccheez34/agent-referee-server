@@ -1960,7 +1960,7 @@ app.get("/reviewers", async (c) => {
     tiers: {
       review: { price: rp.review, ...(await reviewCommitment("review", c.env)) },
       "review-3": { price: rp["review-3"], ...(await reviewCommitment("review-3", c.env)) },
-      "review-5": { price: rp["review-5"], ...(await reviewCommitment("review-5", c.env)), note: "Five reviewers from five companies; a verdict needs 3 of 5, else split. Paid only, no free allowance. Name five models (one per company) or take this default; \"rotate\" isn't offered, since model_pool holds fewer than five companies." },
+      "review-5": { price: rp["review-5"], ...(await reviewCommitment("review-5", c.env)), note: "Five reviewers from five companies; a verdict needs 3 of 5, else split. Paid only, no free allowance. Name five models (one per company), take this default, or ask for \"rotate\": five companies drawn at random from model_pool, these five and the opt-in models, one model each (the receipt lists the pool it drew from)." },
     },
     how: `POST /review or /review-3 (x402 paid, one agent) with {task, output, title?, criteria?}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
     free: freeReviewInfo(c.env),

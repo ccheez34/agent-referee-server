@@ -12,7 +12,7 @@
 import { LIMITS, canonicalJson, panelShapeError, sha256Hex, validateCriteria } from "./logic.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
-import { allowedModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
+import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-5";
 export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3", "review-5"];
@@ -141,8 +141,14 @@ export async function reviewCommitment(
         `${tooSmall.join(", ")} can't reliably review inputs this long (task + output is ${inputChars} characters; the limit for ${tooSmall.length > 1 ? "these models" : "this model"} is ${rule.max_chars_for_light_models}). Choose other reviewers, use "rotate" (it leaves them out for long inputs), or shorten the input.`,
       );
   }
+  // review-5 (his word, Nov 27 22:36: "you can make a random pick that includes the same models"): its "rotate" draws one
+  // model from each of five companies out of model_pool, review-5's own five and the opt-in models, and a request may
+  // name review-5's five (Fable is in no other list). Every other tier draws from model_pool only, as before.
+  const r5 = tier === "review-5" ? reviewModels("review-5", env as any) : [];
+  const drawPool = tier === "review-5" ? [...new Set([...pool, ...r5, ...optInModels(env)])].filter((m) => !(long && light(m))) : pool;
+  const allowed = tier === "review-5" ? [...new Set([...allowedModels(env), ...r5])] : allowedModels(env);
   // Throws a readable Error if the request names a model outside the pool.
-  const picked = panel ? choosePanel(panel, REVIEW_SIZE[tier], pool, rand, allowedModels(env)) : undefined;
+  const picked = panel ? choosePanel(panel, REVIEW_SIZE[tier], drawPool, rand, allowed) : undefined;
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
   // gets the same answer. They're off for the public until NEW_MODELS_ENABLED; a team-allowance call may name one.
   const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m)))];
@@ -169,8 +175,8 @@ export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google
 /** review-5's default panel when REVIEW_5_MODELS isn't set: five AI companies, his choice (Nov 27, 21:35 MST, 5.0's chat:
  * "Fable, Luna, Carbon, Deepseek, Mistral agreed"). Three of them sit outside model_pool: Claude Fable (in no list but this
  * one), Gemini 4 Carbon (a new model) and DeepSeek and Mistral (opt-in). They're this tier's default by his decision and
- * nowhere else: never drawn at random (review-5 has no "rotate": model_pool holds three companies), and a request naming
- * its own five is checked against allowedModels as on review-3. settings.ts exempts this setting from the new-model rule. */
+ * nowhere else. review-5's "rotate" draws five companies from model_pool, these five and the opt-in models (his word of
+ * 22:36); a request may name these five too. settings.ts exempts this setting from the new-model rule. */
 export const DEFAULT_REVIEW_5_MODELS = "claude-fable-5-2,openai/gpt-6-luna,google/gemini-4-carbon,deepseek/deepseek-v4-pro-0813,mistralai/mistral-large-4-0";
 
 /** review: one model (REVIEW_MODEL, default Claude Sonnet). review-3: three AI companies (REVIEW_3_MODELS). Claude may
