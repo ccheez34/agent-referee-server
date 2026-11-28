@@ -215,7 +215,7 @@ export function modelPool(env: { MODEL_POOL?: string }): string[] {
  * review "rotate" uses modelPool only. Judges draw from judgePool, which may include one of them (Mistral, since
  * Oct 30). Their calls go only to OpenRouter hosts that don't collect request data (see privacyRouting).
  */
-export const DEFAULT_OPT_IN_MODELS = "mistralai/mistral-large-4-0,deepseek/deepseek-v4-pro-0813,qwen/qwen3.8-max-0902,moonshotai/kimi-k3,moonshotai/kimi-k3.1-pro,z-ai/glm-5.3";
+export const DEFAULT_OPT_IN_MODELS = "mistralai/mistral-large-4-0,deepseek/deepseek-v4-pro-0813,qwen/qwen3.8-max-0902,moonshotai/kimi-k3,moonshotai/kimi-k3.1-pro,z-ai/glm-5.3,deepseek/deepseek-v4.1-flash";
 export function optInModels(env: { OPT_IN_MODELS?: string }): string[] {
   return splitModels(env.OPT_IN_MODELS ?? DEFAULT_OPT_IN_MODELS);
 }

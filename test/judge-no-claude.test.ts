@@ -669,6 +669,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // now name review-5.
   // The review-3 rounds of Nov 28 changed one value, new_models_note (review-5's own five are the exception to the
   // open switch), and nothing else.
+  // DeepSeek V4.1 Flash (his 08:09 Nov 28) joined opt_in_models, and long_inputs.slow_opt_in_models says review-5's rotate may
+  // draw an opt-in model; nothing else changed.
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).
