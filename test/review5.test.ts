@@ -1,7 +1,8 @@
 // review-5 (his decision of Nov 27, 2026, in 5.0's chat): five reviewers from five AI companies, a verdict by 3 of 5 votes
-// (else split), $0.35 until the price look, no free allowance. Default panel by his choice: Claude Fable, GPT-6 Luna, Gemini 4
-// Carbon, DeepSeek V4 Pro, Mistral Large 4. Tested by the team first: /review-5 refuses until REVIEW_5_OPEN is "true", while
-// /team/review-5 runs. No "rotate" (model_pool holds three companies). Route tests need the installed dependencies.
+// (else split), $0.35 until the price look, no free allowance. Default panel by his choice: Claude Fable, GPT-6 Astra (his
+// 07:05 Nov 28, in Luna's place), Gemini 4 Carbon, DeepSeek V4 Pro, Mistral Large 4. Team-only until it has a better price:
+// /review-5 refuses until REVIEW_5_OPEN is "true", while /team/review-5 runs. "rotate" draws five companies from model_pool,
+// these five and the opt-in models (his 22:36 Nov 27). Route tests need the installed dependencies.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MatchRoom } from "../src/match.ts";
@@ -144,4 +145,13 @@ routeTest("review-5 on the routes: the team's route runs his five and signs five
   assert.equal(r.body.tiers["review-5"].price, "$0.35");
   assert.deepEqual(r.body.tiers["review-5"].models, FIVE);
   assert.match(r.body.tiers["review-5"].note, /3 of 5/);
+  assert.equal(r.body.tiers["review-5"].open, false);
+  assert.match(r.body.tiers["review-5"].note, /^Not open yet/);
+  assert.doesNotMatch(r.body.how, /review-5/);
+  assert.match(r.body.how_votes_combine, /review-5: a verdict with 3 or more of the 5 votes wins/);
+  assert.match(r.body.split, /review-3 and review-5 only/);
+  const ro = await req(service({ REVIEW_5_OPEN: "true" }), "/reviewers");
+  assert.equal(ro.body.tiers["review-5"].open, true);
+  assert.match(ro.body.tiers["review-5"].note, /^Five reviewers/);
+  assert.match(ro.body.how, /or \/review-5 \(x402/);
 });

@@ -664,6 +664,9 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // Sol, Astra and Kimi K3.1 Pro (Nov 28, his 07:05 word) changed three values and nothing else (checked key by key):
   // new_models and opt_in_models gained them, review-5's default took Astra for Luna, and new_models_note now says
   // its no-rotate/no-default line is for review and review-3 (review-5's default already held Carbon).
+  // review-5's wording (Nov 28) changed four values and added one key, and nothing else (checked key by key):
+  // tiers.review-5.open (false as shipped), its note (says not open yet), how_votes_combine, split and choosing_the_reviewers
+  // now name review-5.
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).
