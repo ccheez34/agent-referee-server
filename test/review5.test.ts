@@ -55,6 +55,10 @@ test("review-5: his five by default, five companies, each priced; a verdict need
   // six models: refused as written, not cut to the first five (review-3 of Nov 28, part A)
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: [...FIVE, KIMI].join(",") }).join(" | "), /review-5 takes five models from five different companies/);
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: FIVE.slice(0, 4).join(",") }).join(" | "), /review-5 takes five/);
+  // a blank or comma-only setting is refused too: at run time it would give an empty panel (reviewModels doesn't fall back
+  // on it), so stopping at start is the safe reading (round 2, Nov 28: Opus and Carbon would have it fall back; 5.0 disagreed)
+  for (const v of [" ", ",,"]) assert.match(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: v }).join(" | "), /review-5 takes five/, JSON.stringify(v));
+  assert.equal(newModelsProblems({ ...SHIPPED, REVIEW_5_MODELS: "" }).join(" | "), "");
   // naming review-5's own five (Astra and Carbon are new models) is taken like the default, even for the public with the
   // new-model switch off; another new model named on review-5 is still checked
   assert.deepEqual((await reviewCommitment("review-5", {}, FIVE)).models, FIVE);
