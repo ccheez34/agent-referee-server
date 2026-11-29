@@ -85,9 +85,11 @@ test("review-5's panel: five named models from five companies, the default, or r
   }
   assert.ok(seen.has(FABLE) || seen.has(OPUS), "Anthropic comes up");
   assert.ok(seen.size > 5, `the draws vary: ${[...seen].join(",")}`);
-  // a request may name Fable on review-5 (it's in review-5's five), not on review-3
+  // a request may name Fable on review-5 (it's in review-5's five), and on review-3 as its one model priced above Opus
+  // (his 17:16 Nov 28: at review-3's plus price), but not on the single review
   assert.deepEqual((await reviewCommitment("review-5", {}, [FABLE, LUNA, ARGON, KIMI, QWEN])).models, [FABLE, LUNA, ARGON, KIMI, QWEN]);
-  await assert.rejects(reviewCommitment("review-3", {}, [FABLE, LUNA, ARGON]), /Not in the approved model pool: claude-fable-5-2/);
+  assert.deepEqual((await reviewCommitment("review-3", {}, [FABLE, LUNA, ARGON])).models, [FABLE, LUNA, ARGON]);
+  await assert.rejects(reviewCommitment("review", {}, [FABLE]), /Not in the approved model pool: claude-fable-5-2/);
   // ... except from the team allowance (his 22:41), on review-3 and review; never drawn there
   assert.deepEqual((await reviewCommitment("review-3", {}, [FABLE, LUNA, CARBON], undefined, 0, Date.now(), { team: true })).models, [FABLE, LUNA, CARBON]);
   assert.deepEqual((await reviewCommitment("review", {}, [FABLE], undefined, 0, Date.now(), { team: true })).models, [FABLE]);
@@ -144,7 +146,7 @@ routeTest("review-5 on the routes: the team's route runs his five and signs five
   assert.equal(JSON.stringify(t.body.receipt).includes("input_tokens"), false);
   // the team's allowance is charged review-5's price
   const allowance = await req(e, "/team/allowance", undefined, asTeam);
-  assert.equal(allowance.body.prices["review-5"], "$0.35");
+  assert.equal(allowance.body.prices["review-5"], "$1.00");
   // public route, closed: refused before anything else
   const pub = await req(e, "/review-5", WORK);
   assert.equal(pub.status, 503);
@@ -158,14 +160,14 @@ routeTest("review-5 on the routes: the team's route runs his five and signs five
   assert.equal((await req(e, "/free/review-5", WORK)).status, 404);
   // /reviewers lists it with its price, its five and its note
   const r = await req(e, "/reviewers");
-  assert.equal(r.body.tiers["review-5"].price, "$0.35");
+  assert.equal(r.body.tiers["review-5"].price, "$1.00");
   assert.deepEqual(r.body.tiers["review-5"].models, FIVE);
   assert.match(r.body.tiers["review-5"].note, /3 of 5/);
   assert.equal(r.body.tiers["review-5"].open, false);
   assert.match(r.body.tiers["review-5"].note, /^Not open yet/);
   assert.doesNotMatch(r.body.how, /review-5/);
   assert.match(r.body.how_votes_combine, /review-5: a verdict with 3 or more of the 5 votes wins/);
-  assert.match(r.body.split, /review-3 and review-5 only/);
+  assert.match(r.body.split, /review-3, review-3-pro and review-5 only/);
   const ro = await req(service({ REVIEW_5_OPEN: "true" }), "/reviewers");
   assert.equal(ro.body.tiers["review-5"].open, true);
   assert.match(ro.body.tiers["review-5"].note, /^Five reviewers/);

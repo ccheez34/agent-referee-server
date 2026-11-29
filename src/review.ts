@@ -12,12 +12,13 @@
 import { LIMITS, canonicalJson, panelShapeError, sha256Hex, validateCriteria } from "./logic.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
+import { priceOn } from "./prices.ts";
 import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
-export type ReviewTier = "review" | "review-3" | "review-5";
-export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3", "review-5"];
-/** The tiers with a free daily allowance: review-5 has none (his choice, Nov 27). */
-export type FreeReviewTier = Exclude<ReviewTier, "review-5">;
+export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
+export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3", "review-3-pro", "review-5"];
+/** The tiers with a free daily allowance: review-3-pro and review-5 have none (his choices, Nov 27 and 28). */
+export type FreeReviewTier = Exclude<ReviewTier, "review-5" | "review-3-pro">;
 export const isReviewTier = (t: string): t is ReviewTier => (REVIEW_TIERS as string[]).includes(t);
 
 export const REVIEW_VERDICTS = ["pass", "needs_changes", "fail", "cannot_assess"] as const;
@@ -78,8 +79,29 @@ export const REVIEW_MESSAGE_FORMAT = [
 ].join("\n");
 
 export type ReviewDecisionRule = "single" | "majority";
-export const REVIEW_RULE: Record<ReviewTier, ReviewDecisionRule> = { review: "single", "review-3": "majority", "review-5": "majority" };
-export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 3, "review-5": 5 };
+export const REVIEW_RULE: Record<ReviewTier, ReviewDecisionRule> = { review: "single", "review-3": "majority", "review-3-pro": "majority", "review-5": "majority" };
+export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 3, "review-3-pro": 3, "review-5": 5 };
+
+/** The model a "stronger" model is measured against: one priced above it (input or output, on that day) is stronger. */
+export const STRONGER_THAN = "claude-opus-5-5";
+/** A model priced above Opus on input or output on that day (his 08:05 and 08:09 Nov 28: "any model priced above opus").
+ * A model with no price row isn't counted stronger (the opt-in models are all far cheaper; prices.ts lists them). */
+export function isStrongerModel(model: string, at: number = Date.now()): boolean {
+  const ref = priceOn(STRONGER_THAN, at), row = priceOn(model, at);
+  return !!ref && !!row && (row.in > ref.in || row.out > ref.out);
+}
+/** review-3's price band (his 17:16 and 17:19 Nov 28): "plus" when the request names one stronger model, which costs
+ * PRICE_REVIEW_3_PLUS instead of PRICE_REVIEW_3. Two or more in one panel (or one set of an agreed set) are refused: that's
+ * review-3-pro. Every named model counts, so the price is known before payment and the same request always gets it. */
+export function reviewPriceBand(tier: ReviewTier, panel: PanelRequest | undefined, at: number = Date.now()): "standard" | "plus" {
+  if (tier !== "review-3" || !panel || panel === "rotate") return "standard";
+  const sets: string[][] = Array.isArray(panel) && Array.isArray(panel[0]) ? (panel as string[][]) : [namedModels(panel)];
+  for (const set of sets) {
+    const strong = [...new Set(set.filter((m) => isStrongerModel(m, at)))];
+    if (strong.length > 1) throw new Error(`${strong.join(", ")} are each priced above Opus: review-3 takes at most one such model (at its plus price). review-3-pro has Fable, Astra and Carbon by default.`);
+  }
+  return namedModels(panel).some((m) => isStrongerModel(m, at)) ? "plus" : "standard";
+}
 
 export function buildReviewMessage(task: string, output: string, title?: string, criteria?: Criterion[]): string {
   return [
@@ -144,13 +166,19 @@ export async function reviewCommitment(
   // review-5 (his word, Nov 27 22:36: "you can make a random pick that includes the same models"): its "rotate" draws one
   // model from each of five companies out of model_pool, review-5's own five and the opt-in models, and a request may
   // name review-5's five (Fable is in no other list). Every other tier draws from model_pool only, as before.
-  const r5 = tier === "review-5" ? reviewModels("review-5", env as any) : [];
-  const drawPool = tier === "review-5" ? [...new Set([...pool, ...r5, ...optInModels(env)])].filter((m) => !(long && light(m))) : pool;
+  // review-3-pro (his 17:19 Nov 28) works the same way with its own three: Fable, Astra, Carbon.
+  const r5 = tier === "review-5" || tier === "review-3-pro" ? reviewModels(tier, env as any) : [];
+  const drawPool = tier === "review-5" || tier === "review-3-pro" ? [...new Set([...pool, ...r5, ...optInModels(env)])].filter((m) => !(long && light(m))) : pool;
   // On review and review-3, review-5's own models that no other list holds (Claude Fable) may be named by a team-allowance
   // call only (his 22:41: "need more fable carbon n neon on review3"), until the price look prices them for everyone:
   // Fable's list price is twice Opus's, which review-3's public price doesn't cover.
   const teamExtra = caller.team === true ? reviewModels("review-5", env as any) : [];
-  const allowed = tier === "review-5" ? [...new Set([...allowedModels(env), ...r5])] : [...new Set([...allowedModels(env), ...teamExtra])];
+  // On review-3 anyone may name one model priced above Opus (Fable among them) at review-3's plus price (his 17:16 Nov 28);
+  // reviewPriceBand counts them and refuses two. The single review keeps Fable team-only: $0.05 can't carry it.
+  const stronger = tier === "review-3" ? reviewModels("review-3-pro", env as any).filter((m) => isStrongerModel(m, at)) : [];
+  const allowed =
+    tier === "review-5" || tier === "review-3-pro" ? [...new Set([...allowedModels(env), ...r5])] : [...new Set([...allowedModels(env), ...teamExtra, ...stronger])];
+  reviewPriceBand(tier, panel, at);
   // Throws a readable Error if the request names a model outside the pool.
   const picked = panel ? choosePanel(panel, REVIEW_SIZE[tier], drawPool, rand, allowed) : undefined;
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
@@ -164,7 +192,8 @@ export async function reviewCommitment(
   // the light models on a long input (a model the request can't name can't be the one that covers the new model's price).
   // A team-allowance call skips the price cover (his 07:05 Nov 28: team-only until there's a better price): the
   // public price is what protects the margin, and the team's runs are paid from his own pool either way.
-  for (const m of caller.team === true ? [] : news) {
+  // On review-3 a stronger model pays its own way (the plus price), so the cover rule is for the others.
+  for (const m of caller.team === true ? [] : news.filter((m) => !(tier === "review-3" && isStrongerModel(m, at)))) {
     const why = newModelPriceProblem(env, m, tier, at, pool);
     if (why) throw new Error(why);
   }
@@ -187,12 +216,16 @@ export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google
  * Gemini 4 Carbon (new models) and DeepSeek and Mistral (opt-in). They're this tier's default by his decision and
  * nowhere else. review-5's "rotate" draws five companies from model_pool, these five and the opt-in models (his word of
  * 22:36); a request may name these five too. settings.ts exempts this setting from the new-model rule. */
+/** review-3-pro's default panel when REVIEW_3_PRO_MODELS isn't set (his 17:19 Nov 28: "review-3-pro sounds good since
+ * it's the top models"): Claude Fable, GPT-6 Astra, Gemini 4 Carbon. Exempt from the new-model default rule, as review-5's. */
+export const DEFAULT_REVIEW_3_PRO_MODELS = "claude-fable-5-2,openai/gpt-6-astra,google/gemini-4-carbon";
 export const DEFAULT_REVIEW_5_MODELS = "claude-fable-5-2,openai/gpt-6-astra,google/gemini-4-carbon,deepseek/deepseek-v4-pro-0813,mistralai/mistral-large-4-0";
 
 /** review: one model (REVIEW_MODEL, default Claude Sonnet). review-3: three AI companies (REVIEW_3_MODELS). Claude may
  * still review: reviews aren't judge panels. */
-export function reviewModels(tier: ReviewTier, env: PanelEnv & { REVIEW_MODEL?: string; REVIEW_3_MODELS?: string; REVIEW_5_MODELS?: string }): string[] {
+export function reviewModels(tier: ReviewTier, env: PanelEnv & { REVIEW_MODEL?: string; REVIEW_3_MODELS?: string; REVIEW_3_PRO_MODELS?: string; REVIEW_5_MODELS?: string }): string[] {
   if (tier === "review") return [env.REVIEW_MODEL || "claude-sonnet-5-5"];
+  if (tier === "review-3-pro") return (env.REVIEW_3_PRO_MODELS || DEFAULT_REVIEW_3_PRO_MODELS).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3);
   if (tier === "review-5") return (env.REVIEW_5_MODELS || DEFAULT_REVIEW_5_MODELS).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 5);
   return (env.REVIEW_3_MODELS || DEFAULT_REVIEW_3_MODELS).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3);
 }

@@ -10,7 +10,7 @@ import { DEFAULT_MODEL_POOL, companyOf, modelPool, newModels, optInModels, panel
 import { reviewModels } from "./review.ts";
 import { hasPriceRows } from "./prices.ts";
 
-export type SettingsEnv = JudgeEnv & { REVIEW_MODEL?: string; REVIEW_3_MODELS?: string; REVIEW_5_MODELS?: string };
+export type SettingsEnv = JudgeEnv & { REVIEW_MODEL?: string; REVIEW_3_MODELS?: string; REVIEW_3_PRO_MODELS?: string; REVIEW_5_MODELS?: string };
 const split = (s?: string) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
 
 /** Each setting that picks default models, with the models it gives: as set, or the code's own default for it. */
@@ -19,6 +19,7 @@ export function defaultModelsBySetting(env: SettingsEnv): Record<string, string[
     MODEL_POOL: modelPool(env),
     REVIEW_MODEL: reviewModels("review", env),
     REVIEW_3_MODELS: reviewModels("review-3", env),
+    REVIEW_3_PRO_MODELS: reviewModels("review-3-pro", env),
     REVIEW_5_MODELS: reviewModels("review-5", env),
     JUDGE_MODEL: tierModels(env, "judge"),
     PANEL_MODELS: split(env.PANEL_MODELS),
@@ -45,8 +46,11 @@ export function newModelsProblems(env: SettingsEnv): string[] {
   // (found by the review-3 of Nov 28, part A).
   const r5 = env.REVIEW_5_MODELS ? split(env.REVIEW_5_MODELS) : reviewModels("review-5", env);
   if (r5.length !== 5 || new Set(r5.map(companyOf)).size !== 5) out.push(`REVIEW_5_MODELS gives ${r5.join(", ")}: review-5 takes five models from five different companies.`);
+  // review-3-pro the same way (his 17:19 Nov 28: Fable, Astra and Carbon by default; two of them are new models).
+  const pro = env.REVIEW_3_PRO_MODELS ? split(env.REVIEW_3_PRO_MODELS) : reviewModels("review-3-pro", env);
+  if (pro.length !== 3 || new Set(pro.map(companyOf)).size !== 3) out.push(`REVIEW_3_PRO_MODELS gives ${pro.join(", ")}: review-3-pro takes three models from three different companies.`);
   for (const [key, models] of Object.entries(defaultModelsBySetting(env)))
-    for (const m of new Set(models)) if (key !== "REVIEW_5_MODELS" && news.includes(m)) out.push(`${key} gives ${m}, a new model (NEW_MODELS): a new model is never drawn and never a default. Change ${key}, or take ${m} out of NEW_MODELS once its trials are done.`);
+    for (const m of new Set(models)) if (key !== "REVIEW_5_MODELS" && key !== "REVIEW_3_PRO_MODELS" && news.includes(m)) out.push(`${key} gives ${m}, a new model (NEW_MODELS): a new model is never drawn and never a default. Change ${key}, or take ${m} out of NEW_MODELS once its trials are done.`);
   for (const m of trialedJudges(env)) if (!news.includes(m)) out.push(`TRIALED_JUDGES: ${m} isn't in NEW_MODELS. TRIALED_JUDGES lists only new models that passed a judge trial.`);
   return out;
 }

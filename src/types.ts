@@ -53,7 +53,9 @@ export interface Env {
   PRICE_JUDGE_3?: string; // per seat, 3-judge panel
   PRICE_REVIEW?: string; // sealed review, one reviewer (per review, default $0.05)
   PRICE_REVIEW_3?: string; // sealed review, three reviewers (per review, default $0.20)
-  PRICE_REVIEW_5?: string; // review-5's price (default "$0.35", his choice of Nov 27 until the price look)
+  PRICE_REVIEW_5?: string; // review-5's price (default "$1.00": his yes on price sheet v3, Nov 28)
+  PRICE_REVIEW_3_PLUS?: string; // review-3 when the request names one model priced above Opus (default "$0.50", sheet v3)
+  PRICE_REVIEW_3_PRO?: string; // review-3-pro's price (default "$0.75", sheet v3)
   PRICE_REVIEW_3X2?: string; // multi-part review, 2 pieces (per review, default $0.60)
   PRICE_REVIEW_3X3?: string; // multi-part review, 3 pieces (per review, default $0.70)
   MULTI_PART_ENABLED?: string; // "true" opens /review-3x2 and /review-3x3 to everyone; otherwise only x-operator-token: <ADMIN_TOKEN>
@@ -84,6 +86,8 @@ export interface Env {
   REVIEW_3_MODELS?: string; // review-3's default panel (default DEFAULT_REVIEW_3_MODELS in review.ts), apart from the judge settings
   REVIEW_5_OPEN?: string; // "true" opens /review-5 to everyone; until then only /team/review-5 (his Nov 27: tested first)
   REVIEW_5_MODELS?: string; // review-5's default panel, five companies (default DEFAULT_REVIEW_5_MODELS in review.ts)
+  REVIEW_3_PRO_OPEN?: string; // "true" opens /review-3-pro to everyone; until then only /team/review-3-pro
+  REVIEW_3_PRO_MODELS?: string; // review-3-pro's default panel, three companies (default DEFAULT_REVIEW_3_PRO_MODELS)
   REVEAL_WINDOW_SECONDS?: string;
   JOIN_WAIT_SECONDS?: string; // how long a paid join waits for the other seats (default 15, max 60)
   DEMO_DAILY_LIMIT?: string; // free demo matches allowed per day (UTC), across everyone (default 2000)

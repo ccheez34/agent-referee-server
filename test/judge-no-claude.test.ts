@@ -671,6 +671,9 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // open switch), and nothing else.
   // DeepSeek V4.1 Flash (his 08:09 Nov 28) joined opt_in_models, and long_inputs.slow_opt_in_models says review-5's rotate may
   // draw an opt-in model; nothing else changed.
+  // The review-3 tiers (his 17:16 and 17:19 Nov 28; price sheet v3) added tiers["review-3-pro"], review-3's note and
+  // price_with_one_stronger_model, and stronger_models; review-5's price became $1.00; how_votes_combine, split,
+  // choosing_the_reviewers and new_models_note name the new rules. Nothing else changed (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).

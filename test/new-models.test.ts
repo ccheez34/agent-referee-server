@@ -18,7 +18,7 @@ import {
   modelPool, newModelPriceProblem, newModels, newModelsNotOpen, newModelsOpen, newUntrialed, optInModels, trialedJudges,
 } from "../src/judge.ts";
 import { defaultModelsBySetting, newModelsProblems } from "../src/settings.ts";
-import { DEFAULT_REVIEW_3_MODELS, reviewCommitment, reviewModels } from "../src/review.ts";
+import { DEFAULT_REVIEW_3_MODELS, reviewCommitment, reviewModels, reviewPriceBand } from "../src/review.ts";
 import {
   DEFAULT_MULTI_PART_EXCLUDE, LIVE_TEST_LONGEST_ANSWERS, MULTI_DEFAULT_PRICES, MULTI_TIERS, multiCommitment, multiExcluded, multiModels, multiReviewCostsUsd, multiReviewInputTokens, panelForcedCaseUsd, panelWorstCaseUsd,
 } from "../src/multipart.ts";
@@ -183,7 +183,7 @@ test("new models: each bad setting is a problem that names its entry", () => {
   // ... and the code's own defaults count: a default reviewer or judge listed as new, with a pool that doesn't hold it
   assert.match(p({ MODEL_POOL: [SONNET, LUNA, ARGON].join(","), NEW_MODELS: OPUS }), /REVIEW_3_MODELS gives claude-opus-5-5, a new model/);
   assert.match(p({ MODEL_POOL: [OPUS, LUNA, ARGON].join(","), NEW_MODELS: HAIKU }), /JUDGE_MODEL gives claude-haiku-5-5, a new model/);
-  assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_5_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);
+  assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_3_PRO_MODELS", "REVIEW_5_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);
   // review-5's panel may hold a new model (his decision of Nov 27: Carbon is in its default), but it needs five companies
   assert.equal(p({}), "", "the shipped defaults, review-5's Carbon included, are fine");
   assert.equal(p({ REVIEW_5_MODELS: `claude-fable-5-2,${LUNA},${HYDROGEN},deepseek/deepseek-v4-pro-0813,${MISTRAL}` }), "", "another new model in review-5's five is fine too");
@@ -353,10 +353,12 @@ test("the price table: well formed, every pool and new model priced today, and e
 test("the money rule on review and review-3: a new model is taken while its price is at or under the dearest pool model, on the day", async () => {
   // Today every new model but Astra passes; on Dec 1 Carbon costs what Opus does ($4 / $20) and still passes.
   for (const t of [NOV_24, DEC_1, JAN_1]) for (const m of NEW_COVERED) assert.equal(newModelPriceProblem({}, m, "review-3", t), null, `${m} at ${new Date(t).toISOString()}`);
-  // Astra ($10 / $50) is above Opus: refused for the public, taken from the team allowance (his 07:05 Nov 28: team-only
-  // until there's a better price).
+  // Astra ($10 / $50) is above Opus, so the cover rule alone would refuse it (on review, it still does) ...
   for (const t of [NOV_24, DEC_1]) assert.match(String(newModelPriceProblem({}, ASTRA, "review-3", t)), /above the dearest model this tier already takes/);
-  await assert.rejects(reviewCommitment("review-3", OPEN, [OPUS, ASTRA, ARGON], undefined, 0, NOV_24), /openai\/gpt-6-astra isn't taken on review-3 for now: its price/);
+  await assert.rejects(reviewCommitment("review", OPEN, [ASTRA], undefined, 0, NOV_24), /openai\/gpt-6-astra isn't taken on review for now: its price/);
+  // ... but on review-3 a model priced above Opus pays its own way at review-3's plus price (his 17:16 Nov 28), for anyone.
+  assert.deepEqual((await reviewCommitment("review-3", OPEN, [OPUS, ASTRA, ARGON], undefined, 0, NOV_24)).models, [OPUS, ASTRA, ARGON]);
+  assert.equal(reviewPriceBand("review-3", [OPUS, ASTRA, ARGON], NOV_24), "plus");
   assert.deepEqual((await reviewCommitment("review-3", OPEN, [OPUS, ASTRA, ARGON], undefined, 0, NOV_24, TEAM_CALL)).models, [OPUS, ASTRA, ARGON]);
   // A model that isn't new is never refused here, priced or not.
   for (const m of [OPUS, HAIKU, MISTRAL, "nobody/unknown"]) assert.equal(newModelPriceProblem({}, m, "review", NOV_24), null, m);
@@ -367,7 +369,9 @@ test("the money rule on review and review-3: a new model is taken while its pric
       const env = { ...OPEN, NEW_MODELS: DEAR };
       assert.deepEqual(newModelsProblems(env), []);
       assert.match(String(newModelPriceProblem(env, DEAR, "review-3", NOV_24)), new RegExp(`its price \\(\\$${i} / \\$${o} per million tokens \\(input / output\\)\\) is above the dearest model this tier already takes \\(\\$4 / \\$20\\)`));
-      await assert.rejects(reviewCommitment("review-3", env, [OPUS, LUNA, DEAR], undefined, 0, NOV_24), /google\/stand-in-dear isn't taken on review-3 for now: its price/);
+      // on review-3 it's priced above Opus, so it's taken as the one such model at the plus price (his 17:16 Nov 28)
+      assert.deepEqual((await reviewCommitment("review-3", env, [OPUS, LUNA, DEAR], undefined, 0, NOV_24)).models, [OPUS, LUNA, DEAR]);
+      assert.equal(reviewPriceBand("review-3", [OPUS, LUNA, DEAR], NOV_24), "plus");
       await assert.rejects(reviewCommitment("review", env, [DEAR], undefined, 0, NOV_24), /isn't taken on review for now/);
     });
   }
@@ -380,8 +384,13 @@ test("the money rule on review and review-3: a new model is taken while its pric
     // A team-allowance call skips the money rule (his 07:05 Nov 28: team-only until there's a better price; before, it bound
     // the team too). The rule still binds every named model of a public call, not only a drawn set.
     assert.deepEqual((await reviewCommitment("review", { NEW_MODELS: RISES }, [RISES], undefined, 0, DEC_1, TEAM_CALL)).models, [RISES]);
-    for (const r of [0, 0.99])
-      await assert.rejects(reviewCommitment("review-3", env, [[OPUS, LUNA, ARGON], [OPUS, LUNA, RISES]], () => r, 0, DEC_1), /google\/stand-in-rises isn't taken on review-3 for now/);
+    // On review-3 from Dec 1 it's priced above Opus, so an agreed set naming it is charged the plus price whichever set
+    // is drawn (every named model counts, so the price is known before payment).
+    for (const r of [0, 0.99]) {
+      assert.equal((await reviewCommitment("review-3", env, [[OPUS, LUNA, ARGON], [OPUS, LUNA, RISES]], () => r, 0, DEC_1)).models.length, 3);
+      assert.equal(reviewPriceBand("review-3", [[OPUS, LUNA, ARGON], [OPUS, LUNA, RISES]], DEC_1), "plus");
+    }
+    assert.equal(reviewPriceBand("review-3", [[OPUS, LUNA, ARGON], [OPUS, LUNA, RISES]], at("2026-11-30T12:00:00Z")), "standard");
   });
   // No price that day: refused (an unknown cost is never taken).
   await withPrice(RISES, [{ from: "2026-11-01", until: "2026-12-01", in: 2, out: 10, source: "test" }], async () => {
