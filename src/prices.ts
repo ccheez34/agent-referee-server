@@ -40,7 +40,7 @@ export const MODEL_PRICES: Record<string, PriceRow[]> = {
   "claude-fable-5-2": [{ from: "2026-11-09", in: 8, out: 40, source: "Anthropic's list price for Claude Fable 5.2 (its Nov 9 launch; techjacksolutions.com and cloudzero.com, read Nov 27, 2026)" }],
   "openai/gpt-6-sol": [{ from: "2026-09-22", in: 2, out: 10, source: "OpenAI's GPT-6 Sol and Luna launch post and its API pricing table (read Nov 28, 2026)" }],
   "openai/gpt-6-astra": [{ from: "2026-09-03", in: 10, out: 50, source: "OpenAI's API pricing page, standard tier under 272K input tokens (developersdigest.tech and cloudzero.com, read Nov 28, 2026)" }],
-  "deepseek/deepseek-v4-pro-0813": [{ from: "2026-08-12", in: 0.1, out: 5, source: "OpenRouter's DeepSeek V4 Pro 0813 page ($0.0999 in, rounded; read Nov 28, 2026)" }],
+  "deepseek/deepseek-v4-pro-0813": [{ from: "2026-08-12", in: 0.0999, out: 5, source: "OpenRouter's DeepSeek V4 Pro 0813 page (read Nov 28, 2026)" }],
   "mistralai/mistral-large-4-0": [{ from: "2026-10-06", in: 0.7, out: 2.1, source: "OpenRouter's Mistral Large 4 page, list price (read Nov 28, 2026)" }],
   "deepseek/deepseek-v4.1-flash": [{ from: "2026-09-10", in: 0.3, out: 1.2, source: "OpenRouter's DeepSeek V4.1 Flash page, the provider's list price before discounts (read Nov 28, 2026)" }],
   "moonshotai/kimi-k3.1-pro": [{ from: "2026-10-23", in: 2, out: 10, source: "OpenRouter's Kimi K3.1 Pro page (read Nov 28, 2026)" }],
