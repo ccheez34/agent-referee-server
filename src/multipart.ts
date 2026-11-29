@@ -13,7 +13,7 @@ import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validat
 import { allowedModels, choosePanel, companyOf, judgeAllowed, judgePool, modelPool, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
-import { REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, type ReviewCommitment, type ReviewVote, type ReviewerHow } from "./review.ts";
+import { CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, type ReviewCommitment, type ReviewVote, type ReviewerHow } from "./review.ts";
 
 export type MultiTier = "review-3x2" | "review-3x3";
 export const MULTI_TIERS: MultiTier[] = ["review-3x2", "review-3x3"];
@@ -128,6 +128,12 @@ const list = (s?: string) => String(s ?? "").split(",").map((x) => x.trim()).fil
 /** The models the operator has left out of these tiers (MULTI_PART_EXCLUDE, or the default list when it isn't set). */
 export const multiExcluded = (env: MultiEnv): string[] => list(env.MULTI_PART_EXCLUDE ?? DEFAULT_MULTI_PART_EXCLUDE);
 
+/** The live cost test of the new seats (his "yes to plan edfc3553fcc4", Nov 29, 11:18 MST; 5.0's PLAN-v1): a
+ * team-allowance call may name these on review-3x2 and review-3x3 although they have no live-test record yet, so the team
+ * can measure their longest answers (spec 4.3). Never drawn, never for the public, never on the judge tiers. They answer
+ * in the tiers' starting room (MULTI_MAX_TOKENS, 12,000); Claude Fable with its effort setting (CLAUDE_REVIEWER_SETTINGS). */
+export const MULTI_PART_TEAM_TRIAL_MODELS: readonly string[] = ["claude-opus-5-5", "claude-fable-5-2", "openai/gpt-6-sol", "openai/gpt-6-astra", "google/gemini-4-neon", "google/gemini-4-carbon"];
+
 /**
  * drawable: what random draws use (the default pool, without light models such as Haiku and without excluded models).
  * eligible: what a request may name (drawable, plus opt-in models listed in MULTI_PART_OPT_IN).
@@ -136,7 +142,7 @@ export const multiExcluded = (env: MultiEnv): string[] => list(env.MULTI_PART_EX
  * who "judge" counts from the judge pool (judge.ts: JUDGE_MODEL_POOL, without Anthropic while Claude judges are off), so
  * the multi-part judge tiers stay closed until it holds three companies. Reviews ("review") are unchanged.
  */
-export function multiModels(env: MultiEnv & JudgeEnv, who: "review" | "judge" = "review"): { drawable: string[]; eligible: string[]; missing: string[]; poolCompanies: number } {
+export function multiModels(env: MultiEnv & JudgeEnv, who: "review" | "judge" = "review", caller: { team?: boolean } = {}): { drawable: string[]; eligible: string[]; missing: string[]; poolCompanies: number } {
   const light = longReviewRule(env).light_models;
   const exclude = multiExcluded(env);
   const ok = (m: string) => !light.includes(m) && !exclude.includes(m);
@@ -148,7 +154,8 @@ export function multiModels(env: MultiEnv & JudgeEnv, who: "review" | "judge" = 
   const allowed = who === "judge" ? judgeAllowed(env) : allowedModels(env);
   const drawable = pool.filter(ok);
   const optIn = list(env.MULTI_PART_OPT_IN).filter((m) => optInModels(env).includes(m) && allowed.includes(m) && ok(m) && checked(m));
-  const eligible = [...new Set([...drawable, ...optIn])];
+  const trial = who === "review" && caller.team === true ? MULTI_PART_TEAM_TRIAL_MODELS : [];
+  const eligible = [...new Set([...drawable, ...optIn, ...trial])];
   const have = new Set(drawable.map(companyOf));
   const companies = [...new Set(pool.map(companyOf))];
   const missing = companies.filter((c) => !have.has(c));
@@ -205,8 +212,8 @@ export class MultiClosedError extends Error {}
  * exact list, agreed sets or (judges only) each party's pick must name eligible models from three companies. Throws
  * MultiClosedError (503) when three companies can't be seated, or an Error with a readable message (400).
  */
-export function pickMultiPanel(env: MultiEnv, panel: PanelRequest | undefined, rand: (() => number) | undefined, who: "review" | "judge", tier: string): { models: string[]; selection: PanelSelection } {
-  const { drawable, eligible, missing, poolCompanies } = multiModels(env, who);
+export function pickMultiPanel(env: MultiEnv, panel: PanelRequest | undefined, rand: (() => number) | undefined, who: "review" | "judge", tier: string, caller: { team?: boolean } = {}): { models: string[]; selection: PanelSelection } {
+  const { drawable, eligible, missing, poolCompanies } = multiModels(env, who, caller);
   const what = who === "review" ? "reviewer" : "judge";
   const tiers = who === "review" ? "multi-part reviews" : "multi-part judge matches";
   const need = `${tier} is closed for now: it needs an eligible ${what} from each of three AI companies`;
@@ -242,9 +249,10 @@ export function pickMultiPanel(env: MultiEnv, panel: PanelRequest | undefined, r
   throw new Error(`panel (the ${what}s) must be "rotate", an array of 3 model ids, or an array of up to 5 such arrays.`);
 }
 
-/** opts.preset: the review uses a preset, so its prompt is the preset format (MULTI_PRESET_FORMAT_VERSION). */
-export async function multiCommitment(tier: MultiTier, env: MultiEnv, panel?: PanelRequest, rand?: () => number, opts: { preset?: boolean } = {}): Promise<ReviewCommitment> {
-  const picked = pickMultiPanel(env, panel, rand, "review", tier);
+/** opts.preset: the review uses a preset, so its prompt is the preset format (MULTI_PRESET_FORMAT_VERSION). opts.team: a
+ * team-allowance call, which may name MULTI_PART_TEAM_TRIAL_MODELS for their live cost test. */
+export async function multiCommitment(tier: MultiTier, env: MultiEnv, panel?: PanelRequest, rand?: () => number, opts: { preset?: boolean; team?: boolean } = {}): Promise<ReviewCommitment> {
+  const picked = pickMultiPanel(env, panel, rand, "review", tier, { team: opts.team === true });
   return {
     panel_selection: picked.selection,
     models: picked.models,
@@ -472,6 +480,7 @@ export function multiReviewerHow(model: string, input: MultiInput, token: string
     maxTries: MULTI_MAX_TRIES,
     minTryMs: MULTI_MIN_RETRY_MS,
     callMarginMs: MULTI_CALL_MARGIN_MS,
+    anthropicEffort: CLAUDE_REVIEWER_SETTINGS[model]?.effort,
     parse: (text) => {
       const { dropped, ...v } = parseReviewCapped(text, input.criteria, cap);
       return { ...v, issues_dropped: dropped };

@@ -377,6 +377,8 @@ export type ReviewerHow = {
   /** Taken off the time left when capping a call's limit (the remaining budget less this). */
   callMarginMs: number;
   parse: (text: string) => Omit<ReviewVote, "reviewer" | "model">;
+  /** Claude models: output_config.effort for this call (CLAUDE_REVIEWER_SETTINGS' effort, for Claude Fable). */
+  anthropicEffort?: "low" | "medium" | "high";
 };
 
 /** One provider call, for the operator's live tests (cost and speed per model). Never signed into a receipt. */
@@ -465,7 +467,7 @@ export async function runOneReviewer(
     const callStart = now();
     const call = (c: Omit<ReviewerCall, "model" | "try_number" | "ms">) => opts.onCall?.({ model, try_number: tryNumber, ms: now() - callStart, ...c });
     try {
-      res = await callModel(keys, model, system, user, AbortSignal.timeout(callTimeoutMs), anthropicMaxTokens, how?.openRouterMaxTokens, tuned?.effort);
+      res = await callModel(keys, model, system, user, AbortSignal.timeout(callTimeoutMs), anthropicMaxTokens, how?.openRouterMaxTokens, how?.anthropicEffort ?? tuned?.effort);
     } catch (e: any) {
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       call({ outcome: timedOut ? "timeout" : "network" });

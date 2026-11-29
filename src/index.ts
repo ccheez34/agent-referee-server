@@ -647,7 +647,7 @@ async function multiGuard(c: any, next: any) {
   if (!v.ok) return err(400, `${v.error} Nothing was charged.`);
   let commitment;
   try {
-    commitment = await multiCommitment(tier, c.env, v.value.panel, undefined, { preset: !!v.value.preset });
+    commitment = await multiCommitment(tier, c.env, v.value.panel, undefined, { preset: !!v.value.preset, team: !!team });
   } catch (e: any) {
     if (e instanceof MultiClosedError) return err(503, `${e.message} Nothing was charged.`);
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);

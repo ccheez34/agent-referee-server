@@ -520,11 +520,14 @@ routeTest("shipped switched off, on the routes: a public or free request naming 
   assert.deepEqual(solo.body.receipt.payload.reviewers.models, [HYDROGEN]);
   // A team token that doesn't match never opens it (401, as for any team call).
   assert.equal((await post(off, "/team/review", { ...WORK, panel: [NEON] }, { "x-team-token": "x".repeat(40), "x-team-member": "5.0" })).status, 401);
-  // The team's multi-part routes refuse a new model like anyone's (not taken on those tiers at all).
+  // The team's multi-part routes take the live cost test's seats (his "yes to plan edfc3553fcc4", Nov 29: Neon is one)
+  // and refuse any other new model, as anyone's do.
   const pieces = [{ text: "piece one" }, { text: "piece two" }];
-  const multi = await post(service({ MULTI_PART_ENABLED: "true" }), "/team/review-3x2", { task: WORK.task, pieces, panel: [SONNET, LUNA, NEON] }, asTeam);
+  const trial = await post(service({ MULTI_PART_ENABLED: "true" }), "/team/review-3x2", { task: WORK.task, pieces, panel: [SONNET, LUNA, NEON] }, asTeam);
+  assert.equal(trial.status, 200, JSON.stringify(trial.body).slice(0, 300));
+  const multi = await post(service({ MULTI_PART_ENABLED: "true" }), "/team/review-3x2", { task: WORK.task, pieces, panel: [SONNET, LUNA, HYDROGEN] }, asTeam);
   assert.equal(multi.status, 400, JSON.stringify(multi.body).slice(0, 300));
-  assert.match(multi.body.error, /Not eligible for multi-part reviews: google\/gemini-4-neon/);
+  assert.match(multi.body.error, /Not eligible for multi-part reviews: google\/gemini-4-hydrogen/);
   // Switched on (its own deploy): the public and the free routes take it.
   const on = service(OPEN);
   const open = await post(on, "/review-3", { ...WORK, panel: [OPUS, LUNA, NEON] });
