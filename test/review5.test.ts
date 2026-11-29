@@ -85,10 +85,10 @@ test("review-5's panel: five named models from five companies, the default, or r
   }
   assert.ok(seen.has(FABLE) || seen.has(OPUS), "Anthropic comes up");
   assert.ok(seen.size > 5, `the draws vary: ${[...seen].join(",")}`);
-  // a request may name Fable on review-5 (it's in review-5's five), and on review-3 as its one model priced above Opus
-  // (his 17:16 Nov 28: at review-3's plus price), but not on the single review
+  // a request may name Fable on review-5 (it's in review-5's five). On review-3 it was the one model priced above Opus
+  // (his 17:16 Nov 28), held from public review-3 since his 09:15 Nov 29 until its fix is measured; never on the single review
   assert.deepEqual((await reviewCommitment("review-5", {}, [FABLE, LUNA, ARGON, KIMI, QWEN])).models, [FABLE, LUNA, ARGON, KIMI, QWEN]);
-  assert.deepEqual((await reviewCommitment("review-3", {}, [FABLE, LUNA, ARGON])).models, [FABLE, LUNA, ARGON]);
+  await assert.rejects(reviewCommitment("review-3", {}, [FABLE, LUNA, ARGON]), /claude-fable-5-2 isn't offered on review-3 for now/);
   await assert.rejects(reviewCommitment("review", {}, [FABLE]), /Not in the approved model pool: claude-fable-5-2/);
   // ... except from the team allowance (his 22:41), on review-3 and review; never drawn there
   assert.deepEqual((await reviewCommitment("review-3", {}, [FABLE, LUNA, CARBON], undefined, 0, Date.now(), { team: true })).models, [FABLE, LUNA, CARBON]);

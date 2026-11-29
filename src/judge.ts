@@ -600,6 +600,8 @@ export async function callModel(
   signal?: AbortSignal,
   anthropicMaxTokens = JUDGE_MAX_TOKENS,
   openRouterMaxTokens = OPENROUTER_MAX_TOKENS,
+  /** Claude models only: output_config.effort (Anthropic's effort page). Left out, the model's own default applies. */
+  anthropicEffort?: "low" | "medium" | "high",
 ): Promise<Response> {
   if (keys.fake) return fakeModelResponse(keys.fake, model, user, signal);
   if (viaOpenRouter(model)) {
@@ -632,6 +634,7 @@ export async function callModel(
     body: JSON.stringify({
       model,
       max_tokens: anthropicMaxTokens,
+      ...(anthropicEffort ? { output_config: { effort: anthropicEffort } } : {}),
       ...(typeof JUDGE_TEMPERATURE === "number" ? { temperature: JUDGE_TEMPERATURE } : {}),
       system,
       messages: [{ role: "user", content: user }],

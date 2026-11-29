@@ -106,6 +106,13 @@ export type ReviewDecisionRule = "single" | "majority";
 export const REVIEW_RULE: Record<ReviewTier, ReviewDecisionRule> = { review: "single", "review-3": "majority", "review-3-pro": "majority", "review-5": "majority" };
 export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 3, "review-3-pro": 3, "review-5": 5 };
 
+/** Held from public review-3 (his 09:15 Nov 29: "C now, then A"): Claude Fable ran out of answer room on 6 of 6 calls
+ * in the review-5 rounds of Nov 29 (effort high by default, thinking counted toward its 8,000 tokens), so a public
+ * review-3 naming it would fail, uncharged, at about $0.71 of AI cost a time. A team-allowance call may still name it,
+ * so the team can measure the fix (CLAUDE_REVIEWER_SETTINGS) before it's offered again. */
+export const REVIEW_3_HELD_MODELS: readonly string[] = ["claude-fable-5-2"];
+export const heldFromReview3 = (model: string, team: boolean) => !team && REVIEW_3_HELD_MODELS.includes(model);
+
 /** The model a "stronger" model is measured against: one priced above it (input or output, on that day) is stronger. */
 export const STRONGER_THAN = "claude-opus-5-5";
 /** A model priced above Opus on input or output on that day (his 08:05 and 08:09 Nov 28: "any model priced above opus").
@@ -204,10 +211,14 @@ export async function reviewCommitment(
   // Every model the service lists anywhere, not only review-3-pro's setting, so changing that setting can't change what
   // review-3 takes (found by the review-3 of Nov 28, part A: Opus, Sol, Kimi K3.1 Pro).
   const listed = [...DEFAULT_REVIEW_3_PRO_MODELS.split(","), ...reviewModels("review-3-pro", env as any), ...reviewModels("review-5", env as any)];
-  const stronger = tier === "review-3" ? [...new Set(listed)].filter((m) => isStrongerModel(m, at)) : [];
+  const stronger = tier === "review-3" ? [...new Set(listed)].filter((m) => isStrongerModel(m, at) && !heldFromReview3(m, caller.team === true)) : [];
   const allowed =
     tier === "review-5" || tier === "review-3-pro" ? [...new Set([...allowedModels(env), ...r5])] : [...new Set([...allowedModels(env), ...teamExtra, ...stronger])];
   reviewPriceBand(tier, panel, at);
+  if (tier === "review-3") {
+    const held = [...new Set(namedModels(panel).filter((m) => heldFromReview3(m, caller.team === true)))];
+    if (held.length) throw new Error(`${held.join(", ")} isn't offered on review-3 for now: in testing it ran out of answer room before giving a verdict. The other models priced above Opus's (GET /reviewers, stronger_models) are.`);
+  }
   // Throws a readable Error if the request names a model outside the pool.
   const picked = panel ? choosePanel(panel, REVIEW_SIZE[tier], drawPool, rand, allowed) : undefined;
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
@@ -397,6 +408,16 @@ export const REVIEWER_MAX_TRIES = 4;
  * (Oct 28, twice), so it's 8,000. Unused tokens cost nothing, and a cut-off answer wastes everything it used. */
 export const REVIEWER_MAX_TOKENS = 8000;
 
+/** Per-model settings for Claude reviewers on the single-piece tiers (his 09:15 Nov 29: "C now, then A"). Claude Fable 5.2
+ * thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran out of room on
+ * 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a 200-second call: at
+ * the speed measured (about 107 tokens a second) 16,000 tokens take about 150 seconds, past the usual 100. One such try
+ * fits in REVIEWER_BUDGET_MS. Models not listed keep their defaults (no effort sent, REVIEWER_MAX_TOKENS, 100 s).
+ * The multi-part tiers pass their own settings ("how") and don't use these. */
+export const CLAUDE_REVIEWER_SETTINGS: Readonly<Record<string, { effort: "low" | "medium" | "high"; maxTokens: number; callTimeoutMs: number }>> = {
+  "claude-fable-5-2": { effort: "medium", maxTokens: 16_000, callTimeoutMs: 200_000 },
+};
+
 /** A new try only starts if at least this much of the budget is left: a try with only a few seconds would almost surely fail. */
 export const REVIEWER_MIN_TRY_MS = 15_000;
 
@@ -423,6 +444,9 @@ export async function runOneReviewer(
   const how = opts.how;
   const system = how?.system ?? (input.preset ? REVIEW_SYSTEM_PRESET : REVIEW_SYSTEM);
   const user = how?.user ?? buildReviewMessage(input.task, input.output, input.title, input.criteria, input.preset?.focus);
+  const tuned = how ? undefined : CLAUDE_REVIEWER_SETTINGS[model];
+  const anthropicMaxTokens = how?.anthropicMaxTokens ?? tuned?.maxTokens ?? REVIEWER_MAX_TOKENS;
+  if (tuned) timeoutMs = Math.max(timeoutMs, tuned.callTimeoutMs);
   const maxTries = how?.maxTries ?? REVIEWER_MAX_TRIES;
   const minTryMs = how?.minTryMs ?? REVIEWER_MIN_TRY_MS;
   const parse = how?.parse ?? ((text: string) => parseReview(text, input.criteria));
@@ -441,7 +465,7 @@ export async function runOneReviewer(
     const callStart = now();
     const call = (c: Omit<ReviewerCall, "model" | "try_number" | "ms">) => opts.onCall?.({ model, try_number: tryNumber, ms: now() - callStart, ...c });
     try {
-      res = await callModel(keys, model, system, user, AbortSignal.timeout(callTimeoutMs), how?.anthropicMaxTokens ?? REVIEWER_MAX_TOKENS, how?.openRouterMaxTokens);
+      res = await callModel(keys, model, system, user, AbortSignal.timeout(callTimeoutMs), anthropicMaxTokens, how?.openRouterMaxTokens, tuned?.effort);
     } catch (e: any) {
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       call({ outcome: timedOut ? "timeout" : "network" });
@@ -490,7 +514,7 @@ export async function runOneReviewer(
         v = parse(answerText(model, data));
       } catch (pe: any) {
         if (cutOff)
-          opts.onCutOff?.({ where: "review", model, max_tokens: answerTokens(model, how?.anthropicMaxTokens ?? REVIEWER_MAX_TOKENS, how?.openRouterMaxTokens), prompt_chars: system.length + user.length, try_number: tryNumber });
+          opts.onCutOff?.({ where: "review", model, max_tokens: answerTokens(model, anthropicMaxTokens, how?.openRouterMaxTokens), prompt_chars: system.length + user.length, try_number: tryNumber });
         throw new Error(cutOff ? "reviewer ran out of tokens before finishing its answer" : pe?.message ?? "reviewer returned unusable output");
       }
       const vote: ReviewVote = { reviewer, model, ...v };

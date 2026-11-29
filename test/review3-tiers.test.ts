@@ -50,7 +50,10 @@ test("review-3's band: plus with one stronger model, standard without; two in on
   // reviewCommitment refuses the same two, for the team too
   await assert.rejects(reviewCommitment("review-3", { NEW_MODELS_ENABLED: "true" }, [FABLE, ASTRA, NEON], undefined, 0, NOV_28), /at most one/);
   await assert.rejects(reviewCommitment("review-3", { NEW_MODELS_ENABLED: "true" }, [FABLE, ASTRA, NEON], undefined, 0, NOV_28, { team: true }), /at most one/);
-  assert.deepEqual((await reviewCommitment("review-3", { NEW_MODELS_ENABLED: "true" }, [FABLE, SOL, NEON], undefined, 0, NOV_28)).models, [FABLE, SOL, NEON]);
+  assert.deepEqual((await reviewCommitment("review-3", { NEW_MODELS_ENABLED: "true" }, [OPUS, ASTRA, NEON], undefined, 0, NOV_28)).models, [OPUS, ASTRA, NEON]);
+  // Fable is held from public review-3 (his 09:15 Nov 29); a team call may still name it, to measure the fix
+  await assert.rejects(reviewCommitment("review-3", { NEW_MODELS_ENABLED: "true" }, [FABLE, SOL, NEON], undefined, 0, NOV_28), /claude-fable-5-2 isn't offered on review-3 for now/);
+  assert.deepEqual((await reviewCommitment("review-3", { NEW_MODELS_ENABLED: "true" }, [FABLE, SOL, NEON], undefined, 0, NOV_28, { team: true })).models, [FABLE, SOL, NEON]);
 });
 
 test("review-3-pro: Fable, Astra, Carbon by default, majority, three companies; its three may be named before the new-model switch; a bad setting stops the service", async () => {
@@ -66,7 +69,7 @@ test("review-3-pro: Fable, Astra, Carbon by default, majority, three companies; 
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_3_PRO_MODELS: [FABLE, OPUS, CARBON].join(",") }).join(" | "), /review-3-pro takes three models from three different companies/);
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_3_PRO_MODELS: [...PRO, KIMI].join(",") }).join(" | "), /review-3-pro takes three/);
   // review-3's stronger models don't depend on review-3-pro's setting (round 1 part A)
-  assert.deepEqual((await reviewCommitment("review-3", { REVIEW_3_PRO_MODELS: [OPUS, SOL, NEON].join(","), NEW_MODELS_ENABLED: "true" }, [FABLE, SOL, NEON], undefined, 0, NOV_28)).models, [FABLE, SOL, NEON]);
+  assert.deepEqual((await reviewCommitment("review-3", { REVIEW_3_PRO_MODELS: [OPUS, SOL, NEON].join(","), NEW_MODELS_ENABLED: "true" }, [OPUS, ASTRA, NEON], undefined, 0, NOV_28)).models, [OPUS, ASTRA, NEON]);
 });
 
 // ---------- routes ----------
@@ -107,7 +110,7 @@ routeTest("review-3 with payments on: the 402 asks $0.50 when the request names 
   const std = await req(e, "/review-3", { ...WORK, panel: [OPUS, SOL, NEON] });
   assert.equal(std.status, 402, JSON.stringify(std.body).slice(0, 300));
   assert.equal(amount(std), "200000", "today's review-3 price, $0.20");
-  const plus = await req(e, "/review-3", { ...WORK, panel: [FABLE, SOL, NEON] });
+  const plus = await req(e, "/review-3", { ...WORK, panel: [OPUS, ASTRA, NEON] });
   assert.equal(plus.status, 402, JSON.stringify(plus.body).slice(0, 300));
   assert.equal(amount(plus), "500000", "the plus price, $0.50");
   const two = await req(e, "/review-3", { ...WORK, panel: [FABLE, ASTRA, NEON] });
@@ -126,7 +129,7 @@ routeTest("the team allowance is charged review-3's plus price for one stronger 
   const s = await req(e, "/team/review-3", { ...WORK, panel: [OPUS, SOL, NEON] }, asTeam);
   assert.equal(s.status, 200);
   assert.equal(Math.round((Number((await spent(e)).replace("$", "")) - Number(after.replace("$", ""))) * 100), 20);
-  const free = await req(e, "/free/review-3", { ...WORK, panel: [FABLE, SOL, NEON] });
+  const free = await req(e, "/free/review-3", { ...WORK, panel: [OPUS, ASTRA, NEON] });
   assert.equal(free.status, 400, JSON.stringify(free.body).slice(0, 300));
   assert.match(free.body.error, /Free reviews don't take models priced above Opus's/);
   // the single free review too, checked on the named model itself (round 1 part B)
@@ -152,6 +155,6 @@ routeTest("review-3-pro on the routes: team-only until REVIEW_3_PRO_OPEN, $0.75,
   assert.equal(r.body.tiers["review-3-pro"].open, false);
   assert.deepEqual(r.body.tiers["review-3-pro"].models, PRO);
   assert.equal(r.body.tiers["review-3"].price_with_one_stronger_model, "$0.50");
-  assert.deepEqual(r.body.stronger_models.sort(), [FABLE, ASTRA].sort());
+  assert.deepEqual(r.body.stronger_models, [ASTRA], "Fable held from public review-3 (his 09:15 Nov 29)");
   assert.equal((await req(e, "/team/allowance", undefined, asTeam)).body.prices["review-3-pro"], "$0.75");
 });
