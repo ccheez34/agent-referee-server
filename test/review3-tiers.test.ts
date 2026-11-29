@@ -65,6 +65,8 @@ test("review-3-pro: Fable, Astra, Carbon by default, majority, three companies; 
   assert.equal(newModelsProblems(SHIPPED).join(" | "), "");
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_3_PRO_MODELS: [FABLE, OPUS, CARBON].join(",") }).join(" | "), /review-3-pro takes three models from three different companies/);
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_3_PRO_MODELS: [...PRO, KIMI].join(",") }).join(" | "), /review-3-pro takes three/);
+  // review-3's stronger models don't depend on review-3-pro's setting (round 1 part A)
+  assert.deepEqual((await reviewCommitment("review-3", { REVIEW_3_PRO_MODELS: [OPUS, SOL, NEON].join(","), NEW_MODELS_ENABLED: "true" }, [FABLE, SOL, NEON], undefined, 0, NOV_28)).models, [FABLE, SOL, NEON]);
 });
 
 // ---------- routes ----------
@@ -127,6 +129,9 @@ routeTest("the team allowance is charged review-3's plus price for one stronger 
   const free = await req(e, "/free/review-3", { ...WORK, panel: [FABLE, SOL, NEON] });
   assert.equal(free.status, 400, JSON.stringify(free.body).slice(0, 300));
   assert.match(free.body.error, /Free reviews don't take models priced above Opus's/);
+  // the single free review too, checked on the named model itself (round 1 part B)
+  const free1 = await req(e, "/free/review", { ...WORK, panel: [ASTRA] });
+  assert.equal(free1.status, 400);
 });
 
 routeTest("review-3-pro on the routes: team-only until REVIEW_3_PRO_OPEN, $0.75, no free route; /reviewers lists it and review-3's plus price", async () => {

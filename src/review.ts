@@ -175,7 +175,10 @@ export async function reviewCommitment(
   const teamExtra = caller.team === true ? reviewModels("review-5", env as any) : [];
   // On review-3 anyone may name one model priced above Opus (Fable among them) at review-3's plus price (his 17:16 Nov 28);
   // reviewPriceBand counts them and refuses two. The single review keeps Fable team-only: $0.05 can't carry it.
-  const stronger = tier === "review-3" ? reviewModels("review-3-pro", env as any).filter((m) => isStrongerModel(m, at)) : [];
+  // Every model the service lists anywhere, not only review-3-pro's setting, so changing that setting can't change what
+  // review-3 takes (found by the review-3 of Nov 28, part A: Opus, Sol, Kimi K3.1 Pro).
+  const listed = [...DEFAULT_REVIEW_3_PRO_MODELS.split(","), ...reviewModels("review-3-pro", env as any), ...reviewModels("review-5", env as any)];
+  const stronger = tier === "review-3" ? [...new Set(listed)].filter((m) => isStrongerModel(m, at)) : [];
   const allowed =
     tier === "review-5" || tier === "review-3-pro" ? [...new Set([...allowedModels(env), ...r5])] : [...new Set([...allowedModels(env), ...teamExtra, ...stronger])];
   reviewPriceBand(tier, panel, at);

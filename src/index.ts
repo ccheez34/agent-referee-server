@@ -7,7 +7,7 @@ import { MatchRoom } from "./match.ts";
 import { Ledger, ledgerShardName, shardLimit } from "./ledger.ts";
 import { SCOPE_NOTE, landingHtml, llmsTxt, wantsHtml } from "./landing.ts";
 import { newModelsProblems } from "./settings.ts";
-import { JUDGE_ADVISORY, JUDGE_HUMAN_REVIEW, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
+import { JUDGE_ADVISORY, JUDGE_HUMAN_REVIEW, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
 import type { Env } from "./types.ts";
 import { payaiToken } from "./payai.ts";
 import { signReceipt } from "./receipt.ts";
@@ -123,7 +123,7 @@ const REVIEW_3_PRO_NOT_OPEN = "review-3-pro isn't open yet: the service is testi
 const REVIEW_5_NOT_OPEN = "review-5 isn't open yet: the service is testing it first. Nothing was charged. POST /review-3 has three reviewers from three companies.";
 // Sealed review: one agent, one paid call, priced per review (not per seat).
 function reviewPrices(env: Env): Record<ReviewTier, string> {
-  // review-5: his price of Nov 27 until the price look (5.0, due Wed Dec 2).
+  // review-3-pro and review-5: his price sheet v3 (eba312e76372, Nov 28).
   return { review: env.PRICE_REVIEW || "$0.05", "review-3": env.PRICE_REVIEW_3 || "$0.20", "review-3-pro": env.PRICE_REVIEW_3_PRO || "$0.75", "review-5": env.PRICE_REVIEW_5 || "$1.00" };
 }
 /** review-3 with one model priced above Opus (review.ts reviewPriceBand; his 17:16 Nov 28; sheet v3: $0.50). */
@@ -1830,7 +1830,8 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
   try {
     commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, v.value.task.length + v.value.output.length);
     // Free reviews never take a model priced above Opus (that's review-3's plus price, paid only).
-    if (reviewPriceBand(tier, v.value.panel) === "plus") throw new Error("Free reviews don't take models priced above Opus's (Fable, Astra): they're on paid review-3 at its plus price.");
+    // Checked on the named models themselves, whatever the free tier (found by the review-3 of Nov 28, part B).
+    if (namedModels(v.value.panel).some((m) => isStrongerModel(m))) throw new Error("Free reviews don't take models priced above Opus's (Fable, Astra): they're on paid review-3 at its plus price.");
   } catch (e: any) {
     stat(c, `${p}bad_input`);
     return err(400, `${String(e?.message ?? e)} Your free review wasn't used.`);
