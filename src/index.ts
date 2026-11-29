@@ -1831,7 +1831,7 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
     commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, v.value.task.length + v.value.output.length);
     // Free reviews never take a model priced above Opus (that's review-3's plus price, paid only).
     // Checked on the named models themselves, whatever the free tier (found by the review-3 of Nov 28, part B).
-    if (namedModels(v.value.panel).some((m) => isStrongerModel(m))) throw new Error("Free reviews don't take models priced above Opus's (Fable, Astra): they're on paid review-3 at its plus price.");
+    if (namedModels(v.value.panel).some((m) => isStrongerModel(m))) throw new Error("Free reviews don't take models priced above Opus's (GET /reviewers lists them as stronger_models): they're on paid review-3 at its plus price.");
   } catch (e: any) {
     stat(c, `${p}bad_input`);
     return err(400, `${String(e?.message ?? e)} Your free review wasn't used.`);
