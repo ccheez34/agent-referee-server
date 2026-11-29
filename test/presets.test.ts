@@ -1,0 +1,227 @@
+// Review presets (presets.ts; his 04:41 and 05:21 Nov 29): a preset adds the service's FOCUS block, its criteria when the
+// request has none, and on review-3 its suggested panel when the request names none. Reviews without a preset keep the
+// v3 prompt byte for byte.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MatchRoom } from "../src/match.ts";
+import { Health, _resetHealthCaches } from "../src/health.ts";
+import { Gate } from "../src/gate.ts";
+import { Ledger } from "../src/ledger.ts";
+import { _clearSnapshots } from "../src/gateclient.ts";
+import { validateCriteria, sha256Hex, canonicalJson } from "../src/logic.ts";
+import { PRESET_NAMES, REVIEW_PRESETS, findPreset, presetFocusText, presetSha256 } from "../src/presets.ts";
+import {
+  REVIEW_FORMAT_VERSION, REVIEW_MESSAGE_FORMAT, REVIEW_MESSAGE_FORMAT_PRESET, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM, REVIEW_SYSTEM_PRESET,
+  REVIEW_LIMITS, buildReviewMessage, reviewCommitment, reviewInputChars, runOneReviewer, validateReview,
+} from "../src/review.ts";
+import { modelPool } from "../src/judge.ts";
+
+let app: any = null;
+try {
+  app = (await import("../src/index.ts")).default;
+} catch (e) {
+  console.log(`preset route tests skipped (dependencies not installed here): ${String((e as any)?.message ?? e).slice(0, 120)}`);
+}
+const routeTest = app ? test : test.skip;
+const ctx = { waitUntil() {}, passThroughOnException() {} };
+const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+const b64 = (b: ArrayBuffer) => Buffer.from(b).toString("base64");
+const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privateKey)), PUBLIC_KEY: b64((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer) };
+
+const OPUS = "claude-opus-5-5", LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol", NEON = "google/gemini-4-neon";
+const V3_PROMPT = "6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e"; // main 06a62fb's review prompt_sha256
+const WORK = { task: "Write a function that adds two integers and returns the sum.", output: "function add(a, b) { return a + b; }" };
+
+test("the five presets, in his order; each one's criteria pass the request rules; review-3 panels are model_pool models from three companies", () => {
+  assert.deepEqual(PRESET_NAMES, ["code-review", "handoff", "fact-check", "data-organization", "writing"]);
+  for (const p of REVIEW_PRESETS) {
+    assert.equal(p.version, 1, p.name);
+    assert.deepEqual(validateCriteria(p.criteria), p.criteria, p.name);
+    assert.ok(p.focus.length >= 3 && p.focus.every((f) => f.length > 10 && !/\n/.test(f)), p.name);
+    if (p.panel_review_3) {
+      assert.equal(p.panel_review_3.length, 3);
+      for (const m of p.panel_review_3) assert.ok(modelPool({}).includes(m), `${p.name}: ${m} is in model_pool`);
+      assert.equal(new Set(p.panel_review_3.map((m) => (m.includes("/") ? m.split("/")[0] : "anthropic"))).size, 3);
+    }
+  }
+  assert.deepEqual(findPreset("code-review")!.panel_review_3, [OPUS, LUNA, ARGON]);
+  assert.equal(findPreset("nope"), undefined);
+  assert.equal(findPreset(7), undefined);
+  assert.throws(() => (REVIEW_PRESETS as any).push({}), "the list is frozen");
+});
+
+test("the preset prompt: v3 plus one paragraph; the message gets a <focus> block after the task; reviews without a preset keep v3", async () => {
+  assert.equal(REVIEW_FORMAT_VERSION, "agent-referee-review-v3");
+  assert.equal(REVIEW_PRESET_FORMAT_VERSION, "agent-referee-review-v3-preset");
+  const extra = REVIEW_SYSTEM_PRESET.length - REVIEW_SYSTEM.length;
+  assert.ok(extra > 100 && extra < 500);
+  const at = REVIEW_SYSTEM_PRESET.indexOf("You will also receive a FOCUS");
+  assert.equal(REVIEW_SYSTEM_PRESET.slice(0, at) + REVIEW_SYSTEM_PRESET.slice(at + extra), REVIEW_SYSTEM, "only the paragraph was added");
+  assert.match(REVIEW_SYSTEM_PRESET, /never by the agent/);
+  assert.match(REVIEW_MESSAGE_FORMAT_PRESET, /<focus>/);
+  assert.doesNotMatch(REVIEW_MESSAGE_FORMAT, /focus/);
+  const plain = await reviewCommitment("review-3", {});
+  assert.equal(plain.prompt_sha256, V3_PROMPT, "no preset: the same fingerprint as before presets");
+  assert.equal(plain.format_version, REVIEW_FORMAT_VERSION);
+  const pre = await reviewCommitment("review-3", {}, undefined, undefined, 0, Date.now(), { preset: true });
+  assert.equal(pre.format_version, REVIEW_PRESET_FORMAT_VERSION);
+  assert.equal(pre.prompt_sha256, await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`));
+  const p = findPreset("handoff")!;
+  const msg = buildReviewMessage("T task here", "O", undefined, p.criteria, presetFocusText(p));
+  assert.ok(msg.indexOf("</task>") < msg.indexOf("<focus>\nPreset handoff v1.") && msg.indexOf("</focus>") < msg.indexOf("<criteria>") && msg.indexOf("</criteria>") < msg.indexOf("<output>"));
+  assert.equal(buildReviewMessage("T task here", "O"), "<task>\nT task here\n</task>\n\n<output>\nO\n</output>", "no focus: unchanged");
+});
+
+test("validateReview: preset fills criteria and review-3's panel only when the request has none; unknown names refused; free keeps the default panel", () => {
+  const v = validateReview({ ...WORK, preset: "code-review" }, "review-3");
+  assert.ok(v.ok);
+  if (!v.ok) return;
+  assert.deepEqual(v.value.criteria, findPreset("code-review")!.criteria);
+  assert.deepEqual(v.value.panel, [OPUS, LUNA, ARGON]);
+  assert.deepEqual({ ...v.value.preset, focus: undefined }, { name: "code-review", version: 1, focus: undefined, criteria_from: "preset", panel_from: "preset" });
+  assert.equal(v.value.preset!.focus, presetFocusText(findPreset("code-review")!));
+  assert.equal(reviewInputChars(v.value), WORK.task.length + WORK.output.length + v.value.preset!.focus.length);
+  const own = validateReview({ ...WORK, preset: "code-review", criteria: [{ name: "speed", weight: 1 }], panel: [OPUS, SOL, NEON] }, "review-3");
+  assert.ok(own.ok && own.value.preset!.criteria_from === "request" && own.value.preset!.panel_from === "request");
+  assert.ok(own.ok && own.value.criteria!.length === 1 && (own.value.panel as string[])[1] === SOL);
+  const free = validateReview({ ...WORK, preset: "code-review" }, "review-3", { presetPanel: false });
+  assert.ok(free.ok && free.value.panel === undefined && free.value.preset!.panel_from === "tier default" && free.value.criteria!.length === 5);
+  for (const t of ["review", "review-3-pro", "review-5"] as const) {
+    const o = validateReview({ ...WORK, preset: "code-review" }, t);
+    assert.ok(o.ok && o.value.panel === undefined && o.value.preset!.panel_from === "tier default", t);
+  }
+  const fc = validateReview({ ...WORK, preset: "fact-check" }, "review-3");
+  assert.ok(fc.ok && fc.value.panel === undefined && fc.value.preset!.panel_from === "tier default", "no suggestion: review-3's default");
+  for (const bad of ["nope", "", "Code-Review", 3, null, ["code-review"]]) {
+    const r = validateReview({ ...WORK, preset: bad }, "review-3");
+    assert.ok(!r.ok && /preset must be one of: code-review, handoff, fact-check, data-organization, writing/.test(r.error), String(bad));
+  }
+  assert.ok(validateReview(WORK, "review-3").ok && (validateReview(WORK, "review-3") as any).value.preset === undefined);
+  // The longest task plus the longest focus still fits review-3's long-input rule's counting (no light model on the preset panel).
+  const longest = Math.max(...REVIEW_PRESETS.map((p) => presetFocusText(p).length));
+  assert.ok(longest < 1200, `focus text ${longest} characters`);
+  assert.ok(REVIEW_LIMITS.maxTask > 0);
+});
+
+test("runOneReviewer sends the preset system prompt and the focus block when the input has a preset, and v3 otherwise", async () => {
+  const orig = globalThis.fetch;
+  const seen: any[] = [];
+  globalThis.fetch = (async (_u: any, i: any) => {
+    seen.push(JSON.parse(i.body));
+    return new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fine. It adds.", scores: Object.fromEntries(findPreset("writing")!.criteria.map((c) => [c.name, 9])) }) }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { "content-type": "application/json" } });
+  }) as any;
+  try {
+    const v = validateReview({ ...WORK, preset: "writing" }, "review");
+    assert.ok(v.ok);
+    if (!v.ok) return;
+    const vote = await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, v.value, undefined, { sleep: async () => {} });
+    assert.equal(vote.verdict, "pass");
+    assert.equal(vote.total, 9 * 100);
+    assert.equal(seen[0].system, REVIEW_SYSTEM_PRESET);
+    assert.match(seen[0].messages[0].content, /<\/task>\n\n<focus>\nPreset writing v1\. When judging the OUTPUT, also look at:\n- Does it say/);
+    const plain = validateReview(WORK, "review");
+    assert.ok(plain.ok);
+    if (!plain.ok) return;
+    await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, plain.value, undefined, { sleep: async () => {} });
+    assert.equal(seen[1].system, REVIEW_SYSTEM);
+    assert.doesNotMatch(seen[1].messages[0].content, /<focus>/);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+// ---------- routes ----------
+const TEAM_TOKEN = "t".repeat(40);
+function memFull() {
+  const d = new Map<string, unknown>();
+  return { storage: { async get(k: string) { return structuredClone(d.get(k)); }, async put(k: string, v: unknown) { d.set(k, structuredClone(v)); }, async delete(k: any) { for (const x of [k].flat()) d.delete(x); return true; }, async list(o: { prefix?: string } = {}) { return new Map([...d.keys()].filter((k) => k.startsWith(o.prefix ?? "")).sort().map((k) => [k, structuredClone(d.get(k))])); }, async deleteAll() { d.clear(); }, async setAlarm() {} } };
+}
+const ns = (make: () => any) => { const objs = new Map<string, any>(); return { idFromName: (n: string) => n, get: (id: string) => { if (!objs.has(id)) objs.set(id, make()); const o = objs.get(id); return { fetch: (u: any, i?: any) => o.fetch(u instanceof Request ? u : new Request(u, i)) }; } }; };
+function service(extra: Record<string, unknown> = {}) {
+  _clearSnapshots();
+  _resetHealthCaches();
+  const e: any = {
+    ...keys,
+    REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(","),
+    PAY_TO: "0x0000000000000000000000000000000000000001", NETWORK: "base-sepolia", PAYMENTS_ENABLED: "false", STAGING: "true",
+    FAKE_AI: "true", FAKE_AI_DELAY_MS: "1-5", ANTHROPIC_API_KEY: "fake", OPENROUTER_API_KEY: "fake",
+    FREE_REVIEW_DAILY_BUDGET_USD: "3.00",
+    TEAM_TOKEN, TEAM_MEMBERS: "1.0,2.0,3.0,4.0,5.0", TEAM_MEMBER_DAILY_USD: "5.00", TEAM_DAILY_USD: "8.00",
+    GATES: ns(() => new Gate(memFull() as any)),
+    HEALTH: ns(() => new Health(memFull() as any)),
+    ...extra,
+  };
+  e.LEDGER = ns(() => new Ledger(memFull() as any, e));
+  e.MATCHES = ns(() => new MatchRoom(memFull() as any, e));
+  return e;
+}
+const req = async (e: any, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const res = await app.fetch(new Request(`https://x${path}`, body === undefined ? { headers: { "cf-connecting-ip": "203.0.113.7", ...headers } } : { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7", ...headers }, body: JSON.stringify(body) }), e, ctx);
+  return { status: res.status, headers: res.headers, body: (await res.json().catch(() => null)) as any };
+};
+const asTeam = { "x-team-token": TEAM_TOKEN, "x-team-member": "5.0" };
+
+routeTest("a review-3 with the code-review preset: its panel, criteria and prompt; the receipt names the preset; the price is review-3's", async () => {
+  const e = service();
+  const r = await req(e, "/review-3", { ...WORK, preset: "code-review" });
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 300));
+  const p = r.body.receipt.payload;
+  assert.deepEqual(p.reviewers.models, [OPUS, LUNA, ARGON]);
+  assert.equal(p.reviewers.format_version, REVIEW_PRESET_FORMAT_VERSION);
+  assert.deepEqual(p.criteria, findPreset("code-review")!.criteria);
+  assert.deepEqual(p.preset, { name: "code-review", version: 1, sha256: await presetSha256(findPreset("code-review")!), criteria_from: "preset", panel_from: "preset" });
+  assert.equal(p.task_sha256, await sha256Hex(WORK.task), "task_sha256 is still of the agent's own task");
+  assert.ok(r.body.votes.every((v: any) => typeof v.total === "number"));
+  const pay = await req(service({ PAYMENTS_ENABLED: "true" }), "/review-3", { ...WORK, preset: "code-review" });
+  assert.equal(pay.status, 402);
+  assert.match(JSON.stringify(pay.body), /"maxAmountRequired":"200000"/, "review-3's standard price");
+  // no preset: v3, no preset field
+  const plain = await req(e, "/review-3", WORK);
+  assert.equal(plain.body.receipt.payload.reviewers.prompt_sha256, V3_PROMPT);
+  assert.equal(plain.body.receipt.payload.preset, undefined);
+});
+
+routeTest("own criteria and panel win; free reviews keep the default panel; the team route and unknown presets; multi-part refuses the field", async () => {
+  const e = service();
+  const own = await req(e, "/team/review-3", { ...WORK, preset: "handoff", panel: [OPUS, LUNA, FLASH], criteria: [{ name: "brevity", weight: 2 }] }, asTeam);
+  assert.equal(own.status, 200, JSON.stringify(own.body).slice(0, 300));
+  assert.deepEqual(own.body.receipt.payload.criteria, [{ name: "brevity", weight: 2 }]);
+  assert.equal(own.body.receipt.payload.preset.panel_from, "request");
+  assert.equal(own.body.receipt.payload.preset.criteria_from, "request");
+  const free = await req(e, "/free/review-3", { ...WORK, preset: "code-review" });
+  assert.equal(free.status, 200, JSON.stringify(free.body).slice(0, 300));
+  assert.deepEqual(free.body.receipt.payload.reviewers.models, [OPUS, LUNA, FLASH]);
+  assert.equal(free.body.receipt.payload.preset.panel_from, "tier default");
+  assert.equal(free.body.receipt.payload.reviewers.format_version, REVIEW_PRESET_FORMAT_VERSION);
+  const one = await req(e, "/review", { ...WORK, preset: "fact-check" });
+  assert.equal(one.status, 200, JSON.stringify(one.body).slice(0, 300));
+  assert.equal(one.body.receipt.payload.preset.name, "fact-check");
+  const bad = await req(e, "/review-3", { ...WORK, preset: "poetry" });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /^preset must be one of: .* Nothing was charged\.$/);
+  const freeBad = await req(e, "/free/review", { ...WORK, preset: "poetry" });
+  assert.equal(freeBad.status, 400);
+  assert.match(freeBad.body.error, /Your free review wasn't used\.$/);
+  const multi = await req(service({ MULTI_PART_ENABLED: "true" }), "/review-3x2", { task: WORK.task, pieces: [{ text: "a" }, { text: "b" }], preset: "code-review" });
+  assert.equal(multi.status, 400, JSON.stringify(multi.body).slice(0, 300));
+  assert.match(multi.body.error, /Unknown field: preset/);
+});
+
+routeTest("GET /reviewers lists the presets with their sha256, focus text and the preset prompt's fingerprint", async () => {
+  const r = await req(service(), "/reviewers");
+  const pr = r.body.presets;
+  assert.deepEqual(pr.list.map((p: any) => p.name), PRESET_NAMES);
+  for (const p of pr.list) {
+    const def = findPreset(p.name)!;
+    assert.equal(p.sha256, await presetSha256(def));
+    assert.equal(p.sha256, await sha256Hex(canonicalJson(def)));
+    assert.equal(p.focus_text, presetFocusText(def));
+    assert.deepEqual(p.criteria, def.criteria);
+  }
+  assert.deepEqual(pr.list.find((p: any) => p.name === "code-review").panel_review_3, [OPUS, LUNA, ARGON]);
+  assert.equal(pr.list.find((p: any) => p.name === "writing").panel_review_3, "review-3's default panel");
+  assert.equal(pr.preset_prompt.format_version, REVIEW_PRESET_FORMAT_VERSION);
+  assert.equal(pr.preset_prompt.prompt_sha256, await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`));
+  assert.equal(r.body.tiers["review-3"].prompt_sha256, V3_PROMPT);
+  assert.match(r.body.how, /preset\?/);
+});

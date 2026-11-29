@@ -56,8 +56,11 @@ export async function fakeModelResponse(cfg: FakeAi, model: string, user: string
   // A good answer: a review verdict, or a judge verdict naming the first party in the message.
   const isReview = user.includes("<task>") && (user.includes("<output>") || user.includes("=====PIECE 1 of "));
   const party = /party="([^"]+)"/.exec(user)?.[1] ?? /^=====SIDE (\S+) [0-9a-f]{16}=====$/m.exec(user)?.[1] ?? "alpha";
+  // With criteria, a real reviewer scores each one (review.ts parseReview refuses an answer without them): 8 apiece here.
+  const crit = /<criteria>\n([\s\S]*?)\n<\/criteria>/.exec(user)?.[1];
+  const scores = crit ? Object.fromEntries([...crit.matchAll(/^- (.+) \(weight \d+\)$/gm)].map((m) => [m[1], 8])) : undefined;
   const text = isReview
-    ? JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fake staging answer." })
+    ? JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fake staging answer.", ...(scores ? { scores } : {}) })
     : JSON.stringify({ winner: party, confidence: "high", rule_applied: "Fake staging answer.", reasoning: "Fake staging answer." });
   const cut = kind === "cut";
   const answer = cut ? text.slice(0, 20) : text;

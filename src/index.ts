@@ -1,4 +1,5 @@
 // Agent Referee: a neutral, paid tie-breaker for AI agents (x402 / USDC).
+import { REVIEW_PRESETS, presetFocusText, presetSha256 } from "./presets.ts";
 import { TRY_HTML, TRY_SCRIPT_HASHES } from "./try-page.ts";
 import { Hono, type MiddlewareHandler } from "hono";
 import { paymentMiddleware } from "x402-hono";
@@ -14,7 +15,7 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, missingReviewKey, reviewCommitment, type ReviewerCall, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel,
+  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, missingReviewKey, reviewCommitment, type ReviewerCall, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
 import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
@@ -524,7 +525,7 @@ async function reviewGuard(c: any, next: any) {
   let band: "standard" | "plus";
   try {
     // A team-allowance call may name a new model before they're open to everyone (review.ts, judge.ts newModelsOpen).
-    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, v.value.task.length + v.value.output.length, Date.now(), { team: !!team });
+    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { team: !!team, preset: !!v.value.preset });
     band = reviewPriceBand(tier, v.value.panel);
   } catch (e: any) {
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);
@@ -1821,14 +1822,15 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
   if (await reviewsPausedNow(c.env)) return err(503, REVIEWS_PAUSED_MSG);
   const t0 = Date.now();
   const body = await c.req.json().catch(() => null);
-  const v = validateReview(body, tier);
+  // A preset's focus and criteria apply on free reviews too; its suggested panel doesn't (the tier's default is kept).
+  const v = validateReview(body, tier, { presetPanel: false });
   if (!v.ok) {
     stat(c, `${p}bad_input`);
     return err(400, `${v.error} Your free review wasn't used.`);
   }
   let commitment;
   try {
-    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, v.value.task.length + v.value.output.length);
+    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { preset: !!v.value.preset });
     // Free reviews never take a model priced above Opus (that's review-3's plus price, paid only).
     // Checked on the named models themselves, whatever the free tier (found by the review-3 of Nov 28, part B).
     if (namedModels(v.value.panel).some((m) => isStrongerModel(m))) throw new Error("Free reviews don't take models priced above Opus's (GET /reviewers lists them as stronger_models): they're on paid review-3 at its plus price.");
@@ -2004,8 +2006,9 @@ app.get("/reviewers", async (c) => {
       "review-3-pro": { price: rp["review-3-pro"], open: reviewProOpen(c.env), ...(await reviewCommitment("review-3-pro", c.env)), note: (reviewProOpen(c.env) ? "" : "Not open yet: the service is testing it first, and POST /review-3-pro is refused (nothing charged). ") + "The top models from three companies, for code and high-stakes work; a verdict needs 2 of 3, else split. Paid only, no free allowance. Name three models (one per company), take this default, or ask for \"rotate\": three companies drawn at random from model_pool, these three and the opt-in models." },
       "review-5": { price: rp["review-5"], open: review5Open(c.env), ...(await reviewCommitment("review-5", c.env)), note: (review5Open(c.env) ? "" : "Not open yet: the service is testing it first, and POST /review-5 is refused (nothing charged). ") + "Five reviewers from five companies; a verdict needs 3 of 5, else split. Paid only, no free allowance. Name five models (one per company), take this default, or ask for \"rotate\": five companies drawn at random from model_pool, these five and the opt-in models, one model each (the receipt lists the pool it drew from)." },
     },
-    how: `POST /review or /review-3${review5Open(c.env) ? " or /review-5" : ""} (x402 paid, one agent) with {task, output, title?, criteria?}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
+    how: `POST /review or /review-3${review5Open(c.env) ? " or /review-5" : ""} (x402 paid, one agent) with {task, output, title?, criteria?, panel?, preset?}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
     free: freeReviewInfo(c.env),
+    presets: await presetsInfo(),
     verdicts: REVIEW_VERDICTS,
     model_pool: modelPool(c.env),
     opt_in_models: optInModels(c.env),
@@ -2036,6 +2039,28 @@ app.get("/reviewers", async (c) => {
     multi_part: await multiPartInfo(c.env),
   });
 });
+
+/** What GET /reviewers says about the review presets (presets.ts). */
+async function presetsInfo() {
+  return {
+    how: 'Send "preset": "<name>" with your own task and output. The reviewers get the preset\'s focus (review points the service wrote, in their own block after the task), its criteria when you send none, and on review-3 its suggested panel when you name none; your own criteria and panel always win. Free reviews take the focus and criteria but keep the tier\'s default panel. The price is the tier\'s. Not on the multi-part tiers.',
+    receipt: 'The receipt\'s "preset" holds name, version, sha256 (of the preset\'s canonical JSON, as listed here), criteria_from ("preset" or "request") and panel_from ("preset", "request" or "tier default"). A review with a preset uses format_version ' + REVIEW_PRESET_FORMAT_VERSION + ": the system prompt and message format below, under preset_prompt.",
+    list: await Promise.all(
+      REVIEW_PRESETS.map(async (p) => ({
+        ...p,
+        panel_review_3: p.panel_review_3 ?? "review-3's default panel",
+        focus_text: presetFocusText(p),
+        sha256: await presetSha256(p),
+      })),
+    ),
+    preset_prompt: {
+      format_version: REVIEW_PRESET_FORMAT_VERSION,
+      prompt_sha256: await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`),
+      system_prompt: REVIEW_SYSTEM_PRESET,
+      message_format: REVIEW_MESSAGE_FORMAT_PRESET,
+    },
+  };
+}
 
 /** What GET /reviewers says about the multi-part tiers. */
 async function multiPartInfo(env: Env) {

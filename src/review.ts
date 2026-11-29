@@ -13,6 +13,7 @@ import { LIMITS, canonicalJson, panelShapeError, sha256Hex, validateCriteria } f
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
+import { PRESET_NAMES, findPreset, presetFocusText, presetSha256, type AppliedPreset } from "./presets.ts";
 import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
@@ -78,6 +79,29 @@ export const REVIEW_MESSAGE_FORMAT = [
   "sections joined by a blank line",
 ].join("\n");
 
+// Presets (presets.ts). A review with a preset uses its own format, so every review without one keeps v3 byte for byte
+// (the same prompt_sha256 as before presets existed). The preset format is v3 plus one paragraph that says what FOCUS is,
+// and a <focus> block after the task. The FOCUS is the service's own text, never the agent's.
+export const REVIEW_PRESET_FORMAT_VERSION = "agent-referee-review-v3-preset";
+const PRESET_ANCHOR = "named, weighted criteria the output should be judged on.\n";
+if (!REVIEW_SYSTEM.includes(PRESET_ANCHOR)) throw new Error("review.ts: the preset paragraph's anchor is missing from REVIEW_SYSTEM");
+export const REVIEW_SYSTEM_PRESET = REVIEW_SYSTEM.replace(
+  PRESET_ANCHOR,
+  PRESET_ANCHOR +
+    `You will also receive a FOCUS: review points written by the review service itself (never by the agent), from a
+preset the requester chose. They tell you what to look at, not what the agent was asked to do. Report what they turn
+up as issues; the verdict still answers whether the OUTPUT does what the TASK asks.
+`,
+);
+export const REVIEW_MESSAGE_FORMAT_PRESET = [
+  "[optional] TITLE: <title>",
+  "<task>\\n<task text>\\n</task>",
+  "<focus>\\nPreset <name> v<version>. When judging the OUTPUT, also look at:\\n- <point>  one line per point, in the preset's order\\n</focus>",
+  "[optional] <criteria>\\n- <name> (weight <n>)  one line per criterion, in the given order\\n</criteria>",
+  "<output>\\n<output text>\\n</output>",
+  "sections joined by a blank line",
+].join("\n");
+
 export type ReviewDecisionRule = "single" | "majority";
 export const REVIEW_RULE: Record<ReviewTier, ReviewDecisionRule> = { review: "single", "review-3": "majority", "review-3-pro": "majority", "review-5": "majority" };
 export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 3, "review-3-pro": 3, "review-5": 5 };
@@ -103,10 +127,11 @@ export function reviewPriceBand(tier: ReviewTier, panel: PanelRequest | undefine
   return namedModels(panel).some((m) => isStrongerModel(m, at)) ? "plus" : "standard";
 }
 
-export function buildReviewMessage(task: string, output: string, title?: string, criteria?: Criterion[]): string {
+export function buildReviewMessage(task: string, output: string, title?: string, criteria?: Criterion[], focus?: string): string {
   return [
     title ? `TITLE: ${title}` : null,
     `<task>\n${task}\n</task>`,
+    focus ? `<focus>\n${focus}\n</focus>` : null,
     criteria?.length ? `<criteria>\n${criteria.map((c) => `- ${c.name} (weight ${c.weight})`).join("\n")}\n</criteria>` : null,
     `<output>\n${output}\n</output>`,
   ]
@@ -147,8 +172,9 @@ export async function reviewCommitment(
   rand?: () => number,
   inputChars = 0,
   at: number = Date.now(),
-  /** team: a team-allowance call (the owner's own sessions), which may name a new model before they're open. */
-  caller: { team?: boolean } = {},
+  /** team: a team-allowance call (the owner's own sessions), which may name a new model before they're open.
+   * preset: the review uses a preset, so its prompt is the preset format (REVIEW_PRESET_FORMAT_VERSION). */
+  caller: { team?: boolean; preset?: boolean } = {},
 ): Promise<ReviewCommitment> {
   const rule = longReviewRule(env);
   const long = inputChars > rule.max_chars_for_light_models;
@@ -204,8 +230,9 @@ export async function reviewCommitment(
     ...(picked ? { panel_selection: picked.selection } : {}),
     models: picked ? picked.models : reviewModels(tier, env),
     temperature: JUDGE_TEMPERATURE,
-    format_version: REVIEW_FORMAT_VERSION,
-    prompt_sha256: await sha256Hex(`${REVIEW_FORMAT_VERSION}\n${REVIEW_SYSTEM}\n${REVIEW_MESSAGE_FORMAT}`),
+    ...(caller.preset === true
+      ? { format_version: REVIEW_PRESET_FORMAT_VERSION, prompt_sha256: await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`) }
+      : { format_version: REVIEW_FORMAT_VERSION, prompt_sha256: await sha256Hex(`${REVIEW_FORMAT_VERSION}\n${REVIEW_SYSTEM}\n${REVIEW_MESSAGE_FORMAT}`) }),
     decision_rule: REVIEW_RULE[tier],
   };
 }
@@ -233,11 +260,15 @@ export function reviewModels(tier: ReviewTier, env: PanelEnv & { REVIEW_MODEL?: 
   return (env.REVIEW_3_MODELS || DEFAULT_REVIEW_3_MODELS).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3);
 }
 
-export type ReviewInput = { task: string; output: string; title?: string; criteria?: Criterion[]; panel?: PanelRequest };
+export type ReviewInput = { task: string; output: string; title?: string; criteria?: Criterion[]; panel?: PanelRequest; preset?: AppliedPreset };
 
-export function validateReview(body: any, tier: ReviewTier = "review-3"): { ok: true; value: ReviewInput } | { ok: false; error: string } {
-  if (!body || typeof body !== "object") return { ok: false, error: "Send JSON: {task, output, title?, criteria?, panel?}." };
-  const { task, output, title, criteria, panel } = body;
+/** task + output, plus the preset's FOCUS when there is one: what the long-input rule counts. */
+export const reviewInputChars = (v: ReviewInput) => v.task.length + v.output.length + (v.preset ? v.preset.focus.length : 0);
+
+/** opts.presetPanel false: a preset's suggested panel isn't taken (the free reviews keep the tier's default panel). */
+export function validateReview(body: any, tier: ReviewTier = "review-3", opts: { presetPanel?: boolean } = {}): { ok: true; value: ReviewInput } | { ok: false; error: string } {
+  if (!body || typeof body !== "object") return { ok: false, error: "Send JSON: {task, output, title?, criteria?, panel?, preset?}." };
+  const { task, output, title, criteria, panel, preset } = body;
   if (typeof task !== "string" || task.trim().length < 10 || task.length > REVIEW_LIMITS.maxTask)
     return { ok: false, error: `task must be what the agent was asked to do, 10 to ${REVIEW_LIMITS.maxTask} characters.` };
   if (typeof output !== "string" || !output.trim() || output.length > REVIEW_LIMITS.maxOutput)
@@ -254,6 +285,18 @@ export function validateReview(body: any, tier: ReviewTier = "review-3"): { ok: 
     const c = validateCriteria(criteria);
     if (typeof c === "string") return { ok: false, error: c };
     out.criteria = c;
+  }
+  if (preset !== undefined) {
+    const p = findPreset(preset);
+    if (!p) return { ok: false, error: `preset must be one of: ${PRESET_NAMES.join(", ")} (GET /reviewers lists what each one checks).` };
+    const criteria_from = out.criteria ? "request" : "preset";
+    if (!out.criteria) out.criteria = p.criteria.map((c) => ({ name: c.name, weight: c.weight }));
+    let panel_from: AppliedPreset["panel_from"] = out.panel !== undefined ? "request" : "tier default";
+    if (out.panel === undefined && tier === "review-3" && p.panel_review_3 && opts.presetPanel !== false) {
+      out.panel = [...p.panel_review_3];
+      panel_from = "preset";
+    }
+    out.preset = { name: p.name, version: p.version, focus: presetFocusText(p), criteria_from, panel_from };
   }
   return { ok: true, value: out };
 }
@@ -378,8 +421,8 @@ export async function runOneReviewer(
 ): Promise<ReviewVote> {
   const observe = opts.observe ?? (() => {});
   const how = opts.how;
-  const system = how?.system ?? REVIEW_SYSTEM;
-  const user = how?.user ?? buildReviewMessage(input.task, input.output, input.title, input.criteria);
+  const system = how?.system ?? (input.preset ? REVIEW_SYSTEM_PRESET : REVIEW_SYSTEM);
+  const user = how?.user ?? buildReviewMessage(input.task, input.output, input.title, input.criteria, input.preset?.focus);
   const maxTries = how?.maxTries ?? REVIEWER_MAX_TRIES;
   const minTryMs = how?.minTryMs ?? REVIEWER_MIN_TRY_MS;
   const parse = how?.parse ?? ((text: string) => parseReview(text, input.criteria));
@@ -521,6 +564,7 @@ export async function reviewPayload(opts: {
     task_sha256: await sha256Hex(opts.input.task),
     output_sha256: await sha256Hex(opts.input.output),
     criteria: opts.input.criteria,
+    ...(opts.input.preset ? { preset: await appliedPresetRecord(opts.input.preset) } : {}),
     reviewers: opts.commitment,
     votes: opts.votes,
     result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
@@ -531,3 +575,11 @@ export async function reviewPayload(opts: {
 
 // Re-exported so tests can canonicalize the same way the signer does.
 export { canonicalJson };
+
+/** The receipt's preset field: name, version, the definition's sha256 (GET /reviewers lists it), and where the criteria
+ * and the panel came from. The FOCUS text itself isn't repeated: the name, version and sha256 fix it. */
+async function appliedPresetRecord(a: AppliedPreset) {
+  const p = findPreset(a.name);
+  if (!p || p.version !== a.version) throw new Error(`review.ts: preset ${a.name} v${a.version} is not defined`);
+  return { name: a.name, version: a.version, sha256: await presetSha256(p), criteria_from: a.criteria_from, panel_from: a.panel_from };
+}
