@@ -1801,7 +1801,7 @@ function freeReviewInfo(env: Env) {
   if (!cfg.budgetMicro) return { available: false };
   return {
     available: true,
-    how: "POST /free/review or /free/review-3 with the same body as the paid routes. No wallet or payment.",
+    how: "POST /free/review or /free/review-3 with the same body as the paid routes (panel and preset included; a preset's suggested panel isn't taken on free reviews). No wallet or payment.",
     per_address_per_day: cfg.perCaller,
     shared_daily_limit: "One daily budget covers everyone's free reviews; once it's used up, free reviews pause until 00:00 UTC.",
     receipts: 'Signed like paid ones, with "funding": "free" and no payer.',
@@ -2044,13 +2044,14 @@ app.get("/reviewers", async (c) => {
 async function presetsInfo() {
   return {
     how: 'Send "preset": "<name>" with your own task and output. The reviewers get the preset\'s focus (review points the service wrote, in their own block after the task), its criteria when you send none, and on review-3 its suggested panel when you name none; your own criteria and panel always win. Free reviews take the focus and criteria but keep the tier\'s default panel. The price is the tier\'s. The multi-part tiers (review-3x2, review-3x3) take a preset too: its focus and criteria, with the tier\'s own panel (their prompt is under multi_part.preset_prompt).',
-    receipt: 'The receipt\'s "preset" holds name, version, sha256 (of the preset\'s canonical JSON, as listed here), criteria_from ("preset" or "request") and panel_from ("preset", "request" or "tier default"). A review with a preset uses format_version ' + REVIEW_PRESET_FORMAT_VERSION + ": the system prompt and message format below, under preset_prompt.",
+    receipt: 'The receipt\'s "preset" holds name, version, sha256 (of the canonical JSON of that preset\'s "definition" below, exactly as listed: keys sorted, no spaces), criteria_from ("preset" or "request") and panel_from ("preset", "request" or "tier default"). A review with a preset uses format_version ' + REVIEW_PRESET_FORMAT_VERSION + ": the system prompt and message format below, under preset_prompt.",
+    // Each definition is listed untouched, so hashing it gives its sha256; what the service derives from it sits beside it.
     list: await Promise.all(
       REVIEW_PRESETS.map(async (p) => ({
-        ...p,
-        panel_review_3: p.panel_review_3 ?? "review-3's default panel",
-        focus_text: presetFocusText(p),
+        definition: p,
         sha256: await presetSha256(p),
+        focus_text: presetFocusText(p),
+        review_3_panel: p.panel_review_3 ?? "review-3's default panel (the definition suggests none)",
       })),
     ),
     preset_prompt: {

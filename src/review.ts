@@ -13,7 +13,7 @@ import { LIMITS, canonicalJson, panelShapeError, sha256Hex, validateCriteria } f
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
-import { PRESET_NAMES, findPreset, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
+import { PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
@@ -289,14 +289,14 @@ export function validateReview(body: any, tier: ReviewTier = "review-3", opts: {
   if (preset !== undefined) {
     const p = findPreset(preset);
     if (!p) return { ok: false, error: `preset must be one of: ${PRESET_NAMES.join(", ")} (GET /reviewers lists what each one checks).` };
-    const criteria_from = out.criteria ? "request" : "preset";
-    if (!out.criteria) out.criteria = p.criteria.map((c) => ({ name: c.name, weight: c.weight }));
+    const c = presetCriteria(p, out.criteria);
+    out.criteria = c.criteria;
     let panel_from: AppliedPreset["panel_from"] = out.panel !== undefined ? "request" : "tier default";
     if (out.panel === undefined && tier === "review-3" && p.panel_review_3 && opts.presetPanel !== false) {
       out.panel = [...p.panel_review_3];
       panel_from = "preset";
     }
-    out.preset = { name: p.name, version: p.version, focus: presetFocusText(p), criteria_from, panel_from };
+    out.preset = { name: p.name, version: p.version, focus: presetFocusText(p), criteria_from: c.from, panel_from };
   }
   return { ok: true, value: out };
 }
@@ -575,4 +575,3 @@ export async function reviewPayload(opts: {
 
 // Re-exported so tests can canonicalize the same way the signer does.
 export { canonicalJson };
-

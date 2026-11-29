@@ -6,6 +6,8 @@
 // The price table (src/prices.ts) has dated rows, and the multi-part reviews' two cost measures are checked against the
 // prices on each day it knows a change. Route tests need the installed dependencies, as in routes.test.ts.
 import { test } from "node:test";
+import { LONGEST_FOCUS_CHARS } from "../src/presets.ts";
+import { MULTI_SYSTEM, MULTI_SYSTEM_PRESET } from "../src/multipart.ts";
 import assert from "node:assert/strict";
 import { MatchRoom } from "../src/match.ts";
 import { Health, _resetHealthCaches } from "../src/health.ts";
@@ -579,17 +581,18 @@ test("the multi-part reviews against their prices: the worst case under them thr
   // The numbers themselves. The worst cases are those worst-case-dec1.ts printed on Nov 21 (the same formula, then with
   // its own table), and COST-CHECK.md's of Oct 30; the forced case on Dec 1 is the $0.33 of $0.70 relayed that day.
   const near = (a: number | null, b: number) => assert.ok(a !== null && Math.abs(a - b) < 0.0006, `${a} isn't ${b}`);
-  // Presets (Nov 29) added 1,144 input tokens to the worst case (the preset paragraph, 325, and the longest focus, 819):
+  // Presets (Nov 29) added 1,210 input tokens to the worst case (the preset paragraph, 325, and the longest focus, 885):
   // 0.586, 0.685, 0.794, 0.941, 0.456, 0.525 and 0.33 before them.
-  near(multiReviewCostsUsd("review-3x2", {}, NOV_24).worst, 0.5958);
-  near(multiReviewCostsUsd("review-3x3", {}, NOV_24).worst, 0.6942);
-  near(multiReviewCostsUsd("review-3x2", {}, DEC_1).worst, 0.8083);
-  near(multiReviewCostsUsd("review-3x3", {}, DEC_1).worst, 0.9547);
-  near(multiReviewCostsUsd("review-3x2", WITHOUT_ARGON, DEC_1).worst, 0.4629);
-  near(multiReviewCostsUsd("review-3x3", WITHOUT_ARGON, DEC_1).worst, 0.5313);
-  near(multiReviewCostsUsd("review-3x3", {}, DEC_1).forced, 0.3368);
-  assert.equal(multiReviewInputTokens("review-3x2"), 33_142);
-  assert.equal(multiReviewInputTokens("review-3x3"), 45_142);
+  near(multiReviewCostsUsd("review-3x2", {}, NOV_24).worst, 0.5963);
+  near(multiReviewCostsUsd("review-3x3", {}, NOV_24).worst, 0.6947);
+  near(multiReviewCostsUsd("review-3x2", {}, DEC_1).worst, 0.8091);
+  near(multiReviewCostsUsd("review-3x3", {}, DEC_1).worst, 0.9555);
+  near(multiReviewCostsUsd("review-3x2", WITHOUT_ARGON, DEC_1).worst, 0.4633);
+  near(multiReviewCostsUsd("review-3x3", WITHOUT_ARGON, DEC_1).worst, 0.5317);
+  near(multiReviewCostsUsd("review-3x3", {}, DEC_1).forced, 0.3372);
+  assert.equal(MULTI_SYSTEM_PRESET.length - MULTI_SYSTEM.length, 325);
+  assert.equal(multiReviewInputTokens("review-3x2"), 31_998 + 325 + LONGEST_FOCUS_CHARS);
+  assert.equal(multiReviewInputTokens("review-3x3"), 43_998 + 325 + LONGEST_FOCUS_CHARS);
   // An unpriced model, or (for the forced case) one with no live-test answer, makes the cost unknown, never small.
   assert.equal(panelWorstCaseUsd([SONNET, "nobody/unknown"], 1000, NOV_24), null);
   assert.equal(panelForcedCaseUsd([SONNET, "nobody/unknown"], 1000, NOV_24), null);

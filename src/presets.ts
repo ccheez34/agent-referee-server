@@ -34,6 +34,7 @@ export const REVIEW_PRESETS: readonly ReviewPreset[] = Object.freeze([
       "Security: unchecked input reaching a query, a shell, a file path or HTML; secrets or keys written in the code; permission checks missing or in the wrong place; unsafe defaults.",
       "Error handling: failures caught and reported, nothing swallowed silently, no half-done state left behind after an error.",
       "Tests: whether the change is tested, and whether those tests would catch the problems above.",
+      "Clarity: names, structure and comments a maintainer can follow.",
       "Scope: changes the task didn't ask for, and anything the task asked for that is missing.",
       "You can't run the code: say in the reasoning what you could not confirm from the text alone.",
     ],
@@ -52,8 +53,8 @@ export const REVIEW_PRESETS: readonly ReviewPreset[] = Object.freeze([
     version: 1,
     purpose: "A handoff, restart or onboarding file: can someone new take the work over from it alone?",
     focus: [
-      "Read it as the person or agent who must take over with nothing else: is every open task there, with its owner, deadline and next step?",
-      "Decisions: recorded with who made them and why, so the new owner knows which ones they may revisit.",
+      "Read it as the person or agent who must take over with nothing else: is every open task there with its next step, and with its owner and deadline where it has them?",
+      "Decisions it records: who made each one and why, so the new owner knows which ones they may revisit.",
       "Staleness: anything out of date, contradicting itself, or an old mistake carried forward as an instruction.",
       "Exactness: paths, commands, names, numbers and versions precise enough to use without guessing.",
       "Safety: no secrets, keys, passwords or personal data that a handoff shouldn't carry.",
@@ -75,7 +76,7 @@ export const REVIEW_PRESETS: readonly ReviewPreset[] = Object.freeze([
       "Numbers, dates, names and quotes: check each you can, and redo any arithmetic.",
       "Claims stated more strongly than their support, and caveats that are missing.",
       "Sources: cited where a reader would need one, and saying what the text says they say, as far as you can tell.",
-      "List in the reasoning the important claims you could not check. Use cannot_assess only when the key claims can't be checked at all.",
+      "List in the reasoning the important claims you could not check.",
     ],
     criteria: [
       { name: "accuracy", weight: 50 },

@@ -241,16 +241,18 @@ routeTest("the multi-part tiers take a preset: focus and criteria, the tier's ow
 routeTest("GET /reviewers lists the presets with their sha256, focus text and the preset prompt's fingerprint", async () => {
   const r = await req(service(), "/reviewers");
   const pr = r.body.presets;
-  assert.deepEqual(pr.list.map((p: any) => p.name), PRESET_NAMES);
+  assert.deepEqual(pr.list.map((p: any) => p.definition.name), PRESET_NAMES);
   for (const p of pr.list) {
-    const def = findPreset(p.name)!;
+    const def = findPreset(p.definition.name)!;
+    assert.deepEqual(p.definition, def, "listed untouched");
     assert.equal(p.sha256, await presetSha256(def));
-    assert.equal(p.sha256, await sha256Hex(canonicalJson(def)));
+    assert.equal(p.sha256, await sha256Hex(canonicalJson(p.definition)), "hashing the listed definition (as JSON from the wire) gives its sha256");
     assert.equal(p.focus_text, presetFocusText(def));
-    assert.deepEqual(p.criteria, def.criteria);
   }
-  assert.deepEqual(pr.list.find((p: any) => p.name === "code-review").panel_review_3, [OPUS, LUNA, ARGON]);
-  assert.equal(pr.list.find((p: any) => p.name === "writing").panel_review_3, "review-3's default panel");
+  assert.deepEqual(pr.list.find((p: any) => p.definition.name === "code-review").review_3_panel, [OPUS, LUNA, ARGON]);
+  assert.match(pr.list.find((p: any) => p.definition.name === "writing").review_3_panel, /^review-3's default panel/);
+  assert.equal(pr.list.find((p: any) => p.definition.name === "writing").definition.panel_review_3, undefined);
+  assert.match(r.body.free.how, /preset included/);
   assert.equal(pr.preset_prompt.format_version, REVIEW_PRESET_FORMAT_VERSION);
   assert.equal(pr.preset_prompt.prompt_sha256, await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`));
   assert.equal(r.body.tiers["review-3"].prompt_sha256, V3_PROMPT);
