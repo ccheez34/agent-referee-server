@@ -15,6 +15,7 @@ import {
   REVIEW_LIMITS, buildReviewMessage, reviewCommitment, reviewInputChars, runOneReviewer, validateReview,
 } from "../src/review.ts";
 import { modelPool } from "../src/judge.ts";
+import { MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM, MULTI_SYSTEM_PRESET, multiPresetPromptSha, multiPromptSha, multiReviewerHow, validateMultiReview } from "../src/multipart.ts";
 
 let app: any = null;
 try {
@@ -181,7 +182,7 @@ routeTest("a review-3 with the code-review preset: its panel, criteria and promp
   assert.equal(plain.body.receipt.payload.preset, undefined);
 });
 
-routeTest("own criteria and panel win; free reviews keep the default panel; the team route and unknown presets; multi-part refuses the field", async () => {
+routeTest("own criteria and panel win; free reviews keep the default panel; the team route and unknown presets", async () => {
   const e = service();
   const own = await req(e, "/team/review-3", { ...WORK, preset: "handoff", panel: [OPUS, LUNA, FLASH], criteria: [{ name: "brevity", weight: 2 }] }, asTeam);
   assert.equal(own.status, 200, JSON.stringify(own.body).slice(0, 300));
@@ -202,9 +203,39 @@ routeTest("own criteria and panel win; free reviews keep the default panel; the 
   const freeBad = await req(e, "/free/review", { ...WORK, preset: "poetry" });
   assert.equal(freeBad.status, 400);
   assert.match(freeBad.body.error, /Your free review wasn't used\.$/);
-  const multi = await req(service({ MULTI_PART_ENABLED: "true" }), "/review-3x2", { task: WORK.task, pieces: [{ text: "a" }, { text: "b" }], preset: "code-review" });
-  assert.equal(multi.status, 400, JSON.stringify(multi.body).slice(0, 300));
-  assert.match(multi.body.error, /Unknown field: preset/);
+});
+
+routeTest("the multi-part tiers take a preset: focus and criteria, the tier's own panel, the multi preset prompt; v4-multi unchanged without one", async () => {
+  const e = service({ MULTI_PART_ENABLED: "true" });
+  const body = { task: WORK.task, pieces: [{ text: "function add(a, b) {" }, { text: "  return a + b;\n}" }] };
+  const m = await req(e, "/team/review-3x2", { ...body, preset: "code-review" }, asTeam);
+  assert.equal(m.status, 200, JSON.stringify(m.body).slice(0, 300));
+  const p = m.body.receipt.payload;
+  assert.equal(p.reviewers.format_version, MULTI_PRESET_FORMAT_VERSION);
+  assert.equal(p.reviewers.prompt_sha256, await multiPresetPromptSha());
+  assert.deepEqual(p.criteria, findPreset("code-review")!.criteria);
+  assert.deepEqual(p.preset, { name: "code-review", version: 1, sha256: await presetSha256(findPreset("code-review")!), criteria_from: "preset", panel_from: "tier default" });
+  assert.ok(!p.reviewers.models.includes(OPUS), "the tier's own eligible models, not code-review's review-3 panel");
+  const plain = await req(e, "/team/review-3x2", body, asTeam);
+  assert.equal(plain.status, 200);
+  assert.equal(plain.body.receipt.payload.reviewers.format_version, MULTI_FORMAT_VERSION);
+  assert.equal(plain.body.receipt.payload.reviewers.prompt_sha256, await multiPromptSha());
+  assert.equal(plain.body.receipt.payload.preset, undefined);
+  const bad = await req(e, "/team/review-3x2", { ...body, preset: "poetry" }, asTeam);
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /^preset must be one of: /);
+  // the message and prompt the reviewers get
+  const v = validateMultiReview({ ...body, preset: "writing" }, "review-3x2");
+  assert.ok(v.ok);
+  if (!v.ok) return;
+  const how = multiReviewerHow("openai/gpt-6-luna", v.value, "0123456789abcdef");
+  assert.equal(how.system, MULTI_SYSTEM_PRESET);
+  assert.match(how.user!, /<\/task>\n\n<focus>\nPreset writing v1\. When judging the work, also look at:/);
+  const vp = validateMultiReview(body, "review-3x2");
+  assert.ok(vp.ok && multiReviewerHow("openai/gpt-6-luna", vp.value, "0123456789abcdef").system === MULTI_SYSTEM);
+  const extra = MULTI_SYSTEM_PRESET.length - MULTI_SYSTEM.length;
+  const at = MULTI_SYSTEM_PRESET.indexOf("You will also receive a FOCUS");
+  assert.equal(MULTI_SYSTEM_PRESET.slice(0, at) + MULTI_SYSTEM_PRESET.slice(at + extra), MULTI_SYSTEM, "only the paragraph was added");
 });
 
 routeTest("GET /reviewers lists the presets with their sha256, focus text and the preset prompt's fingerprint", async () => {

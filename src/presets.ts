@@ -129,9 +129,10 @@ export function findPreset(name: unknown): ReviewPreset | undefined {
   return typeof name === "string" ? REVIEW_PRESETS.find((p) => p.name === name) : undefined;
 }
 
-/** The FOCUS block's text, exactly as the reviewers get it (its first line names the preset and version). */
-export function presetFocusText(p: ReviewPreset): string {
-  return [`Preset ${p.name} v${p.version}. When judging the OUTPUT, also look at:`, ...p.focus.map((f) => `- ${f}`)].join("\n");
+/** The FOCUS block's text, exactly as the reviewers get it (its first line names the preset and version). what: what the
+ * reviewers judge, as their prompt names it: "the OUTPUT" on the single-piece tiers, "the work" on the multi-part ones. */
+export function presetFocusText(p: ReviewPreset, what: "the OUTPUT" | "the work" = "the OUTPUT"): string {
+  return [`Preset ${p.name} v${p.version}. When judging ${what}, also look at:`, ...p.focus.map((f) => `- ${f}`)].join("\n");
 }
 
 /** sha256 of the preset's canonical JSON (every field, in GET /reviewers too), so a receipt names exactly one definition. */
@@ -147,3 +148,19 @@ export type AppliedPreset = {
   criteria_from: "preset" | "request";
   panel_from: "preset" | "request" | "tier default";
 };
+
+/** The receipt's preset field: name, version, the definition's sha256 (GET /reviewers lists it), and where the criteria
+ * and the panel came from. The FOCUS text itself isn't repeated: the name, version and sha256 fix it. */
+export async function presetRecord(a: AppliedPreset) {
+  const p = findPreset(a.name);
+  if (!p || p.version !== a.version) throw new Error(`presets.ts: preset ${a.name} v${a.version} is not defined`);
+  return { name: a.name, version: a.version, sha256: await presetSha256(p), criteria_from: a.criteria_from, panel_from: a.panel_from };
+}
+
+/** The longest FOCUS text any preset has: the multi-part tiers' worst-case input counts it. */
+export const LONGEST_FOCUS_CHARS = Math.max(...REVIEW_PRESETS.map((p) => presetFocusText(p).length));
+
+/** Applies a preset to a request's criteria (the request's own win). The panel is the caller's business. */
+export function presetCriteria(p: ReviewPreset, own: Criterion[] | undefined): { criteria: Criterion[]; from: "preset" | "request" } {
+  return own ? { criteria: own, from: "request" } : { criteria: p.criteria.map((c) => ({ name: c.name, weight: c.weight })), from: "preset" };
+}

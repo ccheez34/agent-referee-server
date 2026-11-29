@@ -25,7 +25,7 @@ import { fakeAiConfig } from "./fakeai.ts";
 import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
-  MULTI_BUDGET_MS, MULTI_CALL_TIMEOUT_MS, MULTI_FORMAT_VERSION, MULTI_LEASE_MS, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
+  MULTI_BUDGET_MS, MULTI_CALL_TIMEOUT_MS, MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM_PRESET, MULTI_MESSAGE_FORMAT_PRESET, multiPresetPromptSha, MULTI_LEASE_MS, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
   MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier,
 } from "./multipart.ts";
 import {
@@ -647,7 +647,7 @@ async function multiGuard(c: any, next: any) {
   if (!v.ok) return err(400, `${v.error} Nothing was charged.`);
   let commitment;
   try {
-    commitment = await multiCommitment(tier, c.env, v.value.panel);
+    commitment = await multiCommitment(tier, c.env, v.value.panel, undefined, { preset: !!v.value.preset });
   } catch (e: any) {
     if (e instanceof MultiClosedError) return err(503, `${e.message} Nothing was charged.`);
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);
@@ -2043,7 +2043,7 @@ app.get("/reviewers", async (c) => {
 /** What GET /reviewers says about the review presets (presets.ts). */
 async function presetsInfo() {
   return {
-    how: 'Send "preset": "<name>" with your own task and output. The reviewers get the preset\'s focus (review points the service wrote, in their own block after the task), its criteria when you send none, and on review-3 its suggested panel when you name none; your own criteria and panel always win. Free reviews take the focus and criteria but keep the tier\'s default panel. The price is the tier\'s. Not on the multi-part tiers.',
+    how: 'Send "preset": "<name>" with your own task and output. The reviewers get the preset\'s focus (review points the service wrote, in their own block after the task), its criteria when you send none, and on review-3 its suggested panel when you name none; your own criteria and panel always win. Free reviews take the focus and criteria but keep the tier\'s default panel. The price is the tier\'s. The multi-part tiers (review-3x2, review-3x3) take a preset too: its focus and criteria, with the tier\'s own panel (their prompt is under multi_part.preset_prompt).',
     receipt: 'The receipt\'s "preset" holds name, version, sha256 (of the preset\'s canonical JSON, as listed here), criteria_from ("preset" or "request") and panel_from ("preset", "request" or "tier default"). A review with a preset uses format_version ' + REVIEW_PRESET_FORMAT_VERSION + ": the system prompt and message format below, under preset_prompt.",
     list: await Promise.all(
       REVIEW_PRESETS.map(async (p) => ({
@@ -2070,7 +2070,7 @@ async function multiPartInfo(env: Env) {
   return {
     status: !multiOnForAll(env) ? "not open yet" : m.missing.length || m.poolCompanies < 3 ? "closed (fewer than three companies have an eligible model)" : "on",
     tiers: { "review-3x2": { price: mp["review-3x2"], pieces: 2, max_issues: MULTI_MAX_ISSUES[2] }, "review-3x3": { price: mp["review-3x3"], pieces: 3, max_issues: MULTI_MAX_ISSUES[3] } },
-    how: "POST /review-3x2 or /review-3x3 (x402 paid only; no free allowance) with {task, pieces: [{name?, text}], title?, criteria?, panel?}. Three reviewers from three companies each read every piece in one call. If a reviewer fails, nothing is charged, and the failure uses up as many of the address's allowed failures as the review has pieces.",
+    how: "POST /review-3x2 or /review-3x3 (x402 paid only; no free allowance) with {task, pieces: [{name?, text}], title?, criteria?, panel?, preset?}. Three reviewers from three companies each read every piece in one call. If a reviewer fails, nothing is charged, and the failure uses up as many of the address's allowed failures as the review has pieces.",
     limits: { task: `10 to ${REVIEW_LIMITS.maxTask}`, piece_text: `1 to ${MULTI_LIMITS.maxPiece}`, all_pieces: MULTI_LIMITS.maxTotal, piece_name: `optional, 1 to ${MULTI_LIMITS.maxName} printable characters, no line breaks`, body_bytes: MULTI_LIMITS.maxBodyBytes, counting: "characters are UTF-16 code units (JavaScript .length)" },
     eligible_models: m.eligible,
     drawn_from: m.drawable,
@@ -2084,6 +2084,7 @@ async function multiPartInfo(env: Env) {
     timeouts: "Each reviewer call is limited to 120 seconds (or the reviewer's remaining time less 5 seconds). A second try starts only with at least 60 seconds left. Each reviewer has 240 seconds in all, and the three run in parallel, inside the 300-second payment authorization.",
     issues: 'Each issue starts with "[piece N]" or "[all]" (a hint, not checked). The service keeps the first 10 (2 pieces) or 15 (3 pieces) issues of each vote; issues_dropped in each signed vote says how many it left out.',
     receipt: `receipt_format "${MULTI_RECEIPT_FORMAT}": every review-3 field (task_sha256 included) except output_sha256, replaced by pieces [{index, name, sha256, chars}] and pieces_sha256 = sha256 of the canonical JSON of pieces. Older clients refuse these receipts.`,
+    preset_prompt: { format_version: MULTI_PRESET_FORMAT_VERSION, prompt_sha256: await multiPresetPromptSha(), system_prompt: MULTI_SYSTEM_PRESET, message_format: MULTI_MESSAGE_FORMAT_PRESET },
     prompt_sha256: await sha256Hex(`${prompt.format_version}\n${prompt.system_prompt}\n${prompt.message_format}`),
     ...prompt,
   };

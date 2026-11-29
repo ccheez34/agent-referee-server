@@ -13,7 +13,7 @@ import { LIMITS, canonicalJson, panelShapeError, sha256Hex, validateCriteria } f
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
-import { PRESET_NAMES, findPreset, presetFocusText, presetSha256, type AppliedPreset } from "./presets.ts";
+import { PRESET_NAMES, findPreset, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
@@ -564,7 +564,7 @@ export async function reviewPayload(opts: {
     task_sha256: await sha256Hex(opts.input.task),
     output_sha256: await sha256Hex(opts.input.output),
     criteria: opts.input.criteria,
-    ...(opts.input.preset ? { preset: await appliedPresetRecord(opts.input.preset) } : {}),
+    ...(opts.input.preset ? { preset: await presetRecord(opts.input.preset) } : {}),
     reviewers: opts.commitment,
     votes: opts.votes,
     result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
@@ -576,10 +576,3 @@ export async function reviewPayload(opts: {
 // Re-exported so tests can canonicalize the same way the signer does.
 export { canonicalJson };
 
-/** The receipt's preset field: name, version, the definition's sha256 (GET /reviewers lists it), and where the criteria
- * and the panel came from. The FOCUS text itself isn't repeated: the name, version and sha256 fix it. */
-async function appliedPresetRecord(a: AppliedPreset) {
-  const p = findPreset(a.name);
-  if (!p || p.version !== a.version) throw new Error(`review.ts: preset ${a.name} v${a.version} is not defined`);
-  return { name: a.name, version: a.version, sha256: await presetSha256(p), criteria_from: a.criteria_from, panel_from: a.panel_from };
-}

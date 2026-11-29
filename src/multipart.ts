@@ -12,6 +12,7 @@
 import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validateCriteria } from "./logic.ts";
 import { allowedModels, choosePanel, companyOf, judgeAllowed, judgePool, modelPool, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
+import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import { REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, type ReviewCommitment, type ReviewVote, type ReviewerHow } from "./review.ts";
 
 export type MultiTier = "review-3x2" | "review-3x3";
@@ -187,7 +188,8 @@ function panelCostUsd(models: string[], inputTokens: number, at: number, outputT
 /** A multi-part review's longest input in tokens, at 1 token per character (CJK): the pieces, the longest task, and the
  * instructions (the system prompt plus the message's own wording, rounded up). */
 export function multiReviewInputTokens(tier: MultiTier): number {
-  return Math.min(MULTI_LIMITS.maxTotal, MULTI_PIECES[tier] * MULTI_LIMITS.maxPiece) + REVIEW_LIMITS.maxTask + MULTI_SYSTEM.length + 500;
+  // A preset (presets.ts) adds its paragraph to the system prompt and its FOCUS to the message: the worst case counts both.
+  return Math.min(MULTI_LIMITS.maxTotal, MULTI_PIECES[tier] * MULTI_LIMITS.maxPiece) + REVIEW_LIMITS.maxTask + MULTI_SYSTEM_PRESET.length + LONGEST_FOCUS_CHARS + 500;
 }
 /** A multi-part review's two measures at a time, over the models eligible with these settings. */
 export function multiReviewCostsUsd(tier: MultiTier, env: MultiEnv & JudgeEnv = {}, at: number = Date.now()): { worst: number | null; forced: number | null } {
@@ -240,14 +242,16 @@ export function pickMultiPanel(env: MultiEnv, panel: PanelRequest | undefined, r
   throw new Error(`panel (the ${what}s) must be "rotate", an array of 3 model ids, or an array of up to 5 such arrays.`);
 }
 
-export async function multiCommitment(tier: MultiTier, env: MultiEnv, panel?: PanelRequest, rand?: () => number): Promise<ReviewCommitment> {
+/** opts.preset: the review uses a preset, so its prompt is the preset format (MULTI_PRESET_FORMAT_VERSION). */
+export async function multiCommitment(tier: MultiTier, env: MultiEnv, panel?: PanelRequest, rand?: () => number, opts: { preset?: boolean } = {}): Promise<ReviewCommitment> {
   const picked = pickMultiPanel(env, panel, rand, "review", tier);
   return {
     panel_selection: picked.selection,
     models: picked.models,
     temperature: JUDGE_TEMPERATURE,
-    format_version: MULTI_FORMAT_VERSION,
-    prompt_sha256: await multiPromptSha(),
+    ...(opts.preset === true
+      ? { format_version: MULTI_PRESET_FORMAT_VERSION, prompt_sha256: await multiPresetPromptSha() }
+      : { format_version: MULTI_FORMAT_VERSION, prompt_sha256: await multiPromptSha() }),
     decision_rule: "majority",
   };
 }
@@ -255,20 +259,20 @@ export async function multiCommitment(tier: MultiTier, env: MultiEnv, panel?: Pa
 // ---------- the request ----------
 
 export type Piece = { name?: string; text: string };
-export type MultiInput = { task: string; pieces: Piece[]; title?: string; criteria?: Criterion[]; panel?: PanelRequest };
+export type MultiInput = { task: string; pieces: Piece[]; title?: string; criteria?: Criterion[]; panel?: PanelRequest; preset?: AppliedPreset };
 
 /** Control, format (zero-width, bidi), line and paragraph separator characters: not allowed in a piece name. */
 const NOT_PRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-const TOP_KEYS = new Set(["task", "pieces", "title", "criteria", "panel", "allow_secrets", "consent"]); // allow_secrets: the content screen (screen.ts); consent: consent.ts
+const TOP_KEYS = new Set(["task", "pieces", "title", "criteria", "panel", "preset", "allow_secrets", "consent"]); // allow_secrets: the content screen (screen.ts); consent: consent.ts
 
 export function validateMultiReview(body: any, tier: MultiTier): { ok: true; value: MultiInput } | { ok: false; error: string } {
   const n = MULTI_PIECES[tier];
-  const shape = `Send JSON: {task, pieces: [{name?, text}] (exactly ${n}), title?, criteria?, panel?}.`;
+  const shape = `Send JSON: {task, pieces: [{name?, text}] (exactly ${n}), title?, criteria?, panel?, preset?}.`;
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: shape };
   if ("output" in body) return { ok: false, error: `${tier} takes the work as "pieces", not "output". ${shape}` };
   const extra = Object.keys(body).filter((k) => !TOP_KEYS.has(k));
   if (extra.length) return { ok: false, error: `Unknown field${extra.length > 1 ? "s" : ""}: ${extra.slice(0, 5).join(", ")}. ${shape}` };
-  const { task, pieces, title, criteria, panel } = body;
+  const { task, pieces, title, criteria, panel, preset } = body;
   if (typeof task !== "string" || task.trim().length < 10 || task.length > REVIEW_LIMITS.maxTask)
     return { ok: false, error: `task must be what the agent was asked to do, 10 to ${REVIEW_LIMITS.maxTask} characters.` };
   if (title !== undefined && (typeof title !== "string" || title.length > LIMITS.maxTitle))
@@ -303,6 +307,15 @@ export function validateMultiReview(body: any, tier: MultiTier): { ok: true; val
     const c = validateCriteria(criteria);
     if (typeof c === "string") return { ok: false, error: c };
     value.criteria = c;
+  }
+  // A preset's FOCUS and criteria (the request's own criteria win). Its review-3 panel isn't taken here: these tiers seat
+  // their own eligible models (no Opus), so the panel is the request's or the tier's default.
+  if (preset !== undefined) {
+    const p = findPreset(preset);
+    if (!p) return { ok: false, error: `preset must be one of: ${PRESET_NAMES.join(", ")} (GET /reviewers lists what each one checks).` };
+    const c = presetCriteria(p, value.criteria);
+    value.criteria = c.criteria;
+    value.preset = { name: p.name, version: p.version, focus: presetFocusText(p, "the work"), criteria_from: c.from, panel_from: value.panel !== undefined ? "request" : "tier default" };
   }
   return { ok: true, value };
 }
@@ -407,14 +420,39 @@ export const MULTI_MESSAGE_FORMAT = [
 
 export const multiPromptSha = () => sha256Hex(`${MULTI_FORMAT_VERSION}\n${MULTI_SYSTEM}\n${MULTI_MESSAGE_FORMAT}`);
 
+// Presets (presets.ts), as on the single-piece tiers: a review with a preset uses its own format, so every multi-part
+// review without one keeps v4-multi byte for byte.
+export const MULTI_PRESET_FORMAT_VERSION = "agent-referee-review-v4-multi-preset";
+const MULTI_PRESET_ANCHOR = "You may also receive CRITERIA: named, weighted criteria the work should be judged on.\n";
+if (!MULTI_SYSTEM.includes(MULTI_PRESET_ANCHOR)) throw new Error("multipart.ts: the preset paragraph's anchor is missing from MULTI_SYSTEM");
+export const MULTI_SYSTEM_PRESET = MULTI_SYSTEM.replace(
+  MULTI_PRESET_ANCHOR,
+  MULTI_PRESET_ANCHOR +
+    `You will also receive a FOCUS: review points written by the review service itself (never by the agent), from a
+preset the requester chose. They tell you what to look at, not what the agent was asked to do. Report what they turn
+up as issues; the verdict still answers whether the work, all together, does what the TASK asks.
+`,
+);
+export const MULTI_MESSAGE_FORMAT_PRESET = [
+  "[optional] TITLE: <title>",
+  "<task>\\n<task text>\\n</task>",
+  "<focus>\\nPreset <name> v<version>. When judging the work, also look at:\\n- <point>  one line per point, in the preset's order\\n</focus>",
+  "[optional] <criteria>\\n- <name> (weight <n>)  one line per criterion, in the given order\\n</criteria>",
+  "one per piece, in order: =====PIECE <n> of <count> <token>=====\\n[optional] Name: <name>\\n<piece text>\\n=====END PIECE <n> <token>=====",
+  "<token>: 16 random hex characters, new for each request, the same in every boundary line of that request",
+  "sections joined by a blank line",
+].join("\n");
+export const multiPresetPromptSha = () => sha256Hex(`${MULTI_PRESET_FORMAT_VERSION}\n${MULTI_SYSTEM_PRESET}\n${MULTI_MESSAGE_FORMAT_PRESET}`);
+
 /** 16 random hex characters (64 bits), new for each request. A piece can't fake a boundary: it can't know the token. */
 export const boundaryToken = () => randomToken(8);
 
-export function buildMultiMessage(task: string, pieces: Piece[], token: string, title?: string, criteria?: Criterion[]): string {
+export function buildMultiMessage(task: string, pieces: Piece[], token: string, title?: string, criteria?: Criterion[], focus?: string): string {
   const n = pieces.length;
   return [
     title ? `TITLE: ${title}` : null,
     `<task>\n${task}\n</task>`,
+    focus ? `<focus>\n${focus}\n</focus>` : null,
     criteria?.length ? `<criteria>\n${criteria.map((c) => `- ${c.name} (weight ${c.weight})`).join("\n")}\n</criteria>` : null,
     ...pieces.map((p, i) => `=====PIECE ${i + 1} of ${n} ${token}=====\n${p.name !== undefined ? `Name: ${p.name}\n` : ""}${p.text}\n=====END PIECE ${i + 1} ${token}=====`),
   ]
@@ -427,8 +465,8 @@ export function multiReviewerHow(model: string, input: MultiInput, token: string
   const tokens = multiMaxTokens(model, env);
   const cap = MULTI_MAX_ISSUES[input.pieces.length];
   return {
-    system: MULTI_SYSTEM,
-    user: buildMultiMessage(input.task, input.pieces, token, input.title, input.criteria),
+    system: input.preset ? MULTI_SYSTEM_PRESET : MULTI_SYSTEM,
+    user: buildMultiMessage(input.task, input.pieces, token, input.title, input.criteria, input.preset?.focus),
     anthropicMaxTokens: tokens,
     openRouterMaxTokens: tokens,
     maxTries: MULTI_MAX_TRIES,
@@ -489,6 +527,7 @@ export async function multiReviewPayload(opts: {
     pieces,
     pieces_sha256: await piecesSha256(pieces),
     criteria: opts.input.criteria,
+    ...(opts.input.preset ? { preset: await presetRecord(opts.input.preset) } : {}),
     reviewers: opts.commitment,
     votes: opts.votes.map((v) => ({ ...v, issues_dropped: v.issues_dropped ?? 0 })),
     result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
