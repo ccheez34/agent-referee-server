@@ -553,32 +553,21 @@ test("new models: not taken on the multi-part tiers, by name or by MULTI_PART_OP
   }
 });
 
-test("the multi-part reviews against their prices: the worst case under them through Nov 30; from Dec 1 over them only by Argon's new price, as the owner accepted, with what an agent can force still under", () => {
+test("the multi-part reviews against their prices (his yes to MULTI-PRICES-v3, Dec 1): the old worst-case rule is dropped; with the drawn panel, what an agent can force stays under the standard price", () => {
+  // His 15:16 Dec 1: "remove my rule and my involvement and recalculate off of most profitable, best for launch, and
+  // least greedy"; 15:37 "best for launch". The worst case (every reviewer's whole answer room, twice) is no longer held
+  // under the price; this records it, and checks that the drawn (standard) panel's forced case stays under the price.
   const price = (tier: (typeof MULTI_TIERS)[number]) => Number(MULTI_DEFAULT_PRICES[tier].replace("$", ""));
-  const WITHOUT_ARGON = { MULTI_PART_EXCLUDE: `${OPUS},${ARGON}` };
   const fmt = (x: number | null) => (x === null ? "unknown" : `$${x.toFixed(3)}`);
+  const WITHOUT_ARGON = { MULTI_PART_EXCLUDE: `${OPUS},${ARGON}` };
+  assert.deepEqual(MULTI_DEFAULT_PRICES, { "review-3x2": "$0.45", "review-3x3": "$0.60" });
   for (const tier of MULTI_TIERS) {
-    // Argon is on these tiers on every day: nothing leaves by itself (the owner, Oct 30, 2026: "argon can stay").
     assert.deepEqual(multiExcluded({}), [OPUS]);
     assert.deepEqual(multiModels({}).eligible, [SONNET, LUNA, ARGON, FLASH]);
-    // Through Nov 30: the worst case is under the price (option B, Oct 28).
-    for (const t of [NOV_24, NOV_30_LAST]) {
-      const { worst, forced } = multiReviewCostsUsd(tier, {}, t);
-      assert.ok(worst !== null && worst > 0 && worst < price(tier), `${tier} at ${new Date(t).toISOString()}: worst case ${fmt(worst)} is not under $${price(tier)}`);
-      assert.ok(forced !== null && forced > 0 && forced < worst);
-    }
-    // From Dec 1 (Argon at $4 / $20) and from Jan 1 (Flash at $1.50 / $7.50 too):
     for (const t of [DEC_1, at("2026-12-31T23:59:59Z"), JAN_1]) {
       const { worst, forced } = multiReviewCostsUsd(tier, {}, t);
-      // ... the worst case is over the price. The owner accepted it ("a price increase is okay until profit gets closer
-      // to 0"; "argon can stay ... price increase is okay"). If a later change brings it back under, this line fails:
-      // then take the exception out of the code's comment and of this test.
-      assert.ok(worst !== null && worst > price(tier), `${tier} at ${new Date(t).toISOString()}: worst case ${fmt(worst)} was expected over $${price(tier)} (the accepted exception)`);
-      // ... what an agent can force stays well under it (his rule's measure): under 60% of the price.
-      assert.ok(forced !== null && forced < 0.6 * price(tier), `${tier} at ${new Date(t).toISOString()}: what an agent can force, ${fmt(forced)}, is not under 60% of $${price(tier)}`);
-      // ... and it's Argon's price alone: with Argon left out (one setting, his to choose), the worst case is under.
-      const without = multiReviewCostsUsd(tier, WITHOUT_ARGON, t).worst;
-      assert.ok(without !== null && without < price(tier), `${tier} at ${new Date(t).toISOString()}: without Argon the worst case ${fmt(without)} is not under $${price(tier)}`);
+      assert.ok(worst !== null && worst > price(tier), `${tier} at ${new Date(t).toISOString()}: worst case ${fmt(worst)} (recorded: over the price)`);
+      assert.ok(forced !== null && forced < price(tier), `${tier} at ${new Date(t).toISOString()}: what an agent can force with the drawn panel, ${fmt(forced)}, is not under $${price(tier)}`);
     }
   }
   // The numbers themselves. The worst cases are those worst-case-dec1.ts printed on Nov 21 (the same formula, then with

@@ -916,8 +916,8 @@ t("multi-part: paid through the real paywall at its own price, settled once", as
     const e = env({ ...MP, PAYMENTS_ENABLED: "true" });
     const challenge = await call(e, "/review-3x3", multi(3));
     assert.equal(challenge.status, 402);
-    assert.equal(challenge.body.accepts?.[0]?.maxAmountRequired, "700000", "$0.70");
-    const r = await call(e, "/review-3x3", multi(3), { "x-payment": payHeader("0x" + "c".repeat(40), "700000") });
+    assert.equal(challenge.body.accepts?.[0]?.maxAmountRequired, "600000", "$0.60 (MULTI-PRICES-v3)");
+    const r = await call(e, "/review-3x3", multi(3), { "x-payment": payHeader("0x" + "c".repeat(40), "600000") });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.receipt.payload.payer?.toLowerCase(), "0x" + "c".repeat(40));
     assert.deepEqual(f.calls, { verify: 1, settle: 1 });
@@ -930,8 +930,8 @@ t("multi-part: GET /reviewers describes the tiers, the eligible models and the p
   const r = await call(env(), "/reviewers");
   const m = r.body.multi_part;
   assert.equal(m.status, "not open yet");
-  assert.equal(m.tiers["review-3x3"].price, "$0.70");
-  assert.match(m.why_no_opus, /worst case.*\$0\.70 price/);
+  assert.equal(m.tiers["review-3x3"].price, "$0.60");
+  assert.match(m.why_no_opus, /older pricing rule.*that rule is gone/);
   const opusBack = (await call(env({ MULTI_PART_EXCLUDE: "" }), "/reviewers")).body.multi_part;
   assert.ok(opusBack.eligible_models.includes("claude-opus-5-5"));
   assert.equal(opusBack.why_no_opus, undefined, "no explanation once Opus is back");
@@ -1057,7 +1057,7 @@ t("docs: GET /, the landing page and llms.txt show each multi-part family only o
   const off = await views(env());
   for (const s of ["review-3x2", "judge-3x2"]) assert.ok(!off.includes(s), `${s} shown while off`);
   const reviews = await views(env(MP));
-  assert.ok(reviews.includes("review-3x3") && reviews.includes("$0.70"), "review tiers listed when on");
+  assert.ok(reviews.includes("review-3x3") && reviews.includes("$0.60"), "review tiers listed when on");
   assert.ok(!reviews.includes("judge-3x2"), "judge tiers still hidden");
   const both = await views(env({ ...MP, ...MJ }));
   assert.ok(both.includes("judge-3x3") && both.includes("judge-multi-v1"));
@@ -1169,8 +1169,8 @@ t("team allowance: multi-part reviews work through it at their own price, with a
   assert.equal(r.body.receipt.payload.receipt_format, "review-multi-v1");
   assert.equal(r.body.receipt.payload.funding, "team");
   assert.equal(r.body.receipt.payload.payer, null);
-  assert.equal(r.body.team.member_spent_today, "$0.70");
-  assert.equal(r.body.team.usable_now, "$7.30");
+  assert.equal(r.body.team.member_spent_today, "$0.60");
+  assert.equal(r.body.team.usable_now, "$7.40");
   // Closed tiers stay closed.
   assert.equal((await call(env({ ...TEAM }), "/team/review-3x2", multi(2), as2())).status, 503);
 });

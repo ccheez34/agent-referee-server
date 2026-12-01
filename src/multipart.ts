@@ -10,7 +10,7 @@
 // "Characters" everywhere means UTF-16 code units, the way JavaScript's .length counts.
 
 import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validateCriteria } from "./logic.ts";
-import { allowedModels, choosePanel, companyOf, judgeAllowed, judgePool, modelPool, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
+import { allowedModels, choosePanel, companyOf, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import { CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, type ReviewCommitment, type ReviewVote, type ReviewerHow } from "./review.ts";
@@ -68,11 +68,19 @@ export const MODEL_OUTPUT_LIMITS: Record<string, number | null> = {
  * reviews on 20,000-36,000-character input; research/checks/multi-part-live-2026-10-28/INDEX-live.md). Spec 4.3 lets
  * max_tokens go down only to 3 times this; a test checks it. */
 export const LIVE_TEST_LONGEST_ANSWERS: Record<string, number> = {
+  // Opus: 4,628 on Oct 28 (its longest on Dec 1 was 4,131).
   "claude-opus-5-5": 4_628,
   "claude-sonnet-5-5": 4_216,
   "openai/gpt-6-luna": 1_215,
   "google/gemini-4-argon": 932,
   "google/gemini-3.7-flash": 1_206,
+  // The second live cost test, Dec 1, 2026 (5.0's work/5.0/multipart-seats-2026-11-29/LIVE-TEST.md, 42c96ddd9996):
+  // 8 team review-3x3 runs on the trial seats, every call's tokens from Workers Logs.
+  "claude-fable-5-2": 9_431,
+  "openai/gpt-6-sol": 702,
+  "openai/gpt-6-astra": 594,
+  "google/gemini-4-neon": 4_421,
+  "google/gemini-4-carbon": 1_032,
 };
 
 /**
@@ -91,9 +99,56 @@ export const MULTI_DEFAULT_MAX_TOKENS: Record<string, number> = {
  * MULTI_PART_EXCLUDE replaces this list. */
 export const DEFAULT_MULTI_PART_EXCLUDE = "claude-opus-5-5";
 
-/** Prices when PRICE_REVIEW_3X2 / PRICE_REVIEW_3X3 aren't set (option B): above the worst-case AI cost even for
- * full-size CJK input, with Opus left out. A test checks the worst case against these. */
-export const MULTI_DEFAULT_PRICES: Record<MultiTier, string> = { "review-3x2": "$0.60", "review-3x3": "$0.70" };
+// ---------- prices by what the seats can cost (his yes to MULTI-PRICES-v3, da29f39f31ca, Dec 1 16:20) ----------
+// His 15:16 Dec 1 dropped the old rules (price above the worst case; average AI cost at most 40% of the price) for
+// "best for launch", about 2.5 times the average AI cost. His 16:23: what a seat costs decides the price band, not
+// "priced above Opus per token" ("what a seat costs is better than stronger").
+
+/** The price bands: by how many premium seats the named panel has (0, 1, or 2 and more). */
+export type MultiPriceBand = "standard" | "one_premium" | "premium";
+export const MULTI_PRICE_BANDS: Record<MultiTier, Record<MultiPriceBand, string>> = {
+  "review-3x2": { standard: "$0.45", one_premium: "$0.75", premium: "$1.00" },
+  "review-3x3": { standard: "$0.60", one_premium: "$1.00", premium: "$1.25" },
+};
+/** The standard prices, when PRICE_REVIEW_3X2 / PRICE_REVIEW_3X3 aren't set. */
+export const MULTI_DEFAULT_PRICES: Record<MultiTier, string> = { "review-3x2": MULTI_PRICE_BANDS["review-3x2"].standard, "review-3x3": MULTI_PRICE_BANDS["review-3x3"].standard };
+
+/** A seat is premium when it alone can cost more than this share of the 3-piece standard price (isPremiumSeat). */
+export const PREMIUM_SEAT_SHARE = 0.5;
+const usd = (price: string) => Number(price.replace("$", ""));
+
+/** What one seat can cost on a tier: the tier's longest input (at 1 token per character, multiReviewInputTokens) and
+ * the seat's longest answer in the live cost tests, at that day's rates. null when either is unknown. */
+export function seatForcedCostUsd(model: string, tier: MultiTier, at: number = Date.now()): number | null {
+  const row = priceOn(model, at);
+  const out = LIVE_TEST_LONGEST_ANSWERS[model];
+  if (!row || out === undefined) return null;
+  return (multiReviewInputTokens(tier) * row.in + out * row.out) / 1e6;
+}
+/** Premium: on the 3-piece tier, where the live cost tests measured it, it can cost more than PREMIUM_SEAT_SHARE of the
+ * standard price on its own, or its cost isn't known yet (no price, or never run in a live cost test), so an unmeasured
+ * model is never sold at the standard price. The same seats are premium on both tiers (one list, one measurement): on the
+ * 2-piece tier Opus sits within a cent of the line, so judging each tier alone would flip it on rounding. */
+export function isPremiumSeat(model: string, _tier: MultiTier = "review-3x3", at: number = Date.now()): boolean {
+  const cost = seatForcedCostUsd(model, "review-3x3", at);
+  return cost === null || cost > PREMIUM_SEAT_SHARE * usd(MULTI_PRICE_BANDS["review-3x3"].standard);
+}
+/** The premium seats among these models, on either tier (what GET /reviewers lists). */
+export const premiumSeats = (models: string[], at: number = Date.now()) => models.filter((m) => MULTI_TIERS.some((t) => isPremiumSeat(m, t, at)));
+
+const bandOf = (premium: number): MultiPriceBand => (premium === 0 ? "standard" : premium === 1 ? "one_premium" : "premium");
+/** A request's price band, known before payment and the same on every call of the same request (the panel is drawn
+ * again on the paid call). Named models: by their premium seats; with agreed sets, the set with the most decides,
+ * whichever one is drawn. The default panel and "rotate": the most premium seats a draw could give, one per company
+ * from the drawable models (today none of them is premium, so they're the standard price). */
+export function multiPriceBand(tier: MultiTier, panel: PanelRequest | undefined, env: MultiEnv & JudgeEnv = {}, at: number = Date.now()): MultiPriceBand {
+  if (!panel || panel === "rotate") {
+    const drawable = multiModels(env).drawable;
+    return bandOf(new Set(drawable.filter((m) => isPremiumSeat(m, tier, at)).map(companyOf)).size);
+  }
+  const sets: string[][] = Array.isArray(panel) && Array.isArray(panel[0]) ? (panel as string[][]) : [namedModels(panel)];
+  return bandOf(Math.max(0, ...sets.map((set) => new Set(set.filter((m) => isPremiumSeat(m, tier, at))).size)));
+}
 
 /** max_tokens for one model on these routes: 12,000, capped at the model's published limit and at
  * MULTI_DEFAULT_MAX_TOKENS, and lowered further by MULTI_PART_MAX_TOKENS ("model=n,model=n"). Never raised. */

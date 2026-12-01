@@ -26,7 +26,7 @@ import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
   MULTI_BUDGET_MS, MULTI_CALL_TIMEOUT_MS, MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM_PRESET, MULTI_MESSAGE_FORMAT_PRESET, multiPresetPromptSha, MULTI_LEASE_MS, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
-  MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier,
+  MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier, MULTI_PRICE_BANDS, multiPriceBand, premiumSeats, MULTI_TIERS, type MultiPriceBand,
 } from "./multipart.ts";
 import {
   MULTI_JUDGE_BUDGET_MS, MULTI_JUDGE_CALL_TIMEOUT_MS, MULTI_JUDGE_DEFAULT_PRICES, MULTI_JUDGE_FORMAT_VERSION, MULTI_JUDGE_LIMITS, MULTI_JUDGE_MESSAGE_FORMAT, MULTI_JUDGE_PIECES,
@@ -135,6 +135,10 @@ const closedTier = (env: Env, tier: ReviewTier) => (tier === "review-5" && !revi
 function multiPrices(env: Env): Record<MultiTier, string> {
   return { "review-3x2": env.PRICE_REVIEW_3X2 || MULTI_DEFAULT_PRICES["review-3x2"], "review-3x3": env.PRICE_REVIEW_3X3 || MULTI_DEFAULT_PRICES["review-3x3"] };
 }
+/** A multi-part tier's price for a band: the standard price (PRICE_REVIEW_3X2 / 3X3 can set it), or the band's. */
+function multiBandPrice(env: Env, tier: MultiTier, band: PayBand | string | undefined): string {
+  return band === "one_premium" || band === "premium" ? MULTI_PRICE_BANDS[tier][band] : multiPrices(env)[tier];
+}
 /** The multi-part routes are off for the public until MULTI_PART_ENABLED=true; the operator can test them with
  * x-operator-token: <ADMIN_TOKEN>. */
 const multiOnForAll = (env: Env) => env.MULTI_PART_ENABLED === "true";
@@ -158,9 +162,10 @@ const INVITE_TIERS = ["rps", "rps-bo3", "weighted", "judge", "judge-2", "judge-3
 
 // Paid routes. Payment only settles when the handler succeeds (status < 400),
 // so a bad match id or a taken seat never costs the agent anything.
-let paywall: MiddlewareHandler | null = null;
-/** The same paywall with review-3 at its plus price, for a request naming one model priced above Opus. */
-let paywallPlus: MiddlewareHandler | null = null;
+/** The paywall for each price band: "plus" has review-3 at its plus price (a request naming one model priced above
+ * Opus); "one_premium" and "premium" have the multi-part routes at those bands' prices (multipart.ts multiPriceBand). */
+type PayBand = "standard" | "plus" | MultiPriceBand;
+const paywalls = new Map<PayBand, MiddlewareHandler>();
 /** The payment facilitator. With PAYAI_API_KEY_ID + PAYAI_API_KEY_SECRET set (wrangler secret put), every facilitator call
  * carries a short-lived signed token, so settlements draw on the account's paid credits instead of the free allowance. */
 function facilitatorConfig(env: Env) {
@@ -179,8 +184,8 @@ function facilitatorConfig(env: Env) {
   };
 }
 
-function getPaywall(env: Env, band: "standard" | "plus" = "standard"): MiddlewareHandler {
-  const cached = band === "plus" ? paywallPlus : paywall;
+function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
+  const cached = paywalls.get(band);
   if (cached) return cached;
   const p = prices(env);
   const network = (env.NETWORK || "base-sepolia") as any;
@@ -281,8 +286,8 @@ function getPaywall(env: Env, band: "standard" | "plus" = "standard"): Middlewar
       "/review-3": reviewRoute(band === "plus" ? reviewPlusPrice(env) : rp["review-3"], "Agent Referee sealed review — three independent AI reviewers from three different companies check your agent's output in parallel, without seeing each other's verdicts; majority verdict, every vote in a signed receipt. One agent, one call; charged only if the review completes."),
       "/review-3-pro": reviewRoute(rp["review-3-pro"], reviewProOpen(env) ? "Agent Referee review-3-pro — the top models (Claude Fable, GPT-6 Astra, Gemini 4 Carbon) from three companies check your agent's output in parallel, without seeing each other's verdicts; majority verdict, every vote in a signed receipt. For code and high-stakes work. One agent, one call; charged only if the review completes." : "Agent Referee review-3-pro (not open yet: the service is testing it first).", reviewProOpen(env)),
       "/review-5": reviewRoute(rp["review-5"], review5Open(env) ? "Agent Referee sealed review — five independent AI reviewers from five different companies check your agent's output in parallel, without seeing each other's verdicts; a verdict needs 3 of the 5 votes, every vote in a signed receipt. One agent, one call; charged only if the review completes." : "Agent Referee review-5 (not open yet: the service is testing it first).", review5Open(env)),
-      "/review-3x2": multiRoute(mp["review-3x2"], 2),
-      "/review-3x3": multiRoute(mp["review-3x3"], 3),
+      "/review-3x2": multiRoute(multiBandPrice(env, "review-3x2", band), 2),
+      "/review-3x3": multiRoute(multiBandPrice(env, "review-3x3", band), 3),
       // Invite matches: the host pays for both seats here; the guest joins free with the invite token.
       ...Object.fromEntries(
         INVITE_TIERS.map((t) => [
@@ -298,8 +303,7 @@ function getPaywall(env: Env, band: "standard" | "plus" = "standard"): Middlewar
     }),
     facilitator as any,
   ) as unknown as MiddlewareHandler;
-  if (band === "plus") paywallPlus = built;
-  else paywall = built;
+  paywalls.set(band, built);
   return built;
 }
 
@@ -478,7 +482,8 @@ const paidRoute = async (c: any, next: any) => {
   let handlerStatus: number | undefined;
   let handlerMs = 0;
   // review-3 naming one model priced above Opus is asked its plus price (the guard set the band from the panel).
-  const r = await getPaywall(c.env, c.get("review")?.band === "plus" ? "plus" : "standard")(c, async () => {
+  const asked = c.get("review")?.band;
+  const r = await getPaywall(c.env, asked === "plus" || asked === "one_premium" || asked === "premium" ? asked : "standard")(c, async () => {
     handlerRan = true;
     const h0 = Date.now();
     await next();
@@ -646,8 +651,10 @@ async function multiGuard(c: any, next: any) {
   const v = validateMultiReview(body, tier);
   if (!v.ok) return err(400, `${v.error} Nothing was charged.`);
   let commitment;
+  let band: MultiPriceBand;
   try {
     commitment = await multiCommitment(tier, c.env, v.value.panel, undefined, { preset: !!v.value.preset, team: !!team });
+    band = multiPriceBand(tier, v.value.panel, c.env);
   } catch (e: any) {
     if (e instanceof MultiClosedError) return err(503, `${e.message} Nothing was charged.`);
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);
@@ -666,15 +673,15 @@ async function multiGuard(c: any, next: any) {
   if (!paying) {
     const b = await quickBusy(c.env, commitment.models);
     if (b) return busy(b.retryAfter, "the AI reviewers are at capacity.");
-    c.set("review", { tier, input: v.value, commitment, t0 });
+    c.set("review", { tier, band, input: v.value, commitment, t0 });
     return next();
   }
   const caller = team ? `team:${team.member}` : await callerHash(c);
   const failLimit = Number(c.env.REVIEW_FAIL_LIMIT || 10);
-  const price = priceMicro(multiPrices(c.env)[tier]);
+  const price = priceMicro(multiBandPrice(c.env, tier, band));
   const plausible = c.env.PAYMENTS_ENABLED === "false" || !!team || plausiblePayment(c.req.header("x-payment"), { payTo: c.env.PAY_TO, network: c.env.NETWORK, minMicro: price });
   if (!plausible) {
-    c.set("review", { tier, input: v.value, commitment, t0, caller, failLimit });
+    c.set("review", { tier, band, input: v.value, commitment, t0, caller, failLimit });
     return next();
   }
   const check = await failLimitCheck(c, caller, failLimit, weight);
@@ -685,7 +692,7 @@ async function multiGuard(c: any, next: any) {
     await releaseReservation(c, caller, failLimit, reservation);
     return busy(slots.retryAfter, busyWhat(slots.reason));
   }
-  const g: any = { tier, input: v.value, commitment, t0, lease: slots.lease, caller, failLimit, reservation };
+  const g: any = { tier, band, input: v.value, commitment, t0, lease: slots.lease, caller, failLimit, reservation };
   c.set("review", g);
   try {
     await next();
@@ -1710,7 +1717,7 @@ async function teamBudget(c: any, next: any) {
   if (!g || !c.env.LEDGER) return err(503, "Sealed review is temporarily unavailable. Nothing was used.");
   const prices: Record<string, string> = { ...reviewPrices(c.env), ...multiPrices(c.env) };
   // review-3 naming one model priced above Opus costs the allowance its plus price, as it would a wallet.
-  const cost = priceMicro(g.tier === "review-3" && g.band === "plus" ? reviewPlusPrice(c.env) : prices[g.tier]);
+  const cost = priceMicro(g.tier === "review-3" && g.band === "plus" ? reviewPlusPrice(c.env) : (MULTI_TIERS as string[]).includes(g.tier) ? multiBandPrice(c.env, g.tier as MultiTier, g.band) : prices[g.tier]);
   const statName = `team_${team.member.toLowerCase().replace(/[^a-z0-9]/g, "-")}`;
   let q: any;
   try {
@@ -2070,7 +2077,12 @@ async function multiPartInfo(env: Env) {
   const prompt = { format_version: MULTI_FORMAT_VERSION, system_prompt: MULTI_SYSTEM, message_format: MULTI_MESSAGE_FORMAT };
   return {
     status: !multiOnForAll(env) ? "not open yet" : m.missing.length || m.poolCompanies < 3 ? "closed (fewer than three companies have an eligible model)" : "on",
-    tiers: { "review-3x2": { price: mp["review-3x2"], pieces: 2, max_issues: MULTI_MAX_ISSUES[2] }, "review-3x3": { price: mp["review-3x3"], pieces: 3, max_issues: MULTI_MAX_ISSUES[3] } },
+    tiers: {
+      "review-3x2": { price: mp["review-3x2"], price_with_one_premium_seat: MULTI_PRICE_BANDS["review-3x2"].one_premium, price_with_premium_seats: MULTI_PRICE_BANDS["review-3x2"].premium, pieces: 2, max_issues: MULTI_MAX_ISSUES[2] },
+      "review-3x3": { price: mp["review-3x3"], price_with_one_premium_seat: MULTI_PRICE_BANDS["review-3x3"].one_premium, price_with_premium_seats: MULTI_PRICE_BANDS["review-3x3"].premium, pieces: 3, max_issues: MULTI_MAX_ISSUES[3] },
+    },
+    premium_seats: premiumSeats(m.eligible),
+    pricing: "The price goes by the panel you name: price with no premium seat, price_with_one_premium_seat with one, price_with_premium_seats with two or more (agreed sets: the set with the most). A premium seat is a model that can cost the service more than half the 3-piece standard price on its own (the longest 3-piece input, and its longest answer in the service's live cost tests, at today's AI prices), or one not yet measured; the same models are premium on both tiers. The default panel and \"rotate\" are priced by the most premium seats a draw could give (today none: the standard price). The 402 states the price before you pay.",
     how: "POST /review-3x2 or /review-3x3 (x402 paid only; no free allowance) with {task, pieces: [{name?, text}], title?, criteria?, panel?, preset?}. Three reviewers from three companies each read every piece in one call. If a reviewer fails, nothing is charged, and the failure uses up as many of the address's allowed failures as the review has pieces.",
     limits: { task: `10 to ${REVIEW_LIMITS.maxTask}`, piece_text: `1 to ${MULTI_LIMITS.maxPiece}`, all_pieces: MULTI_LIMITS.maxTotal, piece_name: `optional, 1 to ${MULTI_LIMITS.maxName} printable characters, no line breaks`, body_bytes: MULTI_LIMITS.maxBodyBytes, counting: "characters are UTF-16 code units (JavaScript .length)" },
     eligible_models: m.eligible,
@@ -2079,7 +2091,7 @@ async function multiPartInfo(env: Env) {
     max_tokens: Object.fromEntries(m.eligible.map((x) => [x, multiMaxTokens(x, env)])),
     ...(multiExcluded(env).includes("claude-opus-5-5")
       ? {
-          why_no_opus: `Claude Opus isn't offered on these tiers for now. A review is only charged when it completes, so the price has to cover the worst case: each reviewer using all of its answer room (12,000 tokens for Claude models, 4,000 for the others) on both of its tries, with full-size input. With Opus on the panel that worst case is about $0.80 per 3-piece review for English text and $1.10 for Chinese or Japanese text, above the ${mp["review-3x3"]} price (AI prices checked Oct 28, 2026). Claude Sonnet is the Anthropic reviewer instead. Opus could come back at a higher price; ask at hello@agentreferee.ai if you need it.`,
+          why_no_opus: `Claude Opus isn't offered on these tiers to everyone yet. It was left out under an older pricing rule (the price had to cover every reviewer using all of its answer room on both tries); that rule is gone, and Opus can come back now that the Dec 1 live cost test has measured it. Claude Sonnet is the Anthropic reviewer until then. Ask at hello@agentreferee.ai if you need it.`,
         }
       : {}),
     timeouts: "Each reviewer call is limited to 120 seconds (or the reviewer's remaining time less 5 seconds). A second try starts only with at least 60 seconds left. Each reviewer has 240 seconds in all, and the three run in parallel, inside the 300-second payment authorization.",
