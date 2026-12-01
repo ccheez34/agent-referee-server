@@ -8,7 +8,7 @@
 import { companyOf } from "./judge.ts";
 
 /** Bump this whenever the companies, the keeping or the terms' wording change. */
-export const NOTICE_VERSION = "2026-11-30.2";
+export const NOTICE_VERSION = "2026-12-01.1";
 
 /** Each company the service can send text to, with where it's based (for the region-aware reader). */
 const COMPANIES: Record<string, { name: string; based: string }> = {
@@ -20,6 +20,7 @@ const COMPANIES: Record<string, { name: string; based: string }> = {
   qwen: { name: "Alibaba Cloud (Qwen)", based: "China" },
   moonshotai: { name: "Moonshot AI", based: "China" },
   "z-ai": { name: "Zhipu AI (Z.ai)", based: "China" },
+  "x-ai": { name: "xAI (Grok)", based: "United States" },
 };
 /** Every company a model of the service may come from must be listed above (test/consent.test.ts checks the defaults
  * and wrangler.jsonc); a call whose panel has an unlisted one is refused (consentCheck), never sent under this notice. */

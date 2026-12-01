@@ -43,6 +43,7 @@ export const MODEL_PRICES: Record<string, PriceRow[]> = {
   "deepseek/deepseek-v4-pro-0813": [{ from: "2026-08-12", in: 0.0999, out: 5, source: "OpenRouter's DeepSeek V4 Pro 0813 page (read Nov 28, 2026)" }],
   "mistralai/mistral-large-4-0": [{ from: "2026-10-06", in: 0.7, out: 2.1, source: "OpenRouter's Mistral Large 4 page, list price (read Nov 28, 2026)" }],
   "deepseek/deepseek-v4.1-flash": [{ from: "2026-09-10", in: 0.3, out: 1.2, source: "OpenRouter's DeepSeek V4.1 Flash page, the provider's list price before discounts (read Nov 28, 2026)" }],
+  "x-ai/grok-4.7": [{ from: "2026-09-21", in: 2, out: 6, source: "OpenRouter's Grok 4.7 page, standard routing (Amazon Bedrock and xAI), read Dec 1, 2026" }],
   "moonshotai/kimi-k3.1-pro": [{ from: "2026-10-23", in: 2, out: 10, source: "OpenRouter's Kimi K3.1 Pro page (read Nov 28, 2026)" }],
   "google/gemini-4-carbon": [
     { from: "2026-11-10", in: 2, out: 10, source: "Google's Gemini API pricing page, through Nov 30, 2026 (as quoted; OpenRouter's page, read Nov 23, 2026)" },
