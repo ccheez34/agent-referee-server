@@ -128,7 +128,9 @@ export function seatForcedCostUsd(model: string, tier: MultiTier, at: number = D
 /** Premium: on the 3-piece tier, where the live cost tests measured it, it can cost more than PREMIUM_SEAT_SHARE of the
  * standard price on its own, or its cost isn't known yet (no price, or never run in a live cost test), so an unmeasured
  * model is never sold at the standard price. The same seats are premium on both tiers (one list, one measurement): on the
- * 2-piece tier Opus sits within a cent of the line, so judging each tier alone would flip it on rounding. */
+ * 2-piece tier Opus sits within a cent of the line, so judging each tier alone would flip it on rounding. The line is
+ * half the approved band table's standard price, not PRICE_REVIEW_3X3: an override moves the standard price only, and
+ * moving the premium line too is a pricing decision for the owner (review 265c839da17ff41eafec00f8, Opus's 2nd point). */
 export function isPremiumSeat(model: string, _tier: MultiTier = "review-3x3", at: number = Date.now()): boolean {
   const cost = seatForcedCostUsd(model, "review-3x3", at);
   return cost === null || cost > PREMIUM_SEAT_SHARE * usd(MULTI_PRICE_BANDS["review-3x3"].standard);
@@ -140,7 +142,9 @@ const bandOf = (premium: number): MultiPriceBand => (premium === 0 ? "standard" 
 /** A request's price band, known before payment and the same on every call of the same request (the panel is drawn
  * again on the paid call). Named models: by their premium seats; with agreed sets, the set with the most decides,
  * whichever one is drawn. The default panel and "rotate": the most premium seats a draw could give, one per company
- * from the drawable models (today none of them is premium, so they're the standard price). */
+ * from the drawable models (today none of them is premium, so they're the standard price). Rates come from that
+ * moment's price rows: an unpaid call and its paid retry seconds apart only differ across a rate change's UTC
+ * midnight, and then the paid call is held to the new band's price (an underpaid retry gets a new 402). */
 export function multiPriceBand(tier: MultiTier, panel: PanelRequest | undefined, env: MultiEnv & JudgeEnv = {}, at: number = Date.now()): MultiPriceBand {
   if (!panel || panel === "rotate") {
     const drawable = multiModels(env).drawable;

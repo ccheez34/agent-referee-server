@@ -155,4 +155,25 @@ routeTest("routes: the 402 asks the band's price before payment; GET /reviewers 
   assert.deepEqual(m.tiers["review-3x3"].price_with_one_premium_seat, "$1.00");
   assert.deepEqual(m.tiers["review-3x2"].price_with_premium_seats, "$1.00");
   assert.match(m.pricing, /premium seat/);
+  assert.equal(m.default_panel_band, "standard");
+  assert.equal((await req(service(pool), "/reviewers")).body.multi_part.default_panel_band, "one_premium");
+});
+
+const PAYEE = "0x0000000000000000000000000000000000000001";
+const payHeader = (value: string) =>
+  Buffer.from(JSON.stringify({ x402Version: 1, scheme: "exact", network: "base-sepolia", payload: { signature: "0x" + "ab".repeat(65), authorization: { from: "0x" + "c".repeat(40), to: PAYEE, value, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 300), nonce: "0x" + "1".repeat(64) } } })).toString("base64");
+
+routeTest("routes: a named panel's 402 asks its band's price; a payment at the standard price is turned away for a premium panel", async () => {
+  // Review 265c839da17ff41eafec00f8 (Opus's 5th point): named panels and the plausibility check at a premium band.
+  const SONNET = "claude-sonnet-5-5";
+  const e = service({ MULTI_PART_ENABLED: "true", PAYMENTS_ENABLED: "true", MODEL_POOL: [FABLE, ASTRA, SONNET, LUNA, FLASH].join(","), NEW_MODELS: "", MULTI_PART_EXCLUDE: "" });
+  const body = (panel: string[]) => ({ task: WORK.task, pieces: [{ text: "a" }, { text: "b" }, { text: "c" }], panel });
+  for (const [panel, amount] of [[[SONNET, LUNA, FLASH], "600000"], [[FABLE, LUNA, FLASH], "1000000"], [[FABLE, ASTRA, FLASH], "1250000"]] as const) {
+    const r = await req(e, "/review-3x3", body([...panel]));
+    assert.equal(r.status, 402, `${panel.join(",")}: ${JSON.stringify(r.body).slice(0, 300)}`);
+    assert.equal(r.body.accepts?.[0]?.maxAmountRequired, amount, panel.join(","));
+  }
+  const under = await req(e, "/review-3x3", body([FABLE, ASTRA, FLASH]), { "x-payment": payHeader("600000") });
+  assert.equal(under.status, 402, JSON.stringify(under.body).slice(0, 300));
+  assert.equal(under.body.accepts?.[0]?.maxAmountRequired, "1250000");
 });
