@@ -153,6 +153,9 @@ export type ReviewCommitment = {
   prompt_sha256: string; // sha256 of format_version + system prompt + message format
   decision_rule: ReviewDecisionRule;
   panel_selection?: PanelSelection; // how the reviewers were chosen, when the request asked for something other than the default
+  /** Only on a team effort-test review (POST /team/review with "effort"): the effort sent to every reviewer and its
+   * answer room. Absent on every other review, which runs at the service's usual settings. */
+  effort?: { level: ReviewEffort; max_tokens: number };
 };
 
 /**
@@ -273,13 +276,31 @@ export function reviewModels(tier: ReviewTier, env: PanelEnv & { REVIEW_MODEL?: 
   return (env.REVIEW_3_MODELS || DEFAULT_REVIEW_3_MODELS).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3);
 }
 
-export type ReviewInput = { task: string; output: string; title?: string; criteria?: Criterion[]; panel?: PanelRequest; preset?: AppliedPreset };
+export type ReviewInput = { task: string; output: string; title?: string; criteria?: Criterion[]; panel?: PanelRequest; preset?: AppliedPreset; effort?: ReviewEffort };
+
+// ---------- the team's effort test (his yes to EFFORT-PLAN-v1, 97b4105022f6, Dec 2 09:06) ----------
+// Every model through OpenRouter normally runs at reasoning effort "low" with 10,000 tokens of room (judge.ts callModel);
+// Claude models at their own default (Fable: medium, CLAUDE_REVIEWER_SETTINGS). A team call on POST /team/review may ask
+// for one effort level for its reviewer, to measure quality, time and cost per level before any price changes. Effort
+// reserves part of the room for thinking (OpenRouter: about 20% at low, 50% at medium, 80% at high; thinking is billed
+// as output and counts against max_tokens), so each level gets more room and a longer call limit.
+export type ReviewEffort = "low" | "medium" | "high";
+export const REVIEW_EFFORTS: readonly ReviewEffort[] = ["low", "medium", "high"];
+export const EFFORT_SETTINGS: Readonly<Record<ReviewEffort, { maxTokens: number; callTimeoutMs: number }>> = {
+  low: { maxTokens: 10_000, callTimeoutMs: 100_000 },
+  medium: { maxTokens: 16_000, callTimeoutMs: 150_000 },
+  high: { maxTokens: 24_000, callTimeoutMs: 200_000 },
+};
+/** The refusal wherever "effort" isn't taken: it doesn't name the team's route, which isn't public. */
+export const EFFORT_NOT_OFFERED = "effort isn't a setting on this route.";
 
 /** task + output, plus the preset's FOCUS when there is one: what the long-input rule counts. */
 export const reviewInputChars = (v: ReviewInput) => v.task.length + v.output.length + (v.preset ? v.preset.focus.length : 0);
 
-/** opts.presetPanel false: a preset's suggested panel isn't taken (the free reviews keep the tier's default panel). */
-export function validateReview(body: any, tier: ReviewTier = "review-3", opts: { presetPanel?: boolean } = {}): { ok: true; value: ReviewInput } | { ok: false; error: string } {
+/** opts.presetPanel false: a preset's suggested panel isn't taken (the free reviews keep the tier's default panel).
+ * opts.effort true: the request may carry "effort" (a team call on the single review only); anywhere else it's refused,
+ * so nobody believes they got a higher effort than the one that ran. */
+export function validateReview(body: any, tier: ReviewTier = "review-3", opts: { presetPanel?: boolean; effort?: boolean } = {}): { ok: true; value: ReviewInput } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Send JSON: {task, output, title?, criteria?, panel?, preset?}." };
   const { task, output, title, criteria, panel, preset } = body;
   if (typeof task !== "string" || task.trim().length < 10 || task.length > REVIEW_LIMITS.maxTask)
@@ -289,6 +310,11 @@ export function validateReview(body: any, tier: ReviewTier = "review-3", opts: {
   if (title !== undefined && (typeof title !== "string" || title.length > LIMITS.maxTitle))
     return { ok: false, error: `title must be a string up to ${LIMITS.maxTitle} characters.` };
   const out: ReviewInput = { task, output, title };
+  if (body.effort !== undefined) {
+    if (opts.effort !== true) return { ok: false, error: EFFORT_NOT_OFFERED };
+    if (!REVIEW_EFFORTS.includes(body.effort)) return { ok: false, error: `effort must be "low", "medium" or "high".` };
+    out.effort = body.effort;
+  }
   if (panel !== undefined) {
     const e = panelShapeError(panel, REVIEW_SIZE[tier]);
     if (e) return { ok: false, error: e.replace("panel must be", "panel (the reviewers) must be") };
@@ -449,8 +475,15 @@ export async function runOneReviewer(
   const system = how?.system ?? (input.preset ? REVIEW_SYSTEM_PRESET : REVIEW_SYSTEM);
   const user = how?.user ?? buildReviewMessage(input.task, input.output, input.title, input.criteria, input.preset?.focus);
   const tuned = how ? undefined : CLAUDE_REVIEWER_SETTINGS[model];
-  const anthropicMaxTokens = how?.anthropicMaxTokens ?? tuned?.maxTokens ?? REVIEWER_MAX_TOKENS;
+  // The team's effort test (validateReview lets only POST /team/review carry it): one level for this reviewer, with that
+  // level's room and call limit, over the usual settings (Fable's included). The multi-part tiers ("how") never take it.
+  const effort = how ? undefined : input.effort;
+  const effortSet = effort ? EFFORT_SETTINGS[effort] : undefined;
+  const anthropicMaxTokens = how?.anthropicMaxTokens ?? effortSet?.maxTokens ?? tuned?.maxTokens ?? REVIEWER_MAX_TOKENS;
+  const openRouterMaxTokens = how?.openRouterMaxTokens ?? effortSet?.maxTokens;
+  const anthropicEffort = how?.anthropicEffort ?? effort ?? tuned?.effort;
   if (tuned) timeoutMs = Math.max(timeoutMs, tuned.callTimeoutMs);
+  if (effortSet) timeoutMs = Math.max(timeoutMs, effortSet.callTimeoutMs);
   const maxTries = how?.maxTries ?? REVIEWER_MAX_TRIES;
   const minTryMs = how?.minTryMs ?? REVIEWER_MIN_TRY_MS;
   const parse = how?.parse ?? ((text: string) => parseReview(text, input.criteria));
@@ -469,7 +502,7 @@ export async function runOneReviewer(
     const callStart = now();
     const call = (c: Omit<ReviewerCall, "model" | "try_number" | "ms">) => opts.onCall?.({ model, try_number: tryNumber, ms: now() - callStart, ...c });
     try {
-      res = await callModel(keys, model, system, user, AbortSignal.timeout(callTimeoutMs), anthropicMaxTokens, how?.openRouterMaxTokens, how?.anthropicEffort ?? tuned?.effort);
+      res = await callModel(keys, model, system, user, AbortSignal.timeout(callTimeoutMs), anthropicMaxTokens, openRouterMaxTokens, anthropicEffort, effort);
     } catch (e: any) {
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       call({ outcome: timedOut ? "timeout" : "network" });
@@ -518,7 +551,7 @@ export async function runOneReviewer(
         v = parse(answerText(model, data));
       } catch (pe: any) {
         if (cutOff)
-          opts.onCutOff?.({ where: "review", model, max_tokens: answerTokens(model, anthropicMaxTokens, how?.openRouterMaxTokens), prompt_chars: system.length + user.length, try_number: tryNumber });
+          opts.onCutOff?.({ where: "review", model, max_tokens: answerTokens(model, anthropicMaxTokens, openRouterMaxTokens), prompt_chars: system.length + user.length, try_number: tryNumber });
         throw new Error(cutOff ? "reviewer ran out of tokens before finishing its answer" : pe?.message ?? "reviewer returned unusable output");
       }
       const vote: ReviewVote = { reviewer, model, ...v };

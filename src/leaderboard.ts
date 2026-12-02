@@ -30,12 +30,21 @@ export const BOARD_ROWS: Readonly<Record<string, string>> = {
   "z-ai/glm-5.3": "GLM-5.3 Max",
 };
 
-/** The effort this service asks for: Claude models per CLAUDE_REVIEWER_SETTINGS (else none sent, the model's default);
- * every model through OpenRouter at "low" (judge.ts callModel: reasoning effort "low", for room and cost). */
+/** Claude models' own default effort, when the service sends none (Anthropic's effort page, read Dec 2, 2026). */
+export const CLAUDE_DEFAULT_EFFORT: Readonly<Record<string, string>> = {
+  "claude-opus-5-5": "medium",
+  "claude-sonnet-5-5": "high",
+};
+
+/** The effort this service asks for: Claude models per CLAUDE_REVIEWER_SETTINGS, else none sent (the model's own default,
+ * named where Anthropic's page names it); every model through OpenRouter at "low" (judge.ts callModel, for room and cost).
+ * A team effort-test review (POST /team/review with "effort") differs, and its receipt says so. */
 export function ourEffort(model: string): string {
   if (model.startsWith("claude-")) {
     const set = CLAUDE_REVIEWER_SETTINGS[model]?.effort;
-    return set ? set : "the model's default (none set)";
+    if (set) return set;
+    const def = CLAUDE_DEFAULT_EFFORT[model];
+    return def ? `${def} (the model's default; none sent)` : "the model's default (none sent)";
   }
   return "low";
 }

@@ -604,6 +604,8 @@ export async function callModel(
   openRouterMaxTokens = OPENROUTER_MAX_TOKENS,
   /** Claude models only: output_config.effort (Anthropic's effort page). Left out, the model's own default applies. */
   anthropicEffort?: "low" | "medium" | "high",
+  /** OpenRouter models only: reasoning.effort. "low" everywhere but the team's effort test (review.ts EFFORT_SETTINGS). */
+  openRouterEffort: "low" | "medium" | "high" = "low",
 ): Promise<Response> {
   if (keys.fake) return fakeModelResponse(keys.fake, model, user, signal);
   if (viaOpenRouter(model)) {
@@ -617,10 +619,11 @@ export async function callModel(
       },
       body: JSON.stringify({
         model,
-        // Reasoning models spend part of max_tokens thinking; keep effort low and leave room for the JSON answer.
+        // Reasoning models spend part of max_tokens thinking; keep effort low and leave room for the JSON answer (the
+        // team's effort test raises both together: review.ts EFFORT_SETTINGS).
         // 6,000 wasn't enough for DeepSeek V4 Pro or Mistral Large 4 on a 12,000-character code review (Oct 28).
         max_tokens: openRouterMaxTokens,
-        reasoning: { effort: "low", exclude: true },
+        reasoning: { effort: openRouterEffort, exclude: true },
         ...(privacyRouting(model) ? { provider: { data_collection: "deny" } } : {}),
         messages: [
           { role: "system", content: system },

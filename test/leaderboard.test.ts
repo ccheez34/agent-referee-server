@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BOARD_ROWS, LEADERBOARD_SOURCE, leaderboardInfo, ourEffort } from "../src/leaderboard.ts";
-import { allowedModels } from "../src/judge.ts";
+import { allowedModels, callModel } from "../src/judge.ts";
 import { reviewModels } from "../src/review.ts";
 
 test("the label names board rows and efforts only: no score, a link, the day the rows were read", () => {
@@ -24,12 +24,23 @@ test("the label names board rows and efforts only: no score, a link, the day the
   assert.equal(info.models["x-ai/grok-4.7"].board_row, "Grok 4.7 Xhigh");
 });
 
-test("the effort shown is the effort sent: OpenRouter models low, Fable medium, other Claude models their default", () => {
+test("the effort shown is the effort sent: OpenRouter models low, Fable medium, other Claude models their default", async () => {
   for (const m of ["openai/gpt-6-astra", "google/gemini-4-carbon", "moonshotai/kimi-k3.1-pro", "x-ai/grok-4.7", "deepseek/deepseek-v4-pro-0813"]) assert.equal(ourEffort(m), "low", m);
   assert.equal(ourEffort("claude-fable-5-2"), "medium");
-  assert.equal(ourEffort("claude-opus-5-5"), "the model's default (none set)");
-  // judge.ts sends reasoning effort "low" to every OpenRouter model: if that changes, this label must change with it.
-  assert.match(readFileSync(new URL("../src/judge.ts", import.meta.url), "utf8"), /reasoning: \{ effort: "low", exclude: true \}/);
+  assert.equal(ourEffort("claude-opus-5-5"), "medium (the model's default; none sent)");
+  assert.equal(ourEffort("claude-sonnet-5-5"), "high (the model's default; none sent)");
+  assert.equal(ourEffort("claude-haiku-5-5"), "the model's default (none sent)");
+  // judge.ts sends reasoning effort "low" to every OpenRouter model unless the team's effort test asks otherwise: if
+  // that default changes, this label must change with it.
+  const orig = globalThis.fetch;
+  const seen: any[] = [];
+  globalThis.fetch = (async (_u: any, i: any) => (seen.push(JSON.parse(i.body)), new Response("{}"))) as any;
+  try {
+    await callModel({ OPENROUTER_API_KEY: "k" }, "openai/gpt-6-sol", "s", "u");
+    assert.deepEqual(seen[0].reasoning, { effort: "low", exclude: true });
+  } finally {
+    globalThis.fetch = orig;
+  }
 });
 
 test("GET /reviewers (its snapshot) carries the label for every model it offers, review-5's five included", () => {
