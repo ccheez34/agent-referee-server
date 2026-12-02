@@ -254,13 +254,15 @@ export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google
 /** review-5's default panel when REVIEW_5_MODELS isn't set: five AI companies, his choice (Nov 27, 21:35 MST, 5.0's chat:
  * "Fable, Luna, Carbon, Deepseek, Mistral agreed"), with GPT-6 Astra for Luna on his word of Nov 28, 07:05 (the strongest
  * five: "yes do that"). None of them is in model_pool: Claude Fable (in no list but this one), GPT-6 Astra and
- * Gemini 4 Carbon (new models) and DeepSeek and Mistral (opt-in). They're this tier's default by his decision and
+ * Gemini 4 Carbon (new models) and DeepSeek and Kimi K3.1 Pro (opt-in; Kimi took Mistral's seat Dec 1). They're this tier's default by his decision and
  * nowhere else. review-5's "rotate" draws five companies from model_pool, these five and the opt-in models (his word of
  * 22:36); a request may name these five too. settings.ts exempts this setting from the new-model rule. */
 /** review-3-pro's default panel when REVIEW_3_PRO_MODELS isn't set (his 17:19 Nov 28: "review-3-pro sounds good since
  * it's the top models"): Claude Fable, GPT-6 Astra, Gemini 4 Carbon. Exempt from the new-model default rule, as review-5's. */
 export const DEFAULT_REVIEW_3_PRO_MODELS = "claude-fable-5-2,openai/gpt-6-astra,google/gemini-4-carbon";
-export const DEFAULT_REVIEW_5_MODELS = "claude-fable-5-2,openai/gpt-6-astra,google/gemini-4-carbon,deepseek/deepseek-v4-pro-0813,mistralai/mistral-large-4-0";
+// Kimi K3.1 Pro for Mistral Large 4 (his 17:15 Dec 1, 5.0's chat: "ok Kimi it is", after "maybe less deepseek and mistral"
+// and "mistral might ruin it"; Kimi K3.1 Pro scored 47 to Mistral Large 4's 26 on the Artificial Analysis index).
+export const DEFAULT_REVIEW_5_MODELS = "claude-fable-5-2,openai/gpt-6-astra,google/gemini-4-carbon,deepseek/deepseek-v4-pro-0813,moonshotai/kimi-k3.1-pro";
 
 /** review: one model (REVIEW_MODEL, default Claude Sonnet). review-3: three AI companies (REVIEW_3_MODELS). Claude may
  * still review: reviews aren't judge panels. */
