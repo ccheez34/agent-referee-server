@@ -15,8 +15,8 @@ test("Grok 4.7 is an opt-in model from xAI, never in the drawn pool", () => {
   assert.ok(allowedModels({}).includes(GROK));
   assert.ok(!modelPool({}).includes(GROK));
   assert.equal(companyOf(GROK), "x-ai");
-  // Not a default anywhere yet: review-5's and review-3-pro's panels and the judges' pool leave it out.
-  assert.ok(!DEFAULT_REVIEW_5_MODELS.split(",").includes(GROK));
+  // review-5's default since his 07:30 Dec 2 ("ok swap in Grok"); review-3-pro's panel and the judges' pool leave it out.
+  assert.ok(DEFAULT_REVIEW_5_MODELS.split(",").includes(GROK));
   assert.ok(!DEFAULT_REVIEW_3_PRO_MODELS.split(",").includes(GROK));
   assert.ok(!judgePool({}).includes(GROK));
 });

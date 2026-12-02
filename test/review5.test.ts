@@ -32,7 +32,8 @@ import { hasPriceRows } from "../src/prices.ts";
 const FABLE = "claude-fable-5-2", ASTRA = "openai/gpt-6-astra", LUNA = "openai/gpt-6-luna", CARBON = "google/gemini-4-carbon", DEEPSEEK = "deepseek/deepseek-v4-pro-0813", MISTRAL = "mistralai/mistral-large-4-0";
 const OPUS = "claude-opus-5-5", ARGON = "google/gemini-4-argon", KIMI = "moonshotai/kimi-k3", QWEN = "qwen/qwen3.8-max-0902";
 const KIMI_PRO = "moonshotai/kimi-k3.1-pro";
-const FIVE = [FABLE, ASTRA, CARBON, DEEPSEEK, KIMI_PRO]; // Kimi K3.1 Pro for Mistral: his 17:15 Dec 1
+const GROK = "x-ai/grok-4.7";
+const FIVE = [FABLE, ASTRA, CARBON, GROK, KIMI_PRO]; // Kimi K3.1 Pro for Mistral: his 17:15 Dec 1; Grok for DeepSeek: his 07:30 Dec 2
 const SHIPPED = { JUDGE_MODEL: "google/gemini-3.7-flash", JUDGE_MODEL_POOL: [LUNA, ARGON, "google/gemini-3.7-flash"].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, "google/gemini-3.7-flash"].join(","), REVIEW_3_MODELS: [OPUS, LUNA, "google/gemini-3.7-flash"].join(",") };
 
 test("review-5: his five by default, five companies, each priced; a verdict needs 3 of 5", async () => {
