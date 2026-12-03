@@ -13,13 +13,28 @@ import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validat
 import { allowedModels, choosePanel, companyOf, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
-import { CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, type ReviewCommitment, type ReviewVote, type ReviewerHow } from "./review.ts";
+import { CLAUDE_REVIEWER_SETTINGS, EFFORT_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, reviewModels, type ReviewCommitment, type ReviewEffort, type ReviewVote, type ReviewerHow } from "./review.ts";
 
 export type MultiTier = "review-3x2" | "review-3x3";
 export const MULTI_TIERS: MultiTier[] = ["review-3x2", "review-3x3"];
 export const isMultiTier = (t: string): t is MultiTier => (MULTI_TIERS as string[]).includes(t);
 export const MULTI_PIECES: Record<MultiTier, number> = { "review-3x2": 2, "review-3x3": 3 };
 export const MULTI_SIZE = 3; // reviewers
+
+// ---------- review-5x3 and review-5x3 max (his 13:27 and 13:33 Dec 3 in 5.0's chat: "review5x3 max, review5x3";
+// "save for 3 piece"; prices his 14:08: "$2.50 and $5") ----------
+// Three pieces, read whole by every one of review-5's five (REVIEW_5_MODELS), majority of five (else split), as review-5.
+// Team-only until the service has measured them (the probe in 5.0's PLAN-REVIEW-5X3-v1, 559eeecd8758); the public routes
+// answer "not open yet". review-5x3-max runs each model at the highest effort it's offered (MULTI5_MAX_EFFORT).
+export type Multi5Tier = "review-5x3" | "review-5x3-max";
+export const MULTI5_TIERS: Multi5Tier[] = ["review-5x3", "review-5x3-max"];
+export const isMulti5Tier = (t: string): t is Multi5Tier => (MULTI5_TIERS as string[]).includes(t);
+export const MULTI5_PIECES = 3;
+export const MULTI5_DEFAULT_PRICES: Record<Multi5Tier, string> = { "review-5x3": "$2.50", "review-5x3-max": "$5.00" };
+/** Each model's highest offered effort on review-5x3-max: high, but Gemini 4 Carbon medium (at high it cost $0.134 a
+ * one-piece review in the effort test and timed out once: RESULTS-v2 F7). */
+export const MULTI5_MAX_EFFORT_EXCEPTIONS: Readonly<Record<string, ReviewEffort>> = { "google/gemini-4-carbon": "medium" };
+export const multi5MaxEffort = (model: string): ReviewEffort => MULTI5_MAX_EFFORT_EXCEPTIONS[model] ?? "high";
 
 export const MULTI_LIMITS = {
   maxPiece: 12_000,
@@ -323,6 +338,21 @@ export async function multiCommitment(tier: MultiTier, env: MultiEnv, panel?: Pa
   };
 }
 
+/** review-5x3's commitment: review-5's five, the multi-part prompt, majority; on max, each reviewer's level and room. */
+export async function multi5Commitment(tier: Multi5Tier, env: MultiEnv & { REVIEW_5_MODELS?: string }, opts: { preset?: boolean } = {}): Promise<ReviewCommitment> {
+  const models = reviewModels("review-5", env as any);
+  const base: ReviewCommitment = {
+    models,
+    temperature: JUDGE_TEMPERATURE,
+    ...(opts.preset === true
+      ? { format_version: MULTI_PRESET_FORMAT_VERSION, prompt_sha256: await multiPresetPromptSha() }
+      : { format_version: MULTI_FORMAT_VERSION, prompt_sha256: await multiPromptSha() }),
+    decision_rule: "majority",
+  };
+  if (tier !== "review-5x3-max") return base;
+  return { ...base, efforts: Object.fromEntries(models.map((m) => [m, { level: multi5MaxEffort(m), max_tokens: EFFORT_SETTINGS[multi5MaxEffort(m)].maxTokens }])) };
+}
+
 // ---------- the request ----------
 
 export type Piece = { name?: string; text: string };
@@ -528,8 +558,10 @@ export function buildMultiMessage(task: string, pieces: Piece[], token: string, 
 }
 
 /** How each reviewer is called on these routes (see runOneReviewer). */
-export function multiReviewerHow(model: string, input: MultiInput, token: string, env: MultiEnv = {}): ReviewerHow {
-  const tokens = multiMaxTokens(model, env);
+export function multiReviewerHow(model: string, input: MultiInput, token: string, env: MultiEnv = {}, tier?: string): ReviewerHow {
+  // review-5x3-max: the model's highest offered level, with that level's answer room and call limit.
+  const max = tier === "review-5x3-max" ? multi5MaxEffort(model) : undefined;
+  const tokens = max ? EFFORT_SETTINGS[max].maxTokens : multiMaxTokens(model, env);
   const cap = MULTI_MAX_ISSUES[input.pieces.length];
   return {
     system: input.preset ? MULTI_SYSTEM_PRESET : MULTI_SYSTEM,
@@ -539,7 +571,8 @@ export function multiReviewerHow(model: string, input: MultiInput, token: string
     maxTries: MULTI_MAX_TRIES,
     minTryMs: MULTI_MIN_RETRY_MS,
     callMarginMs: MULTI_CALL_MARGIN_MS,
-    anthropicEffort: CLAUDE_REVIEWER_SETTINGS[model]?.effort,
+    anthropicEffort: max ?? CLAUDE_REVIEWER_SETTINGS[model]?.effort,
+    ...(max ? { openRouterEffort: max } : {}),
     parse: (text) => {
       const { dropped, ...v } = parseReviewCapped(text, input.criteria, cap);
       return { ...v, issues_dropped: dropped };
@@ -564,7 +597,7 @@ export const piecesSha256 = (records: unknown[]) => sha256Hex(canonicalJson(reco
 /** The signed part of a multi-part review receipt: every review-3 field except output_sha256, which is replaced by
  * pieces and pieces_sha256. */
 export async function multiReviewPayload(opts: {
-  tier: MultiTier;
+  tier: MultiTier | Multi5Tier;
   input: MultiInput;
   commitment: ReviewCommitment;
   votes: ReviewVote[];

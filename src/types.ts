@@ -58,6 +58,8 @@ export interface Env {
   PRICE_REVIEW_3_PRO?: string; // review-3-pro's price (default "$0.75", sheet v3)
   PRICE_REVIEW_3X2?: string; // multi-part review, 2 pieces (per review, default $0.60)
   PRICE_REVIEW_3X3?: string; // multi-part review, 3 pieces (per review, default $0.70)
+  PRICE_REVIEW_5X3?: string; // review-5x3, 3 pieces read by review-5's five (default "$2.50", his 14:08 Dec 3)
+  PRICE_REVIEW_5X3_MAX?: string; // review-5x3-max, the same at each model's highest offered effort (default "$5.00")
   MULTI_PART_ENABLED?: string; // "true" opens /review-3x2 and /review-3x3 to everyone; otherwise only x-operator-token: <ADMIN_TOKEN>
   PRICE_JUDGE_3X2?: string; // multi-part judge seat, 2 pieces per side (default $0.45)
   PRICE_JUDGE_3X3?: string; // multi-part judge seat, 3 pieces per side (default $0.60)

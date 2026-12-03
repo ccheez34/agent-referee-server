@@ -156,6 +156,8 @@ export type ReviewCommitment = {
   /** Only on a team effort-test review (POST /team/review with "effort"): the effort sent to every reviewer and its
    * answer room. Absent on every other review, which runs at the service's usual settings. */
   effort?: { level: ReviewEffort; max_tokens: number };
+  /** review-5x3-max: each reviewer's level and answer room (multipart.ts MULTI5_MAX_EFFORT). */
+  efforts?: Record<string, { level: ReviewEffort; max_tokens: number }>;
 };
 
 /**
@@ -409,6 +411,8 @@ export type ReviewerHow = {
   parse: (text: string) => Omit<ReviewVote, "reviewer" | "model">;
   /** Claude models: output_config.effort for this call (CLAUDE_REVIEWER_SETTINGS' effort, for Claude Fable). */
   anthropicEffort?: "low" | "medium" | "high";
+  /** OpenRouter models: reasoning.effort for this call (review-5x3-max); also lengthens the call's limit to that level's. */
+  openRouterEffort?: "low" | "medium" | "high";
 };
 
 /** One provider call, for the operator's live tests (cost and speed per model). Never signed into a receipt. */
@@ -479,7 +483,7 @@ export async function runOneReviewer(
   const tuned = how ? undefined : CLAUDE_REVIEWER_SETTINGS[model];
   // The team's effort test (validateReview lets only POST /team/review carry it): one level for this reviewer, with that
   // level's room and call limit, over the usual settings (Fable's included). The multi-part tiers ("how") never take it.
-  const effort = how ? undefined : input.effort;
+  const effort = how ? how.openRouterEffort : input.effort;
   const effortSet = effort ? EFFORT_SETTINGS[effort] : undefined;
   const anthropicMaxTokens = how?.anthropicMaxTokens ?? effortSet?.maxTokens ?? tuned?.maxTokens ?? REVIEWER_MAX_TOKENS;
   const openRouterMaxTokens = how?.openRouterMaxTokens ?? effortSet?.maxTokens;

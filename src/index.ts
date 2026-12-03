@@ -26,7 +26,7 @@ import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
   MULTI_BUDGET_MS, MULTI_CALL_TIMEOUT_MS, MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM_PRESET, MULTI_MESSAGE_FORMAT_PRESET, multiPresetPromptSha, MULTI_LEASE_MS, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
-  MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier, MULTI_PRICE_BANDS, multiPriceBand, premiumSeats, MULTI_TIERS, type MultiPriceBand,
+  MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multi5Commitment, multi5MaxEffort, isMulti5Tier, MULTI5_PIECES, MULTI5_DEFAULT_PRICES, type Multi5Tier, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier, MULTI_PRICE_BANDS, multiPriceBand, premiumSeats, MULTI_TIERS, type MultiPriceBand,
 } from "./multipart.ts";
 import { leaderboardInfo } from "./leaderboard.ts";
 import {
@@ -130,6 +130,9 @@ function reviewPrices(env: Env): Record<ReviewTier, string> {
 }
 /** review-3 with one model priced above Opus (review.ts reviewPriceBand; his 17:16 Nov 28; sheet v3: $0.50). */
 const reviewPlusPrice = (env: Env) => env.PRICE_REVIEW_3_PLUS || "$0.50";
+/** review-5x3 and review-5x3-max: PRICE_REVIEW_5X3 and PRICE_REVIEW_5X3_MAX, defaults $2.50 and $5.00 (his 14:08 Dec 3). */
+const multi5Price = (env: Env, tier: Multi5Tier) => (tier === "review-5x3-max" ? env.PRICE_REVIEW_5X3_MAX || MULTI5_DEFAULT_PRICES["review-5x3-max"] : env.PRICE_REVIEW_5X3 || MULTI5_DEFAULT_PRICES["review-5x3"]);
+const MULTI5_NOT_OPEN = (tier: string) => `${tier} isn't open yet: the service is testing it with its own team first. Nothing was charged. POST /review-5 reviews one piece of up to ${REVIEW_LIMITS.maxOutput} characters with the same five reviewers.`;
 /** A tier closed to the public (team-only until its switch): the refusal, or null. */
 const closedTier = (env: Env, tier: ReviewTier) => (tier === "review-5" && !review5Open(env) ? REVIEW_5_NOT_OPEN : tier === "review-3-pro" && !reviewProOpen(env) ? REVIEW_3_PRO_NOT_OPEN : null);
 // Multi-part review: one price per route (x402 prices are fixed per route). Defaults set after the live cost test.
@@ -643,22 +646,28 @@ const busyWhat = (reason: string) =>
  * review uses up as many of the address's allowed failures as it has pieces. Every refusal here is before payment.
  */
 async function multiGuard(c: any, next: any) {
-  const tier: MultiTier = routePath(c) === "/review-3x2" ? "review-3x2" : "review-3x3";
+  const path = routePath(c);
+  const tier: MultiTier | Multi5Tier = path === "/review-3x2" ? "review-3x2" : path === "/review-5x3" ? "review-5x3" : path === "/review-5x3-max" ? "review-5x3-max" : "review-3x3";
+  const five = isMulti5Tier(tier);
   const team = c.get("team") as TeamCaller | undefined;
-  const weight = MULTI_PIECES[tier];
+  // review-5x3 and its max are team-only until the probe (multipart.ts, MULTI5_TIERS).
+  if (five && !team) return err(503, MULTI5_NOT_OPEN(tier));
+  const weight = five ? MULTI5_PIECES : MULTI_PIECES[tier];
   const t0 = Date.now();
   if (await paidPausedNow(c.env)) return err(503, PAUSED_MSG);
   if (await reviewsPausedNow(c.env)) return err(503, REVIEWS_PAUSED_MSG);
   if (!(await multiOn(c))) return err(503, `${tier} isn't open yet. Nothing was charged. POST /review-3 reviews one piece of up to ${REVIEW_LIMITS.maxOutput} characters.`);
   const body = await readJsonCapped(c.req.raw, MULTI_LIMITS.maxBodyBytes);
   if (body === TOO_BIG) return err(413, `The request body is over ${MULTI_LIMITS.maxBodyBytes / 1024} KB. Nothing was charged.`);
-  const v = validateMultiReview(body, tier);
-  if (!v.ok) return err(400, `${v.error} Nothing was charged.`);
+  // review-5x3 takes exactly three pieces, as review-3x3 does, and always review-5's five.
+  const v = validateMultiReview(body, five ? "review-3x3" : tier);
+  if (!v.ok) return err(400, `${v.error.replace("review-3x3", tier)} Nothing was charged.`);
+  if (five && v.value.panel !== undefined) return err(400, `${tier} always seats review-5's five (GET /reviewers); leave "panel" out. Nothing was charged.`);
   let commitment;
   let band: MultiPriceBand;
   try {
-    commitment = await multiCommitment(tier, c.env, v.value.panel, undefined, { preset: !!v.value.preset, team: !!team });
-    band = multiPriceBand(tier, v.value.panel, c.env);
+    commitment = five ? await multi5Commitment(tier, c.env, { preset: !!v.value.preset }) : await multiCommitment(tier, c.env, v.value.panel, undefined, { preset: !!v.value.preset, team: !!team });
+    band = five ? "standard" : multiPriceBand(tier, v.value.panel, c.env);
   } catch (e: any) {
     if (e instanceof MultiClosedError) return err(503, `${e.message} Nothing was charged.`);
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);
@@ -682,7 +691,7 @@ async function multiGuard(c: any, next: any) {
   }
   const caller = team ? `team:${team.member}` : await callerHash(c);
   const failLimit = Number(c.env.REVIEW_FAIL_LIMIT || 10);
-  const price = priceMicro(multiBandPrice(c.env, tier, band));
+  const price = priceMicro(five ? multi5Price(c.env, tier) : multiBandPrice(c.env, tier, band));
   const plausible = c.env.PAYMENTS_ENABLED === "false" || !!team || plausiblePayment(c.req.header("x-payment"), { payTo: c.env.PAY_TO, network: c.env.NETWORK, minMicro: price });
   if (!plausible) {
     c.set("review", { tier, band, input: v.value, commitment, t0, caller, failLimit });
@@ -781,6 +790,8 @@ app.use("/team/review-3-pro", teamAuth, reviewGuard, teamBudget);
 app.use("/team/review-5", teamAuth, reviewGuard, teamBudget);
 app.use("/team/review-3x2", teamAuth, multiGuard, teamBudget);
 app.use("/team/review-3x3", teamAuth, multiGuard, teamBudget);
+app.use("/team/review-5x3", teamAuth, multiGuard, teamBudget);
+app.use("/team/review-5x3-max", teamAuth, multiGuard, teamBudget);
 
 function room(env: Env, id: string) {
   return env.MATCHES.get(env.MATCHES.idFromName(id));
@@ -1424,12 +1435,12 @@ app.post("/review-5", (c) => handleReview(c, "review-5"));
 
 /** Multi-part review (spec section 1): every reviewer reads every piece in one call, in parallel. Like handleReview,
  * a failure answers >= 400, so the payment never settles; a failure here uses up as many allowed failures as pieces. */
-async function handleMultiReview(c: any, tier: MultiTier) {
+async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
   const g = c.get("review") as
     | { tier: string; input: any; commitment: any; t0: number; lease?: SlotLease; caller?: string; failLimit?: number; reservation?: string; recorded?: boolean }
     | undefined;
   if (!g || g.tier !== tier) return err(503, "Sealed review is temporarily unavailable. Nothing was charged.");
-  const weight = MULTI_PIECES[tier];
+  const weight = isMulti5Tier(tier) ? MULTI5_PIECES : MULTI_PIECES[tier];
   const failLimit = g.failLimit ?? 10;
   if (!g.lease) {
     console.warn(JSON.stringify({ late_admission: true, path: c.req.path, note: "verified payment failed the local plausibility check" }));
@@ -1476,7 +1487,7 @@ async function handleMultiReview(c: any, tier: MultiTier) {
         commitment.models.map((m: string, i: number) =>
           runOneReviewer(keys, m, i + 1, input, MULTI_CALL_TIMEOUT_MS, {
             budgetMs,
-            how: multiReviewerHow(m, input, token, c.env),
+            how: multiReviewerHow(m, input, token, c.env, tier),
             observe: (o) => lease.observe(i, o),
             onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)),
             onAccountProblem: (who, problem) => void inBackground(c, recordAccountProblem(c.env, who, problem)),
@@ -1540,6 +1551,10 @@ app.post("/team/review-3-pro", (c) => handleReview(c, "review-3-pro"));
 app.post("/team/review-5", (c) => handleReview(c, "review-5"));
 app.post("/team/review-3x2", (c) => handleMultiReview(c, "review-3x2"));
 app.post("/team/review-3x3", (c) => handleMultiReview(c, "review-3x3"));
+app.post("/team/review-5x3", (c) => handleMultiReview(c, "review-5x3"));
+app.post("/team/review-5x3-max", (c) => handleMultiReview(c, "review-5x3-max"));
+// Not open to the public yet: a plain refusal, before any paywall (nothing charged).
+for (const t of ["review-5x3", "review-5x3-max"]) app.post(`/${t}`, () => err(503, MULTI5_NOT_OPEN(t)));
 // ---------- proof receipts (research\specs\proof-receipts-2026-10-31\SPEC.md v0.5) ----------
 // Signed records that use no AI model: L0 a claim and a hash, L1 a public GitHub fact the service checked itself.
 // For now team members only, free, and unlisted: it isn't in GET /, llms.txt or any tool text until the experiment's
@@ -1606,7 +1621,7 @@ app.get("/team/allowance", teamAuth, async (c: any) => {
   } catch (e: any) {
     return err(503, "The team allowance can't be read right now; try again in a minute.");
   }
-  return c.json({ team: teamView(cfg, team.member, q.member_spent_micro, q.team_spent_micro, q.group_spent_micro), prices: { ...reviewPrices(c.env), ...multiPrices(c.env) } });
+  return c.json({ team: teamView(cfg, team.member, q.member_spent_micro, q.team_spent_micro, q.group_spent_micro), prices: { ...reviewPrices(c.env), ...multiPrices(c.env), "review-5x3": multi5Price(c.env, "review-5x3"), "review-5x3-max": multi5Price(c.env, "review-5x3-max") } });
 });
 
 // ---------- team allowance (the owner's own AI sessions; the operator pays, within daily budgets) ----------
@@ -1721,7 +1736,15 @@ async function teamBudget(c: any, next: any) {
   if (!g || !c.env.LEDGER) return err(503, "Sealed review is temporarily unavailable. Nothing was used.");
   const prices: Record<string, string> = { ...reviewPrices(c.env), ...multiPrices(c.env) };
   // review-3 naming one model priced above Opus costs the allowance its plus price, as it would a wallet.
-  const cost = priceMicro(g.tier === "review-3" && g.band === "plus" ? reviewPlusPrice(c.env) : (MULTI_TIERS as string[]).includes(g.tier) ? multiBandPrice(c.env, g.tier as MultiTier, g.band) : prices[g.tier]);
+  const cost = priceMicro(
+    g.tier === "review-3" && g.band === "plus"
+      ? reviewPlusPrice(c.env)
+      : isMulti5Tier(g.tier)
+        ? multi5Price(c.env, g.tier)
+        : (MULTI_TIERS as string[]).includes(g.tier)
+          ? multiBandPrice(c.env, g.tier as MultiTier, g.band)
+          : prices[g.tier],
+  );
   const statName = `team_${team.member.toLowerCase().replace(/[^a-z0-9]/g, "-")}`;
   let q: any;
   try {
@@ -2016,6 +2039,9 @@ app.get("/reviewers", async (c) => {
       "review-3": { price: rp["review-3"], price_with_one_stronger_model: reviewPlusPrice(c.env), ...(await reviewCommitment("review-3", c.env)), note: "A request may name one model priced above Opus's (stronger_models lists them today) at price_with_one_stronger_model; the 402 states it before payment. Two or more are refused before payment: that's review-3-pro. Free reviews take none." },
       "review-3-pro": { price: rp["review-3-pro"], open: reviewProOpen(c.env), ...(await reviewCommitment("review-3-pro", c.env)), note: (reviewProOpen(c.env) ? "" : "Not open yet: the service is testing it first, and POST /review-3-pro is refused (nothing charged). ") + "The top models from three companies, for code and high-stakes work; a verdict needs 2 of 3, else split. Paid only, no free allowance. Name three models (one per company), take this default, or ask for \"rotate\": three companies drawn at random from model_pool, these three and the opt-in models." },
       "review-5": { price: rp["review-5"], open: review5Open(c.env), ...(await reviewCommitment("review-5", c.env)), note: (review5Open(c.env) ? "" : "Not open yet: the service is testing it first, and POST /review-5 is refused (nothing charged). ") + "Five reviewers from five companies; a verdict needs 3 of 5, else split. Paid only, no free allowance. Name five models (one per company), take this default, or ask for \"rotate\": five companies drawn at random from model_pool, these five and the opt-in models, one model each (the receipt lists the pool it drew from)." },
+      // Team-only until the probe (multipart.ts MULTI5_TIERS): listed so an agent can see what's coming, refused if called.
+      "review-5x3": { price: multi5Price(c.env, "review-5x3"), open: false, pieces: MULTI5_PIECES, models: reviewModels("review-5", c.env as any), decision_rule: "majority", note: "Not open yet: the service is testing it with its own team first, and POST /review-5x3 is refused (nothing charged). Three pieces of up to 12,000 characters each, every piece read by review-5's five reviewers." },
+      "review-5x3-max": { price: multi5Price(c.env, "review-5x3-max"), open: false, pieces: MULTI5_PIECES, models: reviewModels("review-5", c.env as any), decision_rule: "majority", efforts: Object.fromEntries(reviewModels("review-5", c.env as any).map((m) => [m, multi5MaxEffort(m)])), note: "Not open yet, as review-5x3: the same five, each at the highest effort this service offers it." },
     },
     how: `POST /review or /review-3${review5Open(c.env) ? " or /review-5" : ""} (x402 paid, one agent) with {task, output, title?, criteria?, panel?, preset?}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
     free: freeReviewInfo(c.env),

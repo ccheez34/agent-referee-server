@@ -676,6 +676,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // choosing_the_reviewers and new_models_note name the new rules. Nothing else changed (checked key by key).
   // The 3-piece prices (his yes to MULTI-PRICES-v3, Dec 1; his 16:23 "B+C") changed multi_part only: the two tiers'
   // prices ($0.45, $0.60), their band prices, premium_seats, pricing and why_no_opus. Nothing else (checked key by key).
+  // review-5x3 and review-5x3-max (his 13:27 and 13:33 Dec 3) added two keys, tiers["review-5x3"] and
+  // tiers["review-5x3-max"], both listed as not open; nothing else changed (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).
