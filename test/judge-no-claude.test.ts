@@ -678,6 +678,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // prices ($0.45, $0.60), their band prices, premium_seats, pricing and why_no_opus. Nothing else (checked key by key).
   // review-5x3 and review-5x3-max (his 13:27 and 13:33 Dec 3) added two keys, tiers["review-5x3"] and
   // tiers["review-5x3-max"], both listed as not open; nothing else changed (checked key by key).
+  // The single review's effort option (his 11:24 Dec 3) added one key, tiers.review.effort, and changed one value, how
+  // (it names effort?); nothing else (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).

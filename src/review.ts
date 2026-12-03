@@ -295,6 +295,24 @@ export const EFFORT_SETTINGS: Readonly<Record<ReviewEffort, { maxTokens: number;
   medium: { maxTokens: 16_000, callTimeoutMs: 150_000 },
   high: { maxTokens: 24_000, callTimeoutMs: 200_000 },
 };
+/** The single review's effort option, for every caller of POST /review (paid or team), his 11:24 Dec 3 in 5.0's chat:
+ * "some people may just want to increase the effort just to do it. so it can be an option and we can determine prices
+ * for it. the default can be low-medium". Each level has its own price (index.ts reviewEffortPrice); "low" costs the
+ * standard price. With no level named, each model runs as before (low through OpenRouter, a Claude model at its own
+ * setting), except those below: Gemini 4 Carbon runs at medium, since its only real false alarms in the team's effort
+ * test came at low (RESULTS-v2 F4, Dec 3; medium cost it $0.026 a review against $0.012). */
+export const EFFORT_DEFAULTS: Readonly<Record<string, ReviewEffort>> = { "google/gemini-4-carbon": "medium" };
+/** Levels a model isn't offered at: Gemini 4 Carbon at high cost $0.134 a review on average in that test, above high's
+ * price, and timed out once (RESULTS-v2 F7). */
+export const EFFORT_NOT_OFFERED_AT: Readonly<Record<string, readonly ReviewEffort[]>> = { "google/gemini-4-carbon": ["high"] };
+/** The refusal for a level the model isn't offered at, or null. */
+export function effortRefusal(model: string, level: ReviewEffort | undefined): string | null {
+  return level && EFFORT_NOT_OFFERED_AT[model]?.includes(level) ? `${model} isn't offered at effort "${level}" (GET /reviewers, tiers.review.effort); name another level or another model.` : null;
+}
+/** The price band a single review's effort asks for: "low", like none, pays the standard price. */
+export function effortBand(level: ReviewEffort | undefined): "standard" | "medium" | "high" {
+  return level === "medium" || level === "high" ? level : "standard";
+}
 /** The refusal wherever "effort" isn't taken: it doesn't name the team's route, which isn't public. */
 export const EFFORT_NOT_OFFERED = "effort isn't a setting on this route.";
 
@@ -302,7 +320,7 @@ export const EFFORT_NOT_OFFERED = "effort isn't a setting on this route.";
 export const reviewInputChars = (v: ReviewInput) => v.task.length + v.output.length + (v.preset ? v.preset.focus.length : 0);
 
 /** opts.presetPanel false: a preset's suggested panel isn't taken (the free reviews keep the tier's default panel).
- * opts.effort true: the request may carry "effort" (a team call on the single review only); anywhere else it's refused,
+ * opts.effort true: the request may carry "effort" (the single review, paid or team); anywhere else it's refused,
  * so nobody believes they got a higher effort than the one that ran. */
 export function validateReview(body: any, tier: ReviewTier = "review-3", opts: { presetPanel?: boolean; effort?: boolean } = {}): { ok: true; value: ReviewInput } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Send JSON: {task, output, title?, criteria?, panel?, preset?}." };

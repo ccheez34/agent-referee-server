@@ -1,6 +1,7 @@
 // The team's effort test (his yes to EFFORT-PLAN-v1, 97b4105022f6, Dec 2 09:06): POST /team/review may carry "effort"
 // ("low", "medium" or "high"); its reviewer gets that effort with that level's answer room and call limit, and the receipt
 // records both. Everywhere else "effort" is refused, so nobody thinks they got a higher effort than the one that ran.
+// Since his 11:24 of Dec 3 the single review takes it from every caller, each level at its own price: effort-option.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MatchRoom } from "../src/match.ts";
@@ -151,8 +152,8 @@ routeTest("POST /team/review with effort: the receipt records the level and the 
   assert.equal("effort" in plain.body.receipt.payload.reviewers, false);
 });
 
-routeTest("effort is refused before anything runs on the public, free and other team routes, and for an unknown level", async () => {
-  const pub = await req(service({ PAYMENTS_ENABLED: "true" }), "/review", { ...WORK, effort: "high" });
+routeTest("effort is refused before anything runs on the public panel, free and other team routes, and for an unknown level", async () => {
+  const pub = await req(service({ PAYMENTS_ENABLED: "true" }), "/review-3", { ...WORK, effort: "high" });
   assert.equal(pub.status, 400, JSON.stringify(pub.body).slice(0, 300));
   assert.equal(pub.body.error, `${EFFORT_NOT_OFFERED} Nothing was charged.`);
   const free = await req(service(), "/free/review", { ...WORK, effort: "high" });
@@ -170,7 +171,7 @@ routeTest("effort is refused before anything runs on the public, free and other 
 
 // Review bb696773b8f9 (Opus points 1 and 3, Sol points 1 to 3): every route that takes a review refuses "effort" with
 // the same neutral message, no provider call and no charge; GET /reviewers itself carries the label.
-routeTest("every review route but POST /team/review refuses effort: the same message, no provider call, nothing charged", async () => {
+routeTest("every review route but POST /review and POST /team/review refuses effort: the same message, no provider call, nothing charged", async () => {
   // FAKE_AI off, so any model call would go through fetch, which this test records (and answers with an error).
   const e = service({ PAYMENTS_ENABLED: "true", REVIEW_5_OPEN: "true", REVIEW_3_PRO_OPEN: "true", FAKE_AI: "false" });
   const before = (await req(e, "/team/allowance", undefined, asTeam)).body;
@@ -180,7 +181,7 @@ routeTest("every review route but POST /team/review refuses effort: the same mes
   globalThis.fetch = (async (u: any) => (fetched.push(String(u instanceof Request ? u.url : u)), new Response("{}", { status: 599 }))) as any;
   try {
     const routes: [string, Record<string, string>][] = [
-      ...["/review", "/review-3", "/review-3-pro", "/review-5", "/free/review", "/free/review-3"].map((p) => [p, {}] as [string, Record<string, string>]),
+      ...["/review-3", "/review-3-pro", "/review-5", "/free/review", "/free/review-3"].map((p) => [p, {}] as [string, Record<string, string>]),
       ...["/team/review-3", "/team/review-3-pro", "/team/review-5"].map((p) => [p, asTeam] as [string, Record<string, string>]),
     ];
     for (const [path, headers] of routes) {

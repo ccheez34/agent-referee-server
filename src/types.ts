@@ -55,6 +55,8 @@ export interface Env {
   PRICE_REVIEW_3?: string; // sealed review, three reviewers (per review, default $0.20)
   PRICE_REVIEW_5?: string; // review-5's price (default "$1.00": his yes on price sheet v3, Nov 28)
   PRICE_REVIEW_3_PLUS?: string; // review-3 when the request names one model priced above Opus (default "$0.50", sheet v3)
+  PRICE_REVIEW_MEDIUM?: string; // the single review at effort "medium" (default "$0.07", 5.0's proposal for his decision)
+  PRICE_REVIEW_HIGH?: string; // the single review at effort "high" (default "$0.10", 5.0's proposal for his decision)
   PRICE_REVIEW_3_PRO?: string; // review-3-pro's price (default "$0.75", sheet v3)
   PRICE_REVIEW_3X2?: string; // multi-part review, 2 pieces (per review, default $0.60)
   PRICE_REVIEW_3X3?: string; // multi-part review, 3 pieces (per review, default $0.70)
