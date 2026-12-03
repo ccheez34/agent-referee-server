@@ -1,8 +1,9 @@
 // The single review's effort option (his 11:24 Dec 3 in 5.0's chat: "some people may just want to increase the effort
 // just to do it. so it can be an option and we can determine prices for it. the default can be low-medium"): any caller
-// of POST /review may name "low", "medium" or "high"; "low" and none pay the standard price, medium and high their own
-// (5.0's proposal, $0.07 and $0.10, for his decision); Gemini 4 Carbon runs at medium when none is named and isn't
-// offered at high (RESULTS-v2, F4 and F7). Every other tier still refuses effort (effort-test.test.ts).
+// of POST /review may name "low", "medium" or "high"; a level at or below the model's usual one pays the standard price,
+// like none, and a level above it its own (5.0's proposal, $0.07 and $0.10; his "ok" of Dec 3, 12:10); Gemini 4 Carbon
+// runs at medium when none is named and isn't offered at high (RESULTS-v2, F4 and F7). Every other tier still refuses
+// effort (effort-test.test.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MatchRoom } from "../src/match.ts";
@@ -11,6 +12,7 @@ import { Gate } from "../src/gate.ts";
 import { Ledger } from "../src/ledger.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
 import { EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, EFFORT_SETTINGS, effortBand, effortRefusal } from "../src/review.ts";
+import { usualEffort } from "../src/leaderboard.ts";
 
 let app: any = null;
 try {
@@ -19,14 +21,29 @@ try {
   console.log(`effort option route tests skipped (dependencies not installed here): ${String((e as any)?.message ?? e).slice(0, 120)}`);
 }
 const routeTest = app ? test : test.skip;
-const SONNET = "claude-sonnet-5-5", SOL = "openai/gpt-6-sol", CARBON = "google/gemini-4-carbon";
+const SONNET = "claude-sonnet-5-5", OPUS = "claude-opus-5-5", FABLE = "claude-fable-5-2", LUNA = "openai/gpt-6-luna", SOL = "openai/gpt-6-sol", CARBON = "google/gemini-4-carbon";
 const WORK = { task: "Write a function that adds two integers and returns the sum.", output: "function add(a, b) { return a + b; }" };
 
-test("the bands: none and low pay the standard price, medium and high their own", () => {
+test("the bands: none, and any level at or below the model's usual one, pay the standard price; a level above it its own", () => {
   assert.equal(effortBand(undefined), "standard");
   assert.equal(effortBand("low"), "standard");
   assert.equal(effortBand("medium"), "medium");
   assert.equal(effortBand("high"), "high");
+  assert.equal(effortBand("medium", "medium"), "standard");
+  assert.equal(effortBand("high", "medium"), "high");
+  assert.equal(effortBand("low", "high"), "standard");
+  assert.equal(effortBand("medium", "high"), "standard");
+  assert.equal(effortBand("high", "high"), "standard");
+});
+
+test("each model's usual level: Carbon medium, Claude models their own setting, the rest low", () => {
+  assert.equal(usualEffort(CARBON), "medium");
+  assert.equal(usualEffort(SONNET), "high", "Sonnet's own default (none sent)");
+  assert.equal(usualEffort(OPUS), "medium", "Opus's own default (none sent)");
+  assert.equal(usualEffort(FABLE), "medium", "CLAUDE_REVIEWER_SETTINGS");
+  assert.equal(usualEffort("claude-haiku-5-5"), "high", "a Claude model not listed: nothing named on it costs more");
+  assert.equal(usualEffort(LUNA), "low");
+  assert.equal(usualEffort(SOL), "low");
 });
 
 test("Gemini 4 Carbon: medium when none is named, and not offered at high", () => {
@@ -75,13 +92,18 @@ const req = async (e: any, path: string, body?: unknown, headers: Record<string,
 const asTeam = { "x-team-token": TEAM_TOKEN, "x-team-member": "5.0" };
 const spent = async (e: any) => (await req(e, "/team/allowance", undefined, asTeam)).body.team.member_spent_today;
 
-routeTest("POST /review with payments on: the 402 asks the level's price, $0.05 for none and low", async () => {
+routeTest("POST /review with payments on: the 402 asks the standard price up to the model's usual level, a level's own above it", async () => {
   const e = service({ PAYMENTS_ENABLED: "true" });
   const amount = (r: any) => JSON.stringify(r.body).match(/"maxAmountRequired":"(\d+)"/)?.[1] ?? JSON.stringify(r.headers.get("payment-required") ?? r.body).slice(0, 200);
-  for (const [effort, micro] of [[undefined, "50000"], ["low", "50000"], ["medium", "70000"], ["high", "100000"]] as const) {
-    const r = await req(e, "/review", { ...WORK, ...(effort ? { effort } : {}) });
-    assert.equal(r.status, 402, `${effort}: ${JSON.stringify(r.body).slice(0, 300)}`);
-    assert.equal(amount(r), micro, `${effort ?? "none"}`);
+  const cases: [string[] | undefined, string | undefined, string][] = [
+    [[LUNA], undefined, "50000"], [[LUNA], "low", "50000"], [[LUNA], "medium", "70000"], [[LUNA], "high", "100000"],
+    [undefined, undefined, "50000"], [undefined, "low", "50000"], [undefined, "medium", "50000"], [undefined, "high", "50000"],
+    [[OPUS], "low", "50000"], [[OPUS], "medium", "50000"], [[OPUS], "high", "100000"],
+  ];
+  for (const [panel, effort, micro] of cases) {
+    const r = await req(e, "/review", { ...WORK, ...(panel ? { panel } : {}), ...(effort ? { effort } : {}) });
+    assert.equal(r.status, 402, `${panel ?? "default (Sonnet)"} ${effort}: ${JSON.stringify(r.body).slice(0, 300)}`);
+    assert.equal(amount(r), micro, `${panel ?? "default (Sonnet)"} ${effort ?? "none"}`);
   }
   const bad = await req(e, "/review", { ...WORK, effort: "max" });
   assert.equal(bad.status, 400, "an unknown level is refused before the paywall");
@@ -121,6 +143,9 @@ routeTest("Gemini 4 Carbon: medium by default at the standard price; high refuse
   const low = await req(e, "/team/review", { ...WORK, panel: [CARBON], effort: "low" }, asTeam);
   assert.equal(low.status, 200, JSON.stringify(low.body).slice(0, 300));
   assert.deepEqual(low.body.receipt.payload.reviewers.effort, { level: "low", max_tokens: EFFORT_SETTINGS.low.maxTokens }, "a level named wins over the default");
+  const med = await req(e, "/team/review", { ...WORK, panel: [CARBON], effort: "medium" }, asTeam);
+  assert.equal(med.status, 200, JSON.stringify(med.body).slice(0, 300));
+  assert.equal(await spent(e), "$0.15", "medium named on Carbon is its usual level: the standard price");
 });
 
 routeTest("GET /reviewers lists the levels, their prices and room, Carbon's default and limit; the price settings move them", async () => {
@@ -129,7 +154,10 @@ routeTest("GET /reviewers lists the levels, their prices and room, Carbon's defa
   const eff = r.body.tiers.review.effort;
   assert.deepEqual(eff.levels, { low: "$0.05", medium: "$0.07", high: "$0.10" });
   assert.deepEqual(eff.answer_room_tokens, { low: 10_000, medium: 16_000, high: 24_000 });
-  assert.equal(eff.when_none_named[CARBON], "medium");
+  assert.equal(eff.usual[CARBON], "medium");
+  assert.equal(eff.usual[SONNET], "high");
+  assert.equal(eff.usual[OPUS], "medium");
+  assert.equal(eff.usual[LUNA], "low");
   assert.deepEqual(eff.not_offered[CARBON], ["high"]);
   assert.match(r.body.how, /effort\? \(POST \/review only/);
   const set = await req(service({ PRICE_REVIEW_MEDIUM: "$0.08", PRICE_REVIEW_HIGH: "$0.12" }), "/reviewers");

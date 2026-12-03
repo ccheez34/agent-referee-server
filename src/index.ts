@@ -28,7 +28,7 @@ import {
   MULTI_BUDGET_MS, MULTI_CALL_TIMEOUT_MS, MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM_PRESET, MULTI_MESSAGE_FORMAT_PRESET, multiPresetPromptSha, MULTI_LEASE_MS, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
   MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multi5Commitment, multi5MaxEffort, isMulti5Tier, MULTI5_PIECES, MULTI5_DEFAULT_PRICES, type Multi5Tier, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier, MULTI_PRICE_BANDS, multiPriceBand, premiumSeats, MULTI_TIERS, type MultiPriceBand,
 } from "./multipart.ts";
-import { leaderboardInfo } from "./leaderboard.ts";
+import { leaderboardInfo, usualEffort } from "./leaderboard.ts";
 import {
   MULTI_JUDGE_BUDGET_MS, MULTI_JUDGE_CALL_TIMEOUT_MS, MULTI_JUDGE_DEFAULT_PRICES, MULTI_JUDGE_FORMAT_VERSION, MULTI_JUDGE_LIMITS, MULTI_JUDGE_MESSAGE_FORMAT, MULTI_JUDGE_PIECES,
   MULTI_JUDGE_RECEIPT_FORMAT, MULTI_JUDGE_SYSTEM, MULTI_JUDGE_TIMEOUT_MS, MULTI_JUDGE_TIERS, isMultiJudgeTier, multiJudgePromptSha,
@@ -141,9 +141,11 @@ function reviewEffortInfo(env: Env) {
   return {
     levels: { low: reviewPrices(env).review, medium: reviewEffortPrice(env, "medium"), high: reviewEffortPrice(env, "high") },
     answer_room_tokens: { low: EFFORT_SETTINGS.low.maxTokens, medium: EFFORT_SETTINGS.medium.maxTokens, high: EFFORT_SETTINGS.high.maxTokens },
-    when_none_named: { usual: "each model at the effort this service runs it at (leaderboard.models[].effort_here), at the standard price", ...EFFORT_DEFAULTS },
+    // Each model the single review may take, with the level it runs at when none is named.
+    usual: Object.fromEntries([...new Set([...reviewModels("review", env), ...allowedModels(env)])].map((m) => [m, usualEffort(m)])),
+    when_none_named: "the model's usual level (usual), at the standard price",
     not_offered: EFFORT_NOT_OFFERED_AT,
-    note: 'POST /review only: add "effort": "low", "medium" or "high" for that level of thinking and answer room, at that level\'s price; the receipt records the level that ran. In the service\'s own tests (Dec 3, 125 reviews) every level found the same planted bugs; higher levels cost more and took longer.',
+    note: 'POST /review only: add "effort": "low", "medium" or "high" for that level of thinking and answer room; the receipt records the level that ran. A level at or below the model\'s usual one costs the standard price; only a level above it costs that level\'s price. In the service\'s own tests (Dec 3, 125 reviews) every level found the same planted bugs; higher levels cost more and took longer.',
   };
 }
 /** A tier closed to the public (team-only until its switch): the refusal, or null. */
@@ -555,7 +557,7 @@ async function reviewGuard(c: any, next: any) {
   try {
     // A team-allowance call may name a new model before they're open to everyone (review.ts, judge.ts newModelsOpen).
     commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { team: !!team, preset: !!v.value.preset });
-    band = tier === "review" ? effortBand(v.value.effort) : reviewPriceBand(tier, v.value.panel);
+    band = tier === "review" ? effortBand(v.value.effort, usualEffort(commitment.models[0])) : reviewPriceBand(tier, v.value.panel);
   } catch (e: any) {
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);
   }

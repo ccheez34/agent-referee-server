@@ -309,9 +309,12 @@ export const EFFORT_NOT_OFFERED_AT: Readonly<Record<string, readonly ReviewEffor
 export function effortRefusal(model: string, level: ReviewEffort | undefined): string | null {
   return level && EFFORT_NOT_OFFERED_AT[model]?.includes(level) ? `${model} isn't offered at effort "${level}" (GET /reviewers, tiers.review.effort); name another level or another model.` : null;
 }
-/** The price band a single review's effort asks for: "low", like none, pays the standard price. */
-export function effortBand(level: ReviewEffort | undefined): "standard" | "medium" | "high" {
-  return level === "medium" || level === "high" ? level : "standard";
+const EFFORT_RANK: Readonly<Record<ReviewEffort, number>> = { low: 0, medium: 1, high: 2 };
+/** The price band a single review's effort asks for. A level at or below the model's usual one (leaderboard.ts
+ * usualEffort) pays the standard price, like none, so nobody pays more for no more effort (5.0's suggestion, his "ok"
+ * of Dec 3, 12:10); only a level above it pays that level's price. */
+export function effortBand(level: ReviewEffort | undefined, usual: ReviewEffort = "low"): "standard" | "medium" | "high" {
+  return (level === "medium" || level === "high") && EFFORT_RANK[level] > EFFORT_RANK[usual] ? level : "standard";
 }
 /** The refusal wherever "effort" isn't taken: it doesn't name the team's route, which isn't public. */
 export const EFFORT_NOT_OFFERED = "effort isn't a setting on this route.";

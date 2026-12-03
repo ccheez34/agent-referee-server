@@ -3,7 +3,7 @@
 // model only names its row on their public board and the board is linked. Next to each row: the effort this service
 // actually runs the model at, because the board's rows are measured at max, xhigh or high effort and ours mostly aren't
 // (his 07:30 question, "should we be ... disclosing that?").
-import { CLAUDE_REVIEWER_SETTINGS } from "./review.ts";
+import { CLAUDE_REVIEWER_SETTINGS, EFFORT_DEFAULTS, type ReviewEffort } from "./review.ts";
 
 export const LEADERBOARD_SOURCE = {
   name: "Artificial Analysis Intelligence Index",
@@ -35,6 +35,16 @@ export const CLAUDE_DEFAULT_EFFORT: Readonly<Record<string, string>> = {
   "claude-opus-5-5": "medium",
   "claude-sonnet-5-5": "high",
 };
+
+/** The effort a model runs at on the single review when the request names none: the single review's own defaults first
+ * (review.ts EFFORT_DEFAULTS: Gemini 4 Carbon at medium); a Claude model per CLAUDE_REVIEWER_SETTINGS or its own default
+ * (one not listed here counted as "high", so no level named on it costs more); every other model "low". */
+export function usualEffort(model: string): ReviewEffort {
+  const own = EFFORT_DEFAULTS[model];
+  if (own) return own;
+  if (model.startsWith("claude-")) return (CLAUDE_REVIEWER_SETTINGS[model]?.effort ?? CLAUDE_DEFAULT_EFFORT[model] ?? "high") as ReviewEffort;
+  return "low";
+}
 
 /** The effort this service asks for: Claude models per CLAUDE_REVIEWER_SETTINGS, else none sent (the model's own default,
  * named where Anthropic's page names it); every model through OpenRouter at "low" (judge.ts callModel, for room and cost).
