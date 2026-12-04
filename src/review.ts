@@ -303,8 +303,10 @@ export const EFFORT_SETTINGS: Readonly<Record<ReviewEffort, { maxTokens: number;
  * test came at low (RESULTS-v2 F4, Dec 3; medium cost it $0.026 a review against $0.012). */
 export const EFFORT_DEFAULTS: Readonly<Record<string, ReviewEffort>> = { "google/gemini-4-carbon": "medium" };
 /** Levels a model isn't offered at: Gemini 4 Carbon at high cost $0.134 a review on average in that test, above high's
- * price, and timed out once (RESULTS-v2 F7). */
-export const EFFORT_NOT_OFFERED_AT: Readonly<Record<string, readonly ReviewEffort[]>> = { "google/gemini-4-carbon": ["high"] };
+ * price, and timed out once (RESULTS-v2 F7). Claude Sonnet 5.5 at low and medium failed both clean tasks, 4 of 4, with
+ * output the service couldn't read, while high (its usual level) cost about the same, $0.01 a review (the Sonnet probe,
+ * RESULTS-SP 6a0d871add39; his 18:57 Dec 3, "for sonnet, do what you think is a good idea"). */
+export const EFFORT_NOT_OFFERED_AT: Readonly<Record<string, readonly ReviewEffort[]>> = { "google/gemini-4-carbon": ["high"], "claude-sonnet-5-5": ["low", "medium"] };
 /** The refusal for a level the model isn't offered at, or null. */
 export function effortRefusal(model: string, level: ReviewEffort | undefined): string | null {
   return level && EFFORT_NOT_OFFERED_AT[model]?.includes(level) ? `${model} isn't offered at effort "${level}" (GET /reviewers, tiers.review.effort); name another level or another model.` : null;

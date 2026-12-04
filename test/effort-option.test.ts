@@ -2,8 +2,9 @@
 // just to do it. so it can be an option and we can determine prices for it. the default can be low-medium"): any caller
 // of POST /review may name "low", "medium" or "high"; a level at or below the model's usual one pays the standard price,
 // like none, and a level above it its own (5.0's proposal, $0.07 and $0.10; his "ok" of Dec 3, 12:10); Gemini 4 Carbon
-// runs at medium when none is named and isn't offered at high (RESULTS-v2, F4 and F7). Every other tier still refuses
-// effort (effort-test.test.ts).
+// runs at medium when none is named and isn't offered at high (RESULTS-v2, F4 and F7); Claude Sonnet 5.5 isn't offered
+// at low or medium (the Sonnet probe, RESULTS-SP: 4 of 4 failed on clean tasks; his 18:57 Dec 3, "for sonnet, do what you
+// think is a good idea"). Every other tier still refuses effort (effort-test.test.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MatchRoom } from "../src/match.ts";
@@ -55,6 +56,15 @@ test("Gemini 4 Carbon: medium when none is named, and not offered at high", () =
   assert.equal(effortRefusal(SOL, "high"), null);
 });
 
+test("Claude Sonnet 5.5: not offered at low or medium; high, its usual level, and none are", () => {
+  assert.deepEqual(EFFORT_NOT_OFFERED_AT[SONNET], ["low", "medium"]);
+  assert.match(effortRefusal(SONNET, "low") ?? "", /claude-sonnet-5-5 isn't offered at effort "low"/);
+  assert.match(effortRefusal(SONNET, "medium") ?? "", /claude-sonnet-5-5 isn't offered at effort "medium"/);
+  assert.equal(effortRefusal(SONNET, "high"), null);
+  assert.equal(effortRefusal(SONNET, undefined), null);
+  assert.equal(effortRefusal(OPUS, "low"), null, "Opus keeps every level");
+});
+
 // ---------- routes ----------
 const TEAM_TOKEN = "t".repeat(40);
 function memFull() {
@@ -97,13 +107,19 @@ routeTest("POST /review with payments on: the 402 asks the standard price up to 
   const amount = (r: any) => JSON.stringify(r.body).match(/"maxAmountRequired":"(\d+)"/)?.[1] ?? JSON.stringify(r.headers.get("payment-required") ?? r.body).slice(0, 200);
   const cases: [string[] | undefined, string | undefined, string][] = [
     [[LUNA], undefined, "50000"], [[LUNA], "low", "50000"], [[LUNA], "medium", "70000"], [[LUNA], "high", "100000"],
-    [undefined, undefined, "50000"], [undefined, "low", "50000"], [undefined, "medium", "50000"], [undefined, "high", "50000"],
+    [undefined, undefined, "50000"], [undefined, "high", "50000"],
     [[OPUS], "low", "50000"], [[OPUS], "medium", "50000"], [[OPUS], "high", "100000"],
   ];
   for (const [panel, effort, micro] of cases) {
     const r = await req(e, "/review", { ...WORK, ...(panel ? { panel } : {}), ...(effort ? { effort } : {}) });
     assert.equal(r.status, 402, `${panel ?? "default (Sonnet)"} ${effort}: ${JSON.stringify(r.body).slice(0, 300)}`);
     assert.equal(amount(r), micro, `${panel ?? "default (Sonnet)"} ${effort ?? "none"}`);
+  }
+  // Sonnet (the default) at low or medium: refused before the paywall, nothing charged.
+  for (const effort of ["low", "medium"]) {
+    const r = await req(e, "/review", { ...WORK, effort });
+    assert.equal(r.status, 400, `default (Sonnet) ${effort}: ${JSON.stringify(r.body).slice(0, 300)}`);
+    assert.match(r.body.error, new RegExp(`claude-sonnet-5-5 isn't offered at effort "${effort}".* Nothing was charged\\.$`));
   }
   const bad = await req(e, "/review", { ...WORK, effort: "max" });
   assert.equal(bad.status, 400, "an unknown level is refused before the paywall");
@@ -159,6 +175,7 @@ routeTest("GET /reviewers lists the levels, their prices and room, Carbon's defa
   assert.equal(eff.usual[OPUS], "medium");
   assert.equal(eff.usual[LUNA], "low");
   assert.deepEqual(eff.not_offered[CARBON], ["high"]);
+  assert.deepEqual(eff.not_offered[SONNET], ["low", "medium"]);
   assert.match(r.body.how, /effort\? \(POST \/review only/);
   const set = await req(service({ PRICE_REVIEW_MEDIUM: "$0.08", PRICE_REVIEW_HIGH: "$0.12" }), "/reviewers");
   assert.deepEqual(set.body.tiers.review.effort.levels, { low: "$0.05", medium: "$0.08", high: "$0.12" });
