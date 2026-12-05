@@ -45,7 +45,7 @@ test("both blocks give each <seat>-r its own pool restart-<seat> of $3, and leav
   assert.equal(groups.length, 2, "TEAM_GROUPS in the live block and in staging's");
   assert.equal(groups[0], groups[1], "the two blocks set the same pools");
   const entries = groups[0].split(";");
-  assert.equal(entries.find((g) => g.startsWith("core-decisions=")), "core-decisions=1.0,2.0,3.0,4.0,5.0,6.0:230.00");
+  assert.equal(entries.find((g) => g.startsWith("core-decisions=")), "core-decisions=1.0,2.0,3.0,4.0,5.0,6.0:290.00");
   for (const seat of SEATS) {
     assert.ok(entries.includes(`restart-${seat}=${seat}-r:3.00`), `restart-${seat}`);
     assert.equal(entries.filter((g) => groupMembers(g).includes(`${seat}-r`)).length, 1, `${seat}-r in one pool only`);
