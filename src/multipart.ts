@@ -90,7 +90,8 @@ export const MULTI_MAX_TOKENS = 12_000;
  * model has a number here (see the test "every eligible model has a checked output limit").
  */
 // Checked Oct 28, 2026 (the first five) and Dec 8, 2026 (the rest). Where two listings differ, the lower figure. All are
-// above MULTI_MAX_TOKENS and the max tier's room (EFFORT_SETTINGS), so none lowers either today; recheck if a model changes.
+// above MULTI_MAX_TOKENS and the max tier's room (EFFORT_SETTINGS), so none lowers either today; recheck if a model changes,
+// and read the maker's own figure before any room rises (6.0's L2, Dec 8).
 export const MODEL_OUTPUT_LIMITS: Record<string, number | null> = {
   "claude-opus-5-5": 128_000, // platform.claude.com model overview: "Max output: 128K tokens" (300K only on the Batch API, beta)
   "claude-sonnet-5-5": 128_000, // same page's comparison table: 128K
@@ -98,13 +99,13 @@ export const MODEL_OUTPUT_LIMITS: Record<string, number | null> = {
   "google/gemini-4-argon": 65_536, // 65,536 per synchronous request (llmreference.com); another listing says more, so the lower figure
   "google/gemini-3.7-flash": 65_536, // 65,536 output tokens on OpenRouter (llmreference.com)
   // Read Dec 8, 2026 (5.0, PLAN-v1 of the limits fix): review-5's five, and the team's trial seats.
-  "claude-fable-5-2": 128_000, // platform.claude.com Fable 5.2 overview: "Max output 128K tokens"
-  "openai/gpt-6-astra": 128_000, // developers.openai.com GPT-6 Astra: "128,000 max output tokens"; OpenRouter the same
-  "openai/gpt-6-sol": 128_000, // developers.openai.com GPT-6 Sol: "128,000 max output tokens"; OpenRouter the same
-  "google/gemini-4-carbon": 32_768, // 32,768 non-streaming (APIYI's docs; models.dev); 65,536 a streaming segment, 1M with long decode
-  "google/gemini-4-neon": 65_536, // OpenRouter's providers page: up to 65,536 completion tokens (another listing says 943,718)
-  "x-ai/grok-4.7": 450_000, // OpenRouter caps it at 450,000 (xAI's own API sets no output limit)
-  "moonshotai/kimi-k3.1-pro": 131_072, // 131,072 max tokens on OpenRouter (pi.dev's OpenRouter listing)
+  "claude-fable-5-2": 128_000, // maker's own page: platform.claude.com Fable 5.2 overview: "Max output 128K tokens"
+  "openai/gpt-6-astra": 128_000, // maker's own page: developers.openai.com GPT-6 Astra: "128,000 max output tokens"; OpenRouter the same
+  "openai/gpt-6-sol": 128_000, // maker's own page: developers.openai.com GPT-6 Sol: "128,000 max output tokens"; OpenRouter the same
+  "google/gemini-4-carbon": 32_768, // a listing, not the maker's: 32,768 non-streaming (APIYI's docs; models.dev); 65,536 a streaming segment, 1M with long decode
+  "google/gemini-4-neon": 65_536, // a listing, not the maker's: OpenRouter's providers page: up to 65,536 completion tokens (another listing says 943,718)
+  "x-ai/grok-4.7": 450_000, // a listing, not the maker's: OpenRouter caps it at 450,000 (xAI's own API sets no output limit)
+  "moonshotai/kimi-k3.1-pro": 131_072, // a listing, not the maker's: 131,072 max tokens on OpenRouter (pi.dev's OpenRouter listing)
   // Opt-in models, checked only if one is ever made eligible through MULTI_PART_OPT_IN (it isn't eligible without a number).
   "moonshotai/kimi-k3": null,
 };
