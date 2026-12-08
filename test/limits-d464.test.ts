@@ -105,6 +105,28 @@ test("max's room is its level's room, never above the published limit", async ()
     assert.equal(how.openRouterMaxTokens, 8_000);
     assert.equal(how.openRouterEffort, "high", "the level stays");
   });
+  // The Anthropic side of the same cap (the review-3x3 of Dec 8, 3c75c0b12c94c0d47ad65f23, Luna's 2nd point).
+  await withLimits({ [FABLE]: 9_000 }, async () => {
+    const c = await multi5Commitment("review-5x3-max", {});
+    assert.deepEqual(c.efforts?.[FABLE], { level: "high", max_tokens: 9_000 });
+    const how = multiReviewerHow(FABLE, { task: "t", pieces: [{ text: "a" }, { text: "b" }, { text: "c" }] }, "tok", {}, "review-5x3-max");
+    assert.equal(how.anthropicMaxTokens, 9_000);
+    assert.equal(how.anthropicEffort, "high");
+  });
+  // No recorded limit, no room: it fails closed (Sonnet's 4th point).
+  assert.throws(() => multi5MaxTokens("no/such-model"), /no recorded output limit/);
+  await withLimits({ [GROK]: null }, () => {
+    assert.throws(() => multiReviewerHow(GROK, { task: "t", pieces: [{ text: "a" }, { text: "b" }, { text: "c" }] }, "tok", {}, "review-5x3-max"), /no recorded output limit/);
+  });
+});
+
+test("a named opt-in model is eligible only with a recorded limit (Sonnet's and Neon's point)", async () => {
+  const env = { OPT_IN_MODELS: "moonshotai/kimi-k3", MULTI_PART_OPT_IN: "moonshotai/kimi-k3" };
+  assert.equal(MODEL_OUTPUT_LIMITS["moonshotai/kimi-k3"], null);
+  assert.ok(!multiModels(env).eligible.includes("moonshotai/kimi-k3"), "null: not eligible");
+  await withLimits({ "moonshotai/kimi-k3": 131_072 }, () => {
+    assert.ok(multiModels(env).eligible.includes("moonshotai/kimi-k3"), "with a number, eligible");
+  });
 });
 
 // ---------- 5. D464's timing ----------

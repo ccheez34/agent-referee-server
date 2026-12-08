@@ -35,11 +35,12 @@ export const MULTI5_DEFAULT_PRICES: Record<Multi5Tier, string> = { "review-5x3":
  * one-piece review in the effort test and timed out once: RESULTS-v2 F7). */
 export const MULTI5_MAX_EFFORT_EXCEPTIONS: Readonly<Record<string, ReviewEffort>> = { "google/gemini-4-carbon": "medium" };
 export const multi5MaxEffort = (model: string): ReviewEffort => MULTI5_MAX_EFFORT_EXCEPTIONS[model] ?? "high";
-/** A reviewer's room on review-5x3-max: its level's room (EFFORT_SETTINGS), never above its published output limit. */
+/** A reviewer's room on review-5x3-max: its level's room (EFFORT_SETTINGS), never above its published output limit. A model
+ * with no recorded limit has no room here: it throws (multi5Commitment refuses such a five before payment anyway). */
 export function multi5MaxTokens(model: string): number {
-  const room = EFFORT_SETTINGS[multi5MaxEffort(model)].maxTokens;
   const published = MODEL_OUTPUT_LIMITS[model];
-  return typeof published === "number" && published > 0 ? Math.min(room, published) : room;
+  if (!(typeof published === "number" && Number.isInteger(published) && published > 0)) throw new Error(`${model} has no recorded output limit.`);
+  return Math.min(EFFORT_SETTINGS[multi5MaxEffort(model)].maxTokens, published);
 }
 
 export const MULTI_LIMITS = {
