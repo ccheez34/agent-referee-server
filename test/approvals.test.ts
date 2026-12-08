@@ -334,7 +334,7 @@ test("revocations name the approval's nonce; revoke-all; the list is open to any
   assert.deepEqual((await go(e, "/status", {}, OWNER)).body.policy, { version: POLICY, members: SEATS, actions: DEFAULT_ACTIONS, max_hours: 24 });
 });
 
-test("freeze: the list answers 503 so every gate refuses, nothing new is signed, and revoking still works", async () => {
+test("freeze: the list answers 423 with frozen true so every gate refuses, nothing new is signed, and revoking still works (T-051)", async () => {
   const { e, store } = await env();
   await go(e, "/policy", POL, OWNER);
   const a = (await go(e, "/approve", deploy, OWNER)).body.approval;
@@ -342,7 +342,7 @@ test("freeze: the list answers 503 so every gate refuses, nothing new is signed,
   assert.equal((await go(e, "/freeze", { on: true })).status, 401);
   assert.deepEqual((await go(e, "/freeze", { on: true }, OWNER)).body, { frozen: true });
   const list = await go(e, "/approvals");
-  assert.deepEqual([list.status, list.body.code], [503, "frozen"]);
+  assert.deepEqual([list.status, list.body.code, list.body.frozen], [423, "frozen", true]);
   assert.equal((await go(e, "/approve", deploy, OWNER)).status, 409);
   assert.equal((await go(e, "/revoke", { nonce: a.payload.nonce }, OWNER)).status, 200);
   assert.equal((await go(e, "/status", {}, OWNER)).body.frozen, true);

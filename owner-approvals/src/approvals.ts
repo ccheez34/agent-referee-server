@@ -340,11 +340,14 @@ export async function handle(req: Request, env: Env, page: () => Response): Prom
     return json(200, { public_key: k.body.public_key, key_id: await keyIdOf(k.body.public_key), algorithm: "Ed25519" }, { "access-control-allow-origin": "*" });
   }
   // Anyone can read the records (DESIGN §3A): their signatures are what count, and gates send no token. While he has
-  // frozen approvals, this answers 503, so every gate refuses every owner-only step (they fail closed).
+  // frozen approvals, this answers 423 with {"frozen": true}, so every gate refuses every owner-only step (they fail
+  // closed) and a gate that knows the answer (agent-referee-mcp 0.8.3) can say "frozen" rather than "can't be read"
+  // (T-20261205-051, 3.0's 1208 point 3). A gate that doesn't still reads any answer but 200 as "can't be read". A store
+  // that can't be read stays 503, "unavailable".
   if (req.method === "GET" && path === "/approvals") {
     const l = await ask(env, "list");
     if (l.status !== 200) return json(503, { error: "The approvals record can't be read right now; gates refuse until it can.", code: "unavailable" });
-    if (l.body.frozen) return json(503, { error: "frozen: the owner has frozen all approvals. Nothing is approved until he unfreezes them.", code: "frozen" });
+    if (l.body.frozen) return json(423, { error: "frozen: the owner has frozen all approvals. Nothing is approved until he unfreezes them.", code: "frozen", frozen: true });
     return json(200, { approvals: l.body.approvals }); // exactly what the gate reads (review 2, Sonnet)
   }
   if (req.method !== "POST" || !["/approve", "/revoke", "/policy", "/freeze", "/status"].includes(path)) return json(404, { error: "Not found." });
