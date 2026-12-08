@@ -66,10 +66,11 @@ export const MULTI_LEASE_MS = 270_000;
 /** D464 (5.0's ledger; his pick of option 1 in 3.0's chat, relayed in 3.0's 1640, Dec 5): review-5x3 and its max time out
  * on about 30,000 characters (Gemini 4 Carbon: a 150 s call, then an 85 s retry in what was left of 240 s). On a team-
  * allowance call these two tiers get a longer budget, and each call may use all of it, so a slow reviewer gets one long
- * try instead of two short ones; a second try still starts after a quick failure when MULTI_MIN_RETRY_MS is left. The
- * team's MCP (0.8.3) waits about 600 s. Paying callers keep MULTI_BUDGET_MS and the paid window (reviewBudget) until
+ * try instead of two short ones; a second try still starts after a quick failure when MULTI_MIN_RETRY_MS is left. 600 s
+ * by his 10:24 Dec 8 in 5.0's chat ("we need you and 3.0 to change it to 600s asap"); the team's MCP must wait longer
+ * than the lease below (3.0's half). Paying callers keep MULTI_BUDGET_MS and the paid window (reviewBudget) until
  * async reviews exist; these tiers are team-only today (index.ts multiGuard). */
-export const MULTI5_TEAM_BUDGET_MS = 550_000;
+export const MULTI5_TEAM_BUDGET_MS = 600_000;
 /** That slot: the budget, up to 20 s waiting for a slot (gate.ts GATE_MAX_WAIT_MS), and 10 s of margin. */
 export const MULTI5_TEAM_LEASE_MS = MULTI5_TEAM_BUDGET_MS + 20_000 + 10_000;
 /** The budget, a single call's limit and the slot lease for one request. */

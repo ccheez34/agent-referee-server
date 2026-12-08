@@ -1,6 +1,6 @@
 // The output-limit gap and D464 (5.0's PLAN-v1 of Dec 7, after the review-5x3 of Dec 5, ba03b2e078405bdda37a2a89,
 // findings 1 to 4): every seated model has a recorded output limit on every path; review-5x3-max's room never above it;
-// team calls on the 5x3 tiers get a 550 s budget, calls that may use all of it, and a slot lease to match.
+// team calls on the 5x3 tiers get a 600 s budget, calls that may use all of it, and a slot lease to match.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MatchRoom } from "../src/match.ts";
@@ -108,11 +108,11 @@ test("max's room is its level's room, never above the published limit", async ()
 });
 
 // ---------- 5. D464's timing ----------
-test("team calls on the 5x3 tiers: a 550 s budget, calls that may use it all, and a lease of budget + slot wait + 10 s", () => {
-  assert.equal(MULTI5_TEAM_BUDGET_MS, 550_000);
+test("team calls on the 5x3 tiers: a 600 s budget, calls that may use it all, and a lease of budget + slot wait + 10 s", () => {
+  assert.equal(MULTI5_TEAM_BUDGET_MS, 600_000, "his 10:24 Dec 8");
   assert.equal(MULTI5_TEAM_LEASE_MS, MULTI5_TEAM_BUDGET_MS + GATE_MAX_WAIT_MS + 10_000);
   assert.ok(MULTI5_TEAM_LEASE_MS <= 15 * 60_000, "within the gate's longest lease");
-  for (const tier of ["review-5x3", "review-5x3-max"]) assert.deepEqual(multiTiming(tier, true), { budgetMs: 550_000, callTimeoutMs: 550_000, leaseMs: 580_000 });
+  for (const tier of ["review-5x3", "review-5x3-max"]) assert.deepEqual(multiTiming(tier, true), { budgetMs: 600_000, callTimeoutMs: 600_000, leaseMs: 630_000 });
 });
 
 test("everything else keeps 240 s, 120 s calls and the 270 s lease: paying callers on any tier, team calls on review-3x2 and 3x3", () => {
@@ -143,7 +143,7 @@ test("one long try: a reviewer that hangs gets a single call of the whole budget
   }
 });
 
-test("wiring: the multi-part handler takes its budget, call limit and both leases from multiTiming (a source check: the route tests can't wait 545 s)", async () => {
+test("wiring: the multi-part handler takes its budget, call limit and both leases from multiTiming (a source check: the route tests can't wait 595 s)", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
   const handler = src.slice(src.indexOf("async function handleMultiReview("), src.indexOf("async function runMulti()") + 2_000);
@@ -205,7 +205,7 @@ const asTeam = { "x-team-token": TEAM_TOKEN, "x-team-member": "5.0" };
 const PIECE = (n: number) => ({ name: `part${n}.js`, text: `function f${n}(a, b) { return a + b; } // piece ${n}` });
 const WORK = { task: "Write three JavaScript helpers that each add two integers and return the sum.", pieces: [PIECE(1), PIECE(2), PIECE(3)] };
 
-routeTest("team review-5x3 and its max ask the gate for the 580 s lease; team review-3x3 for the 270 s one", async () => {
+routeTest("team review-5x3 and its max ask the gate for the 630 s lease; team review-3x3 for the 270 s one", async () => {
   for (const p of ["/team/review-5x3", "/team/review-5x3-max"]) {
     const { e, leases } = service();
     const r = await req(e, p, WORK, asTeam);
