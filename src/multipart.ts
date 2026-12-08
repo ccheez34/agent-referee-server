@@ -35,6 +35,12 @@ export const MULTI5_DEFAULT_PRICES: Record<Multi5Tier, string> = { "review-5x3":
  * one-piece review in the effort test and timed out once: RESULTS-v2 F7). */
 export const MULTI5_MAX_EFFORT_EXCEPTIONS: Readonly<Record<string, ReviewEffort>> = { "google/gemini-4-carbon": "medium" };
 export const multi5MaxEffort = (model: string): ReviewEffort => MULTI5_MAX_EFFORT_EXCEPTIONS[model] ?? "high";
+/** A reviewer's room on review-5x3-max: its level's room (EFFORT_SETTINGS), never above its published output limit. */
+export function multi5MaxTokens(model: string): number {
+  const room = EFFORT_SETTINGS[multi5MaxEffort(model)].maxTokens;
+  const published = MODEL_OUTPUT_LIMITS[model];
+  return typeof published === "number" && published > 0 ? Math.min(room, published) : room;
+}
 
 export const MULTI_LIMITS = {
   maxPiece: 12_000,
@@ -57,6 +63,20 @@ export const MULTI_MIN_RETRY_MS = 60_000;
 export const MULTI_MAX_TRIES = 2;
 /** The review slot: the 240 s budget, up to 20 s waiting for a slot, and 10 s of margin. */
 export const MULTI_LEASE_MS = 270_000;
+/** D464 (5.0's ledger; his pick of option 1 in 3.0's chat, relayed in 3.0's 1640, Dec 5): review-5x3 and its max time out
+ * on about 30,000 characters (Gemini 4 Carbon: a 150 s call, then an 85 s retry in what was left of 240 s). On a team-
+ * allowance call these two tiers get a longer budget, and each call may use all of it, so a slow reviewer gets one long
+ * try instead of two short ones; a second try still starts after a quick failure when MULTI_MIN_RETRY_MS is left. The
+ * team's MCP (0.8.3) waits about 600 s. Paying callers keep MULTI_BUDGET_MS and the paid window (reviewBudget) until
+ * async reviews exist; these tiers are team-only today (index.ts multiGuard). */
+export const MULTI5_TEAM_BUDGET_MS = 550_000;
+/** That slot: the budget, up to 20 s waiting for a slot (gate.ts GATE_MAX_WAIT_MS), and 10 s of margin. */
+export const MULTI5_TEAM_LEASE_MS = MULTI5_TEAM_BUDGET_MS + 20_000 + 10_000;
+/** The budget, a single call's limit and the slot lease for one request. */
+export function multiTiming(tier: string, team: boolean): { budgetMs: number; callTimeoutMs: number; leaseMs: number } {
+  if (team && isMulti5Tier(tier)) return { budgetMs: MULTI5_TEAM_BUDGET_MS, callTimeoutMs: MULTI5_TEAM_BUDGET_MS, leaseMs: MULTI5_TEAM_LEASE_MS };
+  return { budgetMs: MULTI_BUDGET_MS, callTimeoutMs: MULTI_CALL_TIMEOUT_MS, leaseMs: MULTI_LEASE_MS };
+}
 
 // ---------- answer room (section 1, "Answer room") ----------
 /** max_tokens for every reviewer on these routes. A 1,200-word answer needs about 1,600 tokens: this is a backstop
@@ -68,16 +88,27 @@ export const MULTI_MAX_TOKENS = 12_000;
  * lower than MULTI_MAX_TOKENS is capped at its limit. null = NOT YET CHECKED: launch is blocked until every eligible
  * model has a number here (see the test "every eligible model has a checked output limit").
  */
-// Checked Oct 28, 2026. All are well above MULTI_MAX_TOKENS, so none lowers it today; recheck if a model changes.
+// Checked Oct 28, 2026 (the first five) and Dec 8, 2026 (the rest). Where two listings differ, the lower figure. All are
+// above MULTI_MAX_TOKENS and the max tier's room (EFFORT_SETTINGS), so none lowers either today; recheck if a model changes.
 export const MODEL_OUTPUT_LIMITS: Record<string, number | null> = {
   "claude-opus-5-5": 128_000, // platform.claude.com model overview: "Max output: 128K tokens" (300K only on the Batch API, beta)
   "claude-sonnet-5-5": 128_000, // same page's comparison table: 128K
   "openai/gpt-6-luna": 128_000, // 128,000 max completion tokens (pi.dev OpenRouter listing; llmreference.com citing OpenAI)
   "google/gemini-4-argon": 65_536, // 65,536 per synchronous request (llmreference.com); another listing says more, so the lower figure
   "google/gemini-3.7-flash": 65_536, // 65,536 output tokens on OpenRouter (llmreference.com)
+  // Read Dec 8, 2026 (5.0, PLAN-v1 of the limits fix): review-5's five, and the team's trial seats.
+  "claude-fable-5-2": 128_000, // platform.claude.com Fable 5.2 overview: "Max output 128K tokens"
+  "openai/gpt-6-astra": 128_000, // developers.openai.com GPT-6 Astra: "128,000 max output tokens"; OpenRouter the same
+  "openai/gpt-6-sol": 128_000, // developers.openai.com GPT-6 Sol: "128,000 max output tokens"; OpenRouter the same
+  "google/gemini-4-carbon": 32_768, // 32,768 non-streaming (APIYI's docs; models.dev); 65,536 a streaming segment, 1M with long decode
+  "google/gemini-4-neon": 65_536, // OpenRouter's providers page: up to 65,536 completion tokens (another listing says 943,718)
+  "x-ai/grok-4.7": 450_000, // OpenRouter caps it at 450,000 (xAI's own API sets no output limit)
+  "moonshotai/kimi-k3.1-pro": 131_072, // 131,072 max tokens on OpenRouter (pi.dev's OpenRouter listing)
   // Opt-in models, checked only if one is ever made eligible through MULTI_PART_OPT_IN (it isn't eligible without a number).
   "moonshotai/kimi-k3": null,
 };
+/** True when a model has a published output limit recorded above: a model without one is never seated (none runs uncapped). */
+export const outputLimitChecked = (m: string): boolean => Number.isInteger(MODEL_OUTPUT_LIMITS[m]) && (MODEL_OUTPUT_LIMITS[m] as number) > 0;
 
 /** The longest answer (output tokens, as the provider reported) each model gave in the live cost test (Oct 28, 14
  * reviews on 20,000-36,000-character input; research/checks/multi-part-live-2026-10-28/INDEX-live.md). Spec 4.3 lets
@@ -203,16 +234,18 @@ const list = (s?: string) => String(s ?? "").split(",").map((x) => x.trim()).fil
 export const multiExcluded = (env: MultiEnv): string[] => list(env.MULTI_PART_EXCLUDE ?? DEFAULT_MULTI_PART_EXCLUDE);
 
 /** The live cost test of the new seats (his "yes to plan edfc3553fcc4", Nov 29, 11:18 MST; 5.0's PLAN-v1): a
- * team-allowance call may name these on review-3x2 and review-3x3 although they have no live-test record yet, so the team
- * can measure their longest answers (spec 4.3). Never drawn, never for the public, never on the judge tiers. They answer
+ * team-allowance call may name these on review-3x2 and review-3x3 although they aren't in the default pool, so the team
+ * can measure their answers (spec 4.3; their longest from the Dec 1 test are in LIVE_TEST_LONGEST_ANSWERS). Never drawn,
+ * never for the public, never on the judge tiers, and only with a recorded output limit (outputLimitChecked). They answer
  * in the tiers' starting room (MULTI_MAX_TOKENS, 12,000); Claude Fable with its effort setting (CLAUDE_REVIEWER_SETTINGS). */
 export const MULTI_PART_TEAM_TRIAL_MODELS: readonly string[] = ["claude-opus-5-5", "claude-fable-5-2", "openai/gpt-6-sol", "openai/gpt-6-astra", "google/gemini-4-neon", "google/gemini-4-carbon"];
 
 /**
  * drawable: what random draws use (the default pool, without light models such as Haiku and without excluded models).
  * eligible: what a request may name (drawable, plus opt-in models listed in MULTI_PART_OPT_IN).
- * missing: companies of the default pool with no drawable model; tooFewCompanies: the pool itself has fewer than 3.
- * While either holds, the tiers are closed (503).
+ * missing: companies of the default pool with no drawable model; poolCompanies: how many companies the pool has (fewer
+ * than 3 closes the tiers too). While either holds, the tiers are closed (503). Every path seats only models with a
+ * recorded output limit (outputLimitChecked): the pool's draws, opt-in models and the team's trial models.
  * who "judge" counts from the judge pool (judge.ts: JUDGE_MODEL_POOL, without Anthropic while Claude judges are off), so
  * the multi-part judge tiers stay closed until it holds three companies. Reviews ("review") are unchanged.
  */
@@ -220,15 +253,15 @@ export function multiModels(env: MultiEnv & JudgeEnv, who: "review" | "judge" = 
   const light = longReviewRule(env).light_models;
   const exclude = multiExcluded(env);
   const ok = (m: string) => !light.includes(m) && !exclude.includes(m);
-  const checked = (m: string) => Number.isInteger(MODEL_OUTPUT_LIMITS[m]) && (MODEL_OUTPUT_LIMITS[m] as number) > 0;
+  const checked = outputLimitChecked;
   // For the judge tiers, a pool model needs a checked output limit too: a model added to the judge pool (Mistral) only
   // joins them once its limit is recorded here and their cost check is redone (judge-tier spec v2.1, §8). Until then
-  // they treat it as outside their pool. Reviews are as before (review 1, finding 1).
+  // they treat it as outside their pool. Reviews drop such a model from their draws too, since the limits fix (Dec 8).
   const pool = who === "judge" ? judgePool(env).filter(checked) : modelPool(env);
   const allowed = who === "judge" ? judgeAllowed(env) : allowedModels(env);
-  const drawable = pool.filter(ok);
+  const drawable = pool.filter((m) => ok(m) && checked(m));
   const optIn = list(env.MULTI_PART_OPT_IN).filter((m) => optInModels(env).includes(m) && allowed.includes(m) && ok(m) && checked(m));
-  const trial = who === "review" && caller.team === true ? MULTI_PART_TEAM_TRIAL_MODELS : [];
+  const trial = who === "review" && caller.team === true ? MULTI_PART_TEAM_TRIAL_MODELS.filter(checked) : [];
   const eligible = [...new Set([...drawable, ...optIn, ...trial])];
   const have = new Set(drawable.map(companyOf));
   const companies = [...new Set(pool.map(companyOf))];
@@ -341,6 +374,10 @@ export async function multiCommitment(tier: MultiTier, env: MultiEnv, panel?: Pa
 /** review-5x3's commitment: review-5's five, the multi-part prompt, majority; on max, each reviewer's level and room. */
 export async function multi5Commitment(tier: Multi5Tier, env: MultiEnv & { REVIEW_5_MODELS?: string }, opts: { preset?: boolean } = {}): Promise<ReviewCommitment> {
   const models = reviewModels("review-5", env as any);
+  // Every one of the five needs a recorded output limit, on both tiers: otherwise the tier is closed (503, before payment).
+  const unchecked = models.filter((m) => !outputLimitChecked(m));
+  if (unchecked.length)
+    throw new MultiClosedError(`${tier} is closed for now: ${unchecked.join(", ")} ${unchecked.length > 1 ? "have" : "has"} no recorded output limit.`);
   const base: ReviewCommitment = {
     models,
     temperature: JUDGE_TEMPERATURE,
@@ -350,7 +387,7 @@ export async function multi5Commitment(tier: Multi5Tier, env: MultiEnv & { REVIE
     decision_rule: "majority",
   };
   if (tier !== "review-5x3-max") return base;
-  return { ...base, efforts: Object.fromEntries(models.map((m) => [m, { level: multi5MaxEffort(m), max_tokens: EFFORT_SETTINGS[multi5MaxEffort(m)].maxTokens }])) };
+  return { ...base, efforts: Object.fromEntries(models.map((m) => [m, { level: multi5MaxEffort(m), max_tokens: multi5MaxTokens(m) }])) };
 }
 
 // ---------- the request ----------
@@ -561,7 +598,7 @@ export function buildMultiMessage(task: string, pieces: Piece[], token: string, 
 export function multiReviewerHow(model: string, input: MultiInput, token: string, env: MultiEnv = {}, tier?: string): ReviewerHow {
   // review-5x3-max: the model's highest offered level, with that level's answer room and call limit.
   const max = tier === "review-5x3-max" ? multi5MaxEffort(model) : undefined;
-  const tokens = max ? EFFORT_SETTINGS[max].maxTokens : multiMaxTokens(model, env);
+  const tokens = max ? multi5MaxTokens(model) : multiMaxTokens(model, env);
   const cap = MULTI_MAX_ISSUES[input.pieces.length];
   return {
     system: input.preset ? MULTI_SYSTEM_PRESET : MULTI_SYSTEM,

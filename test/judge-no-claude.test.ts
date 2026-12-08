@@ -433,11 +433,13 @@ import { judgeRegionBlock, whereFrom } from "../src/regions.ts";
 import { reviewCommitment, DEFAULT_REVIEW_3_MODELS } from "../src/review.ts";
 import { MODEL_OUTPUT_LIMITS } from "../src/multipart.ts";
 
-test("finding 1: the multi-part reviews keep a pool model with no recorded output limit, as on main; only the judges drop it", () => {
+// Changed Dec 8, 2026 (5.0's limits fix, PLAN-v1; the review-5x3 of Dec 5, finding 2): the reviews drop it too now, so
+// no path seats a model without a recorded limit. It was "reviews: as on main" before.
+test("finding 1: a pool model with no recorded output limit is dropped by the multi-part judges and, since the limits fix, the reviews", () => {
   const NEW = "openai/gpt-7-new";
   assert.equal(MODEL_OUTPUT_LIMITS[NEW], undefined);
   const env: any = { MODEL_POOL: [SONNET, NEW, ARGON].join(","), JUDGE_MODEL_POOL: [NEW, ARGON, MISTRAL].join(",") };
-  assert.ok(multiModels(env, "review").eligible.includes(NEW), "reviews: as on main");
+  assert.ok(!multiModels(env, "review").eligible.includes(NEW), "reviews: no recorded limit, not drawn");
   assert.ok(!multiModels(env, "judge").eligible.includes(NEW), "judges: no recorded limit, not drawn");
   assert.ok(!multiModels(env, "judge").eligible.includes(MISTRAL), "Mistral's limit isn't recorded for these tiers yet");
 });
