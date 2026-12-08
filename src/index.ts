@@ -25,8 +25,8 @@ import { fakeAiConfig } from "./fakeai.ts";
 import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
-  MULTI_BUDGET_MS, MULTI_CALL_TIMEOUT_MS, MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM_PRESET, MULTI_MESSAGE_FORMAT_PRESET, multiPresetPromptSha, MULTI_LEASE_MS, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
-  MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multi5Commitment, multi5MaxEffort, isMulti5Tier, MULTI5_PIECES, MULTI5_DEFAULT_PRICES, type Multi5Tier, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier, MULTI_PRICE_BANDS, multiPriceBand, premiumSeats, MULTI_TIERS, type MultiPriceBand,
+  MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM_PRESET, MULTI_MESSAGE_FORMAT_PRESET, multiPresetPromptSha, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
+  MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multi5Commitment, multi5MaxEffort, multiTiming, isMulti5Tier, MULTI5_PIECES, MULTI5_DEFAULT_PRICES, type Multi5Tier, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier, MULTI_PRICE_BANDS, multiPriceBand, premiumSeats, MULTI_TIERS, type MultiPriceBand,
 } from "./multipart.ts";
 import { leaderboardInfo, usualEffort } from "./leaderboard.ts";
 import {
@@ -728,7 +728,7 @@ async function multiGuard(c: any, next: any) {
   const check = await failLimitCheck(c, caller, failLimit, weight);
   if (check instanceof Response) return check;
   const reservation = check?.token;
-  const slots = await acquireSlots(c.env, commitment.models, { leaseMs: MULTI_LEASE_MS, waitMs: GATE_MAX_WAIT_MS });
+  const slots = await acquireSlots(c.env, commitment.models, { leaseMs: multiTiming(tier, !!team).leaseMs, waitMs: GATE_MAX_WAIT_MS });
   if (!slots.ok) {
     await releaseReservation(c, caller, failLimit, reservation);
     return busy(slots.retryAfter, busyWhat(slots.reason));
@@ -1475,7 +1475,7 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
     const check = await failLimitCheck(c, g.caller, failLimit, weight);
     if (check instanceof Response) return check;
     g.reservation = check?.token;
-    const late = await acquireSlots(c.env, g.commitment.models, { leaseMs: MULTI_LEASE_MS, waitMs: GATE_MAX_WAIT_MS });
+    const late = await acquireSlots(c.env, g.commitment.models, { leaseMs: multiTiming(tier, !!c.get("team")).leaseMs, waitMs: GATE_MAX_WAIT_MS });
     if (!late.ok) {
       await releaseReservation(c, g.caller, failLimit, g.reservation);
       g.recorded = true;
@@ -1506,14 +1506,15 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
   async function runMulti() {
     let settled: PromiseSettledResult<any>[];
     try {
-      const budgetMs = reviewBudget({ budgetMs: MULTI_BUDGET_MS, elapsedMs: started - st.t0, header: c.get("team") ? undefined : c.req.header("x-payment") });
+      const timing = multiTiming(tier, !!c.get("team"));
+      const budgetMs = reviewBudget({ budgetMs: timing.budgetMs, elapsedMs: started - st.t0, header: c.get("team") ? undefined : c.req.header("x-payment") });
       if (budgetMs === null) return busy(10, "not enough time was left in this payment's window for a full review.");
       const fake = fakeAiConfig(c.env, { mix: c.req.header("x-test-fake-mix"), delay: c.req.header("x-test-fake-delay") });
       const keys = { ANTHROPIC_API_KEY: c.env.ANTHROPIC_API_KEY, OPENROUTER_API_KEY: c.env.OPENROUTER_API_KEY, fake };
       const token = boundaryToken(); // one per request, the same for every reviewer
       settled = await Promise.allSettled(
         commitment.models.map((m: string, i: number) =>
-          runOneReviewer(keys, m, i + 1, input, MULTI_CALL_TIMEOUT_MS, {
+          runOneReviewer(keys, m, i + 1, input, timing.callTimeoutMs, {
             budgetMs,
             how: multiReviewerHow(m, input, token, c.env, tier),
             observe: (o) => lease.observe(i, o),
