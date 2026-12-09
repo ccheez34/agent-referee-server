@@ -81,7 +81,7 @@ test("a Claude reviewer gets the level as output_config.effort, over its usual s
   const fableLow = await sent(FABLE, { ...WORK, effort: "low" });
   assert.deepEqual(fableLow.body.output_config, { effort: "low" });
   assert.equal(fableLow.body.max_tokens, 10_000);
-  assert.equal(fableLow.limit, 200_000, "Fable keeps its 200-second limit");
+  assert.equal(fableLow.limit, 235_000, "Fable keeps its long call (the budget less 5 s)");
   const fable = await sent(FABLE, WORK);
   assert.deepEqual(fable.body.output_config, { effort: "medium" }, "Fable's usual setting when no effort is asked");
 });

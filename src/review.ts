@@ -378,6 +378,7 @@ export type ReviewVote = {
   scores?: Record<string, number>; // criterion -> 0..10 (only with criteria)
   total?: number; // weighted total, computed by the service
   issues_dropped?: number; // multi-part tiers only, always present there: usable issues left out by the issue cap
+  answered?: false; // only on the entry for a five-reviewer tier's reviewer that gave no answer (fourOfFive)
 };
 
 export function parseReview(text: string, criteria?: Criterion[]): Omit<ReviewVote, "reviewer" | "model"> {
@@ -460,10 +461,15 @@ export const REVIEWER_CALL_TIMEOUT_MS = 100_000;
 
 /** All tries for one reviewer stay inside this, so a review always finishes or fails inside the 300-second payment authorization. */
 export const REVIEWER_BUDGET_MS = 240_000;
-/** A longer call limit for OpenRouter reviewers that reason slowly. On Dec 9, Grok 4.7 (6 of 6 calls) and Qwen 3.8 Max
- * (2 of 2) ran past 100 seconds on pieces of about 7,000 characters on review-5. 200 seconds, like Claude Fable's, fits
- * one long try inside REVIEWER_BUDGET_MS. The multi-part tiers set their own limits. */
-export const REVIEWER_CALL_LIMIT_MS: Readonly<Record<string, number>> = { "x-ai/grok-4.7": 200_000, "qwen/qwen3.8-max-0902": 200_000 };
+/** The longest one call can be on the single tiers: the whole budget less a 5-second margin, so one long try fits. */
+export const REVIEWER_LONG_CALL_MS = REVIEWER_BUDGET_MS - 5_000;
+/** The reviewers that reason slowly get that whole long call on the single tiers. On Dec 9 Grok 4.7 (6 of 6 calls), Qwen
+ * 3.8 Max (2 of 2) and Mistral Large 4 ran past 100 seconds on pieces of about 7,000 characters on review-5, and a
+ * review then failed whole. The trade: a reviewer that hangs gets one long try instead of two short ones. The
+ * multi-part tiers set their own limits. */
+export const REVIEWER_CALL_LIMIT_MS: Readonly<Record<string, number>> = Object.fromEntries(
+  ["claude-fable-5-2", "openai/gpt-6-astra", "google/gemini-4-carbon", "x-ai/grok-4.7", "qwen/qwen3.8-max-0902", "moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3", "mistralai/mistral-large-4-0", "deepseek/deepseek-v4-pro-0813"].map((m) => [m, REVIEWER_LONG_CALL_MS]),
+);
 /** A reviewer's call limit before the budget caps it: the tier's, raised for a model that needs longer (Fable's settings,
  * REVIEWER_CALL_LIMIT_MS; not on the multi-part tiers) and for the effort test's level. */
 export function reviewerCallLimitMs(model: string, tierMs: number, multi: boolean, effortMs?: number): number {
@@ -631,6 +637,35 @@ export function decideReview(rule: ReviewDecisionRule, verdicts: ReviewVerdict[]
   if (rule === "single") return { verdict: verdicts[0], tally };
   const top = REVIEW_VERDICTS.find((v) => tally[v] > verdicts.length / 2);
   return { verdict: top ?? "split", tally };
+}
+
+/** The five-reviewer tiers still give a verdict when four of the five answer. */
+export const FOUR_OF_FIVE_TIERS: readonly string[] = ["review-5", "review-5x3", "review-5x3-max"];
+
+/** The entry a five-reviewer receipt holds for the one reviewer that gave no answer: no verdict on the work
+ * (cannot_assess), the reason in plain words, and answered: false. Keeping one entry per committed reviewer means the
+ * receipt checks out with today's clients, and the majority rule is unchanged: 3 of the 5 entries must agree. */
+export function missingVote(reviewer: number, model: string, reason: unknown, multi: boolean): ReviewVote {
+  const msg = String((reason as any)?.message ?? reason);
+  const what = /timed out|time left|budget/i.test(msg) ? "Ran out of time" : "Didn't give a usable answer";
+  return {
+    reviewer,
+    model,
+    verdict: "cannot_assess",
+    confidence: "low",
+    issues: [`${what}: this reviewer gave no verdict on the work.`],
+    reasoning: `${what}, so this entry holds no review. The other four reviewers' votes decide: 3 of the 5 entries must agree for a verdict.`,
+    answered: false,
+    ...(multi ? { issues_dropped: 0 } : {}),
+  };
+}
+
+/** When exactly one reviewer of a five-reviewer tier failed, the votes to sign (the four answers and the missing one's
+ * entry); otherwise null, and the review fails as before. */
+export function fourOfFive(tier: string, models: string[], settled: PromiseSettledResult<ReviewVote>[], multi: boolean): ReviewVote[] | null {
+  if (!FOUR_OF_FIVE_TIERS.includes(tier) || models.length !== 5 || settled.length !== 5) return null;
+  if (settled.filter((r) => r.status === "rejected").length !== 1) return null;
+  return settled.map((r, i) => (r.status === "fulfilled" ? r.value : missingVote(i + 1, models[i], r.reason, multi)));
 }
 
 export const missingReviewKey = (env: JudgeKeys, models: string[]) =>

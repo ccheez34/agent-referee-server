@@ -203,11 +203,11 @@ export function multiPriceBand(tier: MultiTier, panel: PanelRequest | undefined,
   return bandOf(Math.max(0, ...sets.map((set) => new Set(set.filter((m) => isPremiumSeat(m, tier, at))).size)));
 }
 
-/** review-5x3's room for a model that needs more than the starting 12,000 tokens. Claude Fable reasons at medium effort
- * and ran out of room twice at 12,000 on three pieces of about 24,600 characters, so it gets its single-review room
- * (EFFORT_SETTINGS.medium, 16,000). At Fable's list price that adds at most $0.16 to one try, and one try of each of the
- * default five stays under the tier's price. review-5x3-max sets its own room (multi5MaxTokens). */
-export const MULTI5_ROOM: Readonly<Record<string, number>> = { "claude-fable-5-2": EFFORT_SETTINGS.medium.maxTokens };
+/** review-5x3's room for a model that needs more than the starting 12,000 tokens. Claude Fable ran out of room twice at
+ * 12,000 on three pieces of about 24,600 characters, so it gets the high level's room (EFFORT_SETTINGS.high, 24,000),
+ * the most that keeps one try of each of the default five under the tier's price: at list prices about $2.20 at full
+ * rooms against $2.50. review-5x3-max sets its own room (multi5MaxTokens). */
+export const MULTI5_ROOM: Readonly<Record<string, number>> = { "claude-fable-5-2": EFFORT_SETTINGS.high.maxTokens };
 
 /** max_tokens for one model on these routes: the base (12,000, or a review-5x3 room), capped at the model's published
  * limit and at MULTI_DEFAULT_MAX_TOKENS, and lowered further by MULTI_PART_MAX_TOKENS ("model=n,model=n"). The settings

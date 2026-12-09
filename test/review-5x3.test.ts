@@ -136,3 +136,22 @@ routeTest("GET /reviewers lists both, not open, with review-5's five, and max's 
   assert.equal(r.body.tiers["review-5x3-max"].price, "$5.00");
   assert.equal(r.body.tiers["review-5x3-max"].efforts[CARBON], "medium");
 });
+
+routeTest("four of five on review-5x3: one reviewer cut off twice, the review still signs five entries, the missing one with issues_dropped 0", async () => {
+  const e = service({ MULTI_PART_ENABLED: "true" });
+  const seq = [0.9, 0.5, 0.9, 0.5, 0.1, 0.5, 0.9, 0.5, 0.9, 0.5, 0.1, 0.5];
+  const real = Math.random;
+  Math.random = () => (seq.length ? seq.shift()! : 0.9);
+  let r;
+  try {
+    r = await req(e, "/team/review-5x3", WORK, { ...asTeam, "x-test-fake-mix": "cut:0.5" });
+  } finally {
+    Math.random = real;
+  }
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 400));
+  const v = r.body.receipt.payload.votes;
+  assert.equal(v.length, 5);
+  assert.deepEqual(v.map((x: any) => x.answered ?? true), [true, true, false, true, true]);
+  assert.equal(v[2].issues_dropped, 0);
+  assert.equal(r.body.receipt.payload.result.verdict, "pass");
+});

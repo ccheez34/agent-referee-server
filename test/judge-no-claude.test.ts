@@ -686,6 +686,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // tiers.review.effort.not_offered gained claude-sonnet-5-5; nothing else (checked key by key).
   // The team 5x3 timing note (Dec 9) changed one value, tiers.review-5x3.note (a team review on the 5x3 tiers may take up
   // to 600 seconds); nothing else (checked key by key).
+  // Four of five (Dec 9) changed one value, how_votes_combine (a five-reviewer review still counts when one reviewer gives
+  // no answer); nothing else (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).

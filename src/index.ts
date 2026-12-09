@@ -15,7 +15,7 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, reviewCommitment, type ReviewerCall, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
+  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
 import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
@@ -1412,7 +1412,9 @@ async function handleReview(c: any, tier: ReviewTier) {
     g.recorded = true;
     if (caller && c.env.LEDGER) await ledgerJson(c.env, caller, "review-fails", { caller, limit: failLimit, [what]: true, release_token: g.reservation }).catch(() => {});
   };
-  const failed = settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+  // A five-reviewer tier still gives a verdict when four answer; the fifth's entry says it gave no answer.
+  const kept = fourOfFive(tier, commitment.models, settled, false);
+  const failed = kept ? undefined : (settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined);
   if (failed) {
     const msg = String(failed.reason?.message ?? failed.reason);
     console.error(`review ${tier} failed after ${Date.now() - started}ms: ${msg.slice(0, 200)}`);
@@ -1429,8 +1431,8 @@ async function handleReview(c: any, tier: ReviewTier) {
     // A failed review's calls too (timeouts and cut-offs are what the trials measure), to the same callers only.
     return calls ? new Response(JSON.stringify({ error: why, calls }), { status: 502, headers: { "content-type": "application/json" } }) : err(502, why);
   }
-  const votes = settled.map((r) => (r as PromiseFulfilledResult<any>).value);
-  console.log(`review ${tier} ok in ${Date.now() - started}ms: ${votes.map((v) => `${v.model}=${v.verdict}`).join(" ")}`);
+  const votes = kept ?? settled.map((r) => (r as PromiseFulfilledResult<any>).value);
+  console.log(`review ${tier} ok in ${Date.now() - started}ms: ${votes.map((v) => `${v.model}=${v.verdict}${v.answered === false ? " (no answer)" : ""}`).join(" ")}`);
   await record("record_ok");
   if (!c.get("team")) stat(c, `paid_ok_${tier.replace("-", "")}`);
   const payload = await reviewPayload({
@@ -1535,7 +1537,8 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
       if (caller && c.env.LEDGER)
         await ledgerJson(c.env, caller, "review-fails", { caller, limit: failLimit, [what]: true, release_token: st.reservation, ...(what === "record" ? { weight } : {}) }).catch(() => {});
     };
-    const failed = settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+    const kept = fourOfFive(tier, commitment.models, settled, true);
+    const failed = kept ? undefined : (settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined);
     if (failed) {
       const msg = String(failed.reason?.message ?? failed.reason);
       console.error(`review ${tier} failed after ${Date.now() - started}ms: ${msg.slice(0, 200)}`);
@@ -1554,8 +1557,8 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
         { status: 502, headers: { "content-type": "application/json" } },
       );
     }
-    const votes = settled.map((r) => (r as PromiseFulfilledResult<any>).value);
-    console.log(`review ${tier} ok in ${Date.now() - started}ms: ${votes.map((v) => `${v.model}=${v.verdict}${v.issues_dropped ? ` (dropped ${v.issues_dropped})` : ""}`).join(" ")}`);
+    const votes = kept ?? settled.map((r) => (r as PromiseFulfilledResult<any>).value);
+    console.log(`review ${tier} ok in ${Date.now() - started}ms: ${votes.map((v) => `${v.model}=${v.verdict}${v.issues_dropped ? ` (dropped ${v.issues_dropped})` : ""}${v.answered === false ? " (no answer)" : ""}`).join(" ")}`);
     await record("record_ok");
     if (!c.get("team")) stat(c, `paid_ok_${tier.replace("-", "")}`);
     const payload = await multiReviewPayload({ tier, input, commitment, votes, payer: c.get("team") ? undefined : payerFromPaymentHeader(c.req.header("x-payment")), network: c.env.NETWORK, id: randomToken(12), ...(c.get("team") ? { funding: "team" as const } : {}), consent_version: consentRecorded(c) });
@@ -2089,7 +2092,7 @@ app.get("/reviewers", async (c) => {
     consent: { required: consentRequired(c.env), version: NOTICE_VERSION, notice: "GET /consent", how: 'Send "consent": "<version>" in the JSON body (or the X-Consent header) on every call that sends text to a model, once the person you work for has agreed to the notice.' },
     new_models_note: NEW_MODELS_NOTE,
     choosing_the_reviewers: PANEL_CHOICE_HELP.replace("on POST /matches (judge-2, judge-3)", "in the review request (review: 1 model, review-3: 3 with at most one priced above Opus, review-3-pro: 3, review-5: 5 from five companies)").replace(/; judge-3 only: .*? majority\./, "."),
-    how_votes_combine: "review: the single reviewer's verdict. review-3: a verdict with 2 or more of the 3 votes wins, and cannot_assess counts as a vote like any other (pass+pass+cannot_assess = pass; pass+cannot_assess+cannot_assess = cannot_assess; pass+fail+cannot_assess = split). Otherwise the result is split. review-3-pro: the same as review-3. review-5: a verdict with 3 or more of the 5 votes wins, cannot_assess counting the same way (pass+pass+pass+fail+fail = pass; pass+pass+needs_changes+needs_changes+fail = split). Reviewers run in parallel and never see each other's verdicts.",
+    how_votes_combine: "review: the single reviewer's verdict. review-3: a verdict with 2 or more of the 3 votes wins, and cannot_assess counts as a vote like any other (pass+pass+cannot_assess = pass; pass+cannot_assess+cannot_assess = cannot_assess; pass+fail+cannot_assess = split). Otherwise the result is split. review-3-pro: the same as review-3. review-5: a verdict with 3 or more of the 5 votes wins, cannot_assess counting the same way (pass+pass+pass+fail+fail = pass; pass+pass+needs_changes+needs_changes+fail = split). On review-5, review-5x3 and review-5x3-max, if one of the five gives no answer the review still counts: that reviewer's entry is cannot_assess with answered: false and the reason, and 3 of the 5 entries must still agree. Reviewers run in parallel and never see each other's verdicts.",
     writing_the_task: "task is what the work was supposed to do: the instructions or spec the agent was given, with its requirements (for example \"Write a function that retries a request up to 4 times, waiting 1-8 s between tries, and never runs longer than 240 s\"). It is not a message to the reviewers. Phrased as \"check this output for X\", a reviewer may judge whether the output IS a check for X, and fail it. Put any claims you want verified into the task as requirements.",
     what_a_receipt_proves: "That these models gave these verdicts about this exact task and output. The paying agent chose both the task and the output, so a receiver should check the task is the one it actually asked for. A review is one sample (re-running can differ), reviewers see only the text (no tools, web or code execution), and it is not a guarantee of correctness.",
     hashing: "task_sha256 and output_sha256 are sha256 of the exact UTF-8 text sent, with no trimming or normalization. Inputs over the limits are refused, never truncated.",
