@@ -776,8 +776,9 @@ test("opt-in models: agents may name them, but random draws never pick them, and
   } finally {
     globalThis.fetch = realFetch;
   }
-  assert.deepEqual(sent[0].provider, { data_collection: "deny" });
-  assert.equal(sent[1].provider, undefined);
+  // Every OpenRouter call also carries its price cap (judge.ts OPENROUTER_MAX_PRICE).
+  assert.deepEqual(sent[0].provider, { data_collection: "deny", max_price: { prompt: 3, completion: 9 } });
+  assert.deepEqual(sent[1].provider, { max_price: { prompt: 0.15, completion: 0.75 } });
 });
 
 test("a review can use an opt-in model when named, and not when opt-in models are turned off", async () => {

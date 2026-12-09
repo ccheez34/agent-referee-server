@@ -588,6 +588,44 @@ export function parseVote(text: string, seats: string[], criteria: Criterion[] |
  * OpenRouter models (judges and reviewers) get 10,000, since reasoning models spend part of it thinking. */
 export const JUDGE_MAX_TOKENS = 4000;
 /** The answer budget (max_tokens) a model gets: OpenRouter models a fixed 10,000; Claude models `anthropicMaxTokens`. */
+/** The most each OpenRouter model may cost, in US dollars per million tokens (OpenRouter's provider.max_price): 1.5 times
+ * the model maker's own standard price as OpenRouter lists it, so the normal hosts stay open while premium tiers
+ * ("priority", "fast") and dearer hosts are left out. Read from OpenRouter's endpoint listings, Oct 25 to Dec 9, 2026;
+ * the deploy check reads them again and stops if a model has no host under its cap. A model without a row (or with
+ * null) has no cap: the multi-part tiers don't draw it, and a test makes sure every model the service names has one. */
+export const OPENROUTER_MAX_PRICE: Record<string, { prompt: number; completion: number } | null> = {
+  "openai/gpt-6-luna": { prompt: 0.15, completion: 0.75 }, // OpenAI's standard $0.10 / $0.50
+  "openai/gpt-6-sol": { prompt: 3, completion: 15 }, // $2 / $10
+  "openai/gpt-6-astra": { prompt: 15, completion: 75 }, // $10 / $50
+  "google/gemini-4-argon": { prompt: 3, completion: 15 }, // Google AI Studio's standard $2 / $10
+  "google/gemini-3.7-flash": { prompt: 1.125, completion: 5.625 }, // $0.75 / $3.75
+  "google/gemini-3.8-flash": { prompt: 1.125, completion: 5.625 }, // $0.75 / $3.75
+  "google/gemini-4-carbon": { prompt: 6, completion: 30 }, // $4 / $20
+  "google/gemini-4-neon": { prompt: 4.5, completion: 22.5 }, // $3 / $15
+  "google/gemini-4-hydrogen": { prompt: 2.25, completion: 11.25 }, // $1.50 / $7.50
+  "x-ai/grok-4.7": { prompt: 3, completion: 9 }, // xAI's standard $2 / $6
+  "moonshotai/kimi-k3.1-pro": { prompt: 3, completion: 15 }, // Moonshot AI's standard $2 / $10
+  "moonshotai/kimi-k3": { prompt: 4.5, completion: 22.5 }, // Moonshot AI's standard $3 / $15
+  "deepseek/deepseek-v4-pro-0813": { prompt: 1.98, completion: 5.94 }, // DeepSeek's standard $1.32 / $3.96
+  "deepseek/deepseek-v4.1-flash": { prompt: 0.45, completion: 1.8 }, // no DeepSeek host listed; most hosts $0.30 / $1.20
+  "mistralai/mistral-large-4-0": { prompt: 2.04, completion: 6.27 }, // Mistral's standard $1.36 / $4.18
+  "z-ai/glm-5.3": { prompt: 2.1, completion: 6.6 }, // Z.AI's standard $1.40 / $4.40
+  "qwen/qwen3.8-max-0902": { prompt: 3, completion: 9 }, // Alibaba, its only host: $2 / $6
+};
+/** An OpenRouter model's cap, or null when it has none (no row, null, or a value that isn't a positive number). */
+export function openRouterMaxPrice(model: string): { prompt: number; completion: number } | null {
+  const c = OPENROUTER_MAX_PRICE[model];
+  return c && [c.prompt, c.completion].every((v) => typeof v === "number" && Number.isFinite(v) && v > 0) ? c : null;
+}
+/** The provider object an OpenRouter call carries, or nothing when it needs none. */
+export function openRouterProvider(model: string): { provider?: { data_collection?: "deny"; max_price?: { prompt: number; completion: number } } } {
+  const cap = openRouterMaxPrice(model);
+  const provider = { ...(privacyRouting(model) ? { data_collection: "deny" as const } : {}), ...(cap ? { max_price: { prompt: cap.prompt, completion: cap.completion } } : {}) };
+  return Object.keys(provider).length ? { provider } : {};
+}
+/** True for a Claude model (no OpenRouter call) or an OpenRouter model with a cap. */
+export const priceCapChecked = (model: string): boolean => !viaOpenRouter(model) || openRouterMaxPrice(model) !== null;
+
 export const OPENROUTER_MAX_TOKENS = 10000;
 export const answerTokens = (model: string, anthropicMaxTokens = JUDGE_MAX_TOKENS, openRouterMaxTokens = OPENROUTER_MAX_TOKENS) =>
   viaOpenRouter(model) ? openRouterMaxTokens : anthropicMaxTokens;
@@ -624,7 +662,8 @@ export async function callModel(
         // 6,000 wasn't enough for DeepSeek V4 Pro or Mistral Large 4 on a 12,000-character code review (Oct 28).
         max_tokens: openRouterMaxTokens,
         reasoning: { effort: openRouterEffort, exclude: true },
-        ...(privacyRouting(model) ? { provider: { data_collection: "deny" } } : {}),
+        // The host may not keep the request (privacyRouting), and may not charge above the model's cap (OPENROUTER_MAX_PRICE).
+        ...openRouterProvider(model),
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },

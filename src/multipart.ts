@@ -10,7 +10,7 @@
 // "Characters" everywhere means UTF-16 code units, the way JavaScript's .length counts.
 
 import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validateCriteria } from "./logic.ts";
-import { allowedModels, choosePanel, companyOf, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
+import { allowedModels, choosePanel, companyOf, priceCapChecked, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import { CLAUDE_REVIEWER_SETTINGS, EFFORT_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, reviewModels, type ReviewCommitment, type ReviewEffort, type ReviewVote, type ReviewerHow } from "./review.ts";
@@ -64,13 +64,13 @@ export const MULTI_MIN_RETRY_MS = 60_000;
 export const MULTI_MAX_TRIES = 2;
 /** The review slot: the 240 s budget, up to 20 s waiting for a slot, and 10 s of margin. */
 export const MULTI_LEASE_MS = 270_000;
-/** D464 (5.0's ledger; his pick of option 1 in 3.0's chat, relayed in 3.0's 1640, Dec 5): review-5x3 and its max time out
+/** review-5x3 and review-5x3-max used to time out
  * on about 30,000 characters (Gemini 4 Carbon: a 150 s call, then an 85 s retry in what was left of 240 s). On a team-
  * allowance call these two tiers get a longer budget, and each call may use all of it, so a slow reviewer gets one long
- * try instead of two short ones; a second try still starts after a quick failure when MULTI_MIN_RETRY_MS is left. 600 s
- * by his 10:24 Dec 8 in 5.0's chat ("we need you and 3.0 to change it to 600s asap"); the team's MCP must wait longer
- * than the lease below (3.0's half). Paying callers keep MULTI_BUDGET_MS and the paid window (reviewBudget) until
- * async reviews exist; these tiers are team-only today (index.ts multiGuard). */
+ * try instead of two short ones; a second try still starts after a quick failure when MULTI_MIN_RETRY_MS is left. The
+ * budget is 600 seconds since Dec 8, 2026; the team's client must wait longer than the lease below. One long try means
+ * a reviewer that stalls can hold the whole review up to about 595 seconds. Paying callers keep MULTI_BUDGET_MS and the
+ * paid window (reviewBudget) until async reviews exist; these tiers are team-only today (index.ts multiGuard). */
 export const MULTI5_TEAM_BUDGET_MS = 600_000;
 /** That slot: the budget, up to 20 s waiting for a slot (gate.ts GATE_MAX_WAIT_MS), and 10 s of margin. */
 export const MULTI5_TEAM_LEASE_MS = MULTI5_TEAM_BUDGET_MS + 20_000 + 10_000;
@@ -92,14 +92,14 @@ export const MULTI_MAX_TOKENS = 12_000;
  */
 // Checked Oct 28, 2026 (the first five) and Dec 8, 2026 (the rest). Where two listings differ, the lower figure. All are
 // above MULTI_MAX_TOKENS and the max tier's room (EFFORT_SETTINGS), so none lowers either today; recheck if a model changes,
-// and read the maker's own figure before any room rises (6.0's L2, Dec 8).
+// and read the maker's own figure before any room rises.
 export const MODEL_OUTPUT_LIMITS: Record<string, number | null> = {
   "claude-opus-5-5": 128_000, // platform.claude.com model overview: "Max output: 128K tokens" (300K only on the Batch API, beta)
   "claude-sonnet-5-5": 128_000, // same page's comparison table: 128K
   "openai/gpt-6-luna": 128_000, // 128,000 max completion tokens (pi.dev OpenRouter listing; llmreference.com citing OpenAI)
   "google/gemini-4-argon": 65_536, // 65,536 per synchronous request (llmreference.com); another listing says more, so the lower figure
   "google/gemini-3.7-flash": 65_536, // 65,536 output tokens on OpenRouter (llmreference.com)
-  // Read Dec 8, 2026 (5.0, PLAN-v1 of the limits fix): review-5's five, and the team's trial seats.
+  // Read Dec 8, 2026: review-5's five, and the team's trial seats.
   "claude-fable-5-2": 128_000, // maker's own page: platform.claude.com Fable 5.2 overview: "Max output 128K tokens"
   "openai/gpt-6-astra": 128_000, // maker's own page: developers.openai.com GPT-6 Astra: "128,000 max output tokens"; OpenRouter the same
   "openai/gpt-6-sol": 128_000, // maker's own page: developers.openai.com GPT-6 Sol: "128,000 max output tokens"; OpenRouter the same
@@ -256,7 +256,7 @@ export function multiModels(env: MultiEnv & JudgeEnv, who: "review" | "judge" = 
   const light = longReviewRule(env).light_models;
   const exclude = multiExcluded(env);
   const ok = (m: string) => !light.includes(m) && !exclude.includes(m);
-  const checked = outputLimitChecked;
+  const checked = (m: string) => outputLimitChecked(m) && priceCapChecked(m); // a recorded output limit and a price cap
   // For the judge tiers, a pool model needs a checked output limit too: a model added to the judge pool (Mistral) only
   // joins them once its limit is recorded here and their cost check is redone (judge-tier spec v2.1, §8). Until then
   // they treat it as outside their pool. Reviews drop such a model from their draws too, since the limits fix (Dec 8).
@@ -381,6 +381,10 @@ export async function multi5Commitment(tier: Multi5Tier, env: MultiEnv & { REVIE
   const unchecked = models.filter((m) => !outputLimitChecked(m));
   if (unchecked.length)
     throw new MultiClosedError(`${tier} is closed for now: ${unchecked.join(", ")} ${unchecked.length > 1 ? "have" : "has"} no recorded output limit.`);
+  // And a price cap on OpenRouter calls (judge.ts OPENROUTER_MAX_PRICE), checked the same way, before payment.
+  const uncapped = models.filter((m) => !priceCapChecked(m));
+  if (uncapped.length)
+    throw new MultiClosedError(`${tier} is closed for now: ${uncapped.join(", ")} ${uncapped.length > 1 ? "have" : "has"} no price cap.`);
   const base: ReviewCommitment = {
     models,
     temperature: JUDGE_TEMPERATURE,

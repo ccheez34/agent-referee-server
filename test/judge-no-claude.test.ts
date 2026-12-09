@@ -433,7 +433,7 @@ import { judgeRegionBlock, whereFrom } from "../src/regions.ts";
 import { reviewCommitment, DEFAULT_REVIEW_3_MODELS } from "../src/review.ts";
 import { MODEL_OUTPUT_LIMITS } from "../src/multipart.ts";
 
-// Changed Dec 8, 2026 (5.0's limits fix, PLAN-v1; the review-5x3 of Dec 5, finding 2): the reviews drop it too now, so
+// Changed Dec 8, 2026 (the output-limits change): the reviews drop it too now, so
 // no path seats a model without a recorded limit. It was "reviews: as on main" before.
 test("finding 1: a pool model with no recorded output limit is dropped by the multi-part judges and, since the limits fix, the reviews", () => {
   const NEW = "openai/gpt-7-new";
@@ -684,6 +684,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // (it names effort?); nothing else (checked key by key).
   // Sonnet's low and medium taken off the effort option (his 18:57 Dec 3; the Sonnet probe) changed one value,
   // tiers.review.effort.not_offered gained claude-sonnet-5-5; nothing else (checked key by key).
+  // The team 5x3 timing note (Dec 9) changed one value, tiers.review-5x3.note (a team review on the 5x3 tiers may take up
+  // to 600 seconds); nothing else (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).

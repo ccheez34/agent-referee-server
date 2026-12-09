@@ -1,5 +1,5 @@
-// The output-limit gap and D464 (5.0's PLAN-v1 of Dec 7, after the review-5x3 of Dec 5, ba03b2e078405bdda37a2a89,
-// findings 1 to 4): every seated model has a recorded output limit on every path; review-5x3-max's room never above it;
+// Output limits and the team 5x3 timing (Dec 8, 2026): every seated model has a recorded output limit on every path;
+// review-5x3-max's room never above it;
 // team calls on the 5x3 tiers get a 600 s budget, calls that may use all of it, and a slot lease to match.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -105,7 +105,7 @@ test("max's room is its level's room, never above the published limit", async ()
     assert.equal(how.openRouterMaxTokens, 8_000);
     assert.equal(how.openRouterEffort, "high", "the level stays");
   });
-  // The Anthropic side of the same cap (the review-3x3 of Dec 8, 3c75c0b12c94c0d47ad65f23, Luna's 2nd point).
+  // The Anthropic side of the same cap.
   await withLimits({ [FABLE]: 9_000 }, async () => {
     const c = await multi5Commitment("review-5x3-max", {});
     assert.deepEqual(c.efforts?.[FABLE], { level: "high", max_tokens: 9_000 });
@@ -129,9 +129,9 @@ test("a named opt-in model is eligible only with a recorded limit (Sonnet's and 
   });
 });
 
-// ---------- 5. D464's timing ----------
+// ---------- 5. The team 5x3 timing ----------
 test("team calls on the 5x3 tiers: a 600 s budget, calls that may use it all, and a lease of budget + slot wait + 10 s", () => {
-  assert.equal(MULTI5_TEAM_BUDGET_MS, 600_000, "his 10:24 Dec 8");
+  assert.equal(MULTI5_TEAM_BUDGET_MS, 600_000, "the team 5x3 budget");
   assert.equal(MULTI5_TEAM_LEASE_MS, MULTI5_TEAM_BUDGET_MS + GATE_MAX_WAIT_MS + 10_000);
   assert.ok(MULTI5_TEAM_LEASE_MS <= 15 * 60_000, "within the gate's longest lease");
   for (const tier of ["review-5x3", "review-5x3-max"]) assert.deepEqual(multiTiming(tier, true), { budgetMs: 600_000, callTimeoutMs: 600_000, leaseMs: 630_000 });
