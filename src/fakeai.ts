@@ -59,7 +59,18 @@ export async function fakeModelResponse(cfg: FakeAi, model: string, user: string
   // With criteria, a real reviewer scores each one (review.ts parseReview refuses an answer without them): 8 apiece here.
   const crit = /<criteria>\n([\s\S]*?)\n<\/criteria>/.exec(user)?.[1];
   const scores = crit ? Object.fromEntries([...crit.matchAll(/^- (.+) \(weight \d+\)$/gm)].map((m) => [m[1], 8])) : undefined;
-  const text = isReview
+  // The pre-judge's writer (prejudge.ts): a brief restating the question. "WEIGHTED" in the question adds criteria and
+  // "BROKEN-WRITER" makes the answer unusable, so the tests can reach both paths.
+  const question = /^<question>\n([\s\S]*)\n<\/question>$/.exec(user)?.[1];
+  const brief = question === undefined ? "" : question.includes("BROKEN-WRITER") ? "not a JSON answer" : JSON.stringify({
+    task: `Check that the work does exactly this, and nothing less: ${question}`,
+    ...(question.includes("WEIGHTED") ? { criteria: [{ name: "correctness", weight: 3 }, { name: "clarity", weight: 1 }] } : {}),
+    changes: ["Restated the question as one checkable instruction."],
+    please_confirm: [],
+  });
+  const text = question !== undefined
+    ? brief
+    : isReview
     ? JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fake staging answer.", ...(scores ? { scores } : {}) })
     : JSON.stringify({ winner: party, confidence: "high", rule_applied: "Fake staging answer.", reasoning: "Fake staging answer." });
   const cut = kind === "cut";

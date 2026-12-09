@@ -22,6 +22,8 @@ import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudge
 import { acquireSlots, gateStats, gatesOn, poolsOfProvider, quickBusy, resetPools, type SlotLease } from "./gateclient.ts";
 import { classifyPaidResponse, plausiblePayment, priceMicro, reviewBudget, reviewLimitRefusal } from "./paywatch.ts";
 import { fakeAiConfig } from "./fakeai.ts";
+import type { AccountProblem } from "./providers.ts";
+import { PREJUDGE_BUDGET_MS, PREJUDGE_CALL_TIMEOUT_MS, checkPrejudge, chooseWriter, prejudgeConfig, prejudgeHow, prejudgeInfo, prejudgePayload, validatePrejudge, type PrejudgeDraft } from "./prejudge.ts";
 import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
@@ -527,6 +529,16 @@ const paidRoute = async (c: any, next: any) => {
     if ("stage" in o && o.stage === "settle")
       await inBackground(c, recordSettleFailure(c.env, payer, `${c.req.path}: ${o.detail}`, { micro: paymentMicro(c.req.header("x-payment")), strike: o.kind === "payer_problem" }));
     if (o.kind === "facilitator_problem") await inBackground(c, recordEvent(c.env, o.credit ? "credit_problem" : "facilitator_problem", `${o.stage} ${c.req.path}: ${o.detail}`));
+    // The pre-judge's earn-back (handleReview marks it): only once the payment settled. The allowance's reference can
+    // be given back only once, for its own UTC day; the budget keeps the writer's cost.
+    const earnBack = c.get("prejudgeEarnBack");
+    if (o.kind === "settled" && typeof earnBack === "string" && c.env.LEDGER)
+      await inBackground(
+        c,
+        ledgerJson(c.env, undefined, "free-review", { release_token: earnBack, refund_budget: false }).then((back: any) => {
+          if (back?.released) stat(c, "prejudge_earned_back");
+        }),
+      );
   }
   return r;
 };
@@ -537,6 +549,9 @@ const paidRoute = async (c: any, next: any) => {
  * (no slot taken). A paid request takes its reviewer slots BEFORE the payment is verified and keeps them through the
  * review, so a verified payment never meets a full pool. Any refusal here is before payment: nothing is charged.
  */
+/** A preset rewrites the criteria, so the review would no longer judge the brief the pre-judge signed: one or the other. */
+const PREJUDGE_WITH_PRESET = "prejudge and preset can't be sent together: a preset changes the criteria, and the pre-judge's receipt is for its brief exactly as written. Send the brief's task and criteria with prejudge, or the preset without it.";
+
 async function reviewGuard(c: any, next: any) {
   const path = routePath(c);
   const tier: ReviewTier = path === "/review-5" ? "review-5" : path === "/review-3-pro" ? "review-3-pro" : path === "/review-3" ? "review-3" : "review";
@@ -552,11 +567,19 @@ async function reviewGuard(c: any, next: any) {
   // "effort" on the single review, paid or team (review.ts EFFORT_DEFAULTS); refused on every other tier.
   const v = validateReview(body, tier, { effort: tier === "review" });
   if (!v.ok) return err(400, `${v.error} Nothing was charged.`);
+  // A brief from the pre-judge (prejudge.ts): its receipt, signed here, for exactly this task and criteria.
+  // No brief when prejudge is absent or falsy (null, false, 0, ""), as before the pre-judge; anything else is checked.
+  if (body?.prejudge) {
+    if (body.preset !== undefined) return err(400, `${PREJUDGE_WITH_PRESET} Nothing was charged.`);
+    const pj = await checkPrejudge(body.prejudge, v.value, c.env.PUBLIC_KEY, c.env.NETWORK ?? "");
+    if (!pj.ok) return err(400, `${pj.error} Nothing was charged.`);
+    v.value.prejudge = pj.use;
+  }
   let commitment;
   let band: "standard" | "plus" | "medium" | "high";
   try {
     // A team-allowance call may name a new model before they're open to everyone (review.ts, judge.ts newModelsOpen).
-    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { team: !!team, preset: !!v.value.preset });
+    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { team: !!team, preset: !!v.value.preset }, v.value.prejudge ? [v.value.prejudge.writer] : []);
     band = tier === "review" ? effortBand(v.value.effort, usualEffort(commitment.models[0])) : reviewPriceBand(tier, v.value.panel);
   } catch (e: any) {
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);
@@ -1434,6 +1457,10 @@ async function handleReview(c: any, tier: ReviewTier) {
   const votes = kept ?? settled.map((r) => (r as PromiseFulfilledResult<any>).value);
   console.log(`review ${tier} ok in ${Date.now() - started}ms: ${votes.map((v) => `${v.model}=${v.verdict}${v.answered === false ? " (no answer)" : ""}`).join(" ")}`);
   await record("record_ok");
+  // A review paid through the paywall that uses a pre-judge's brief gives the address that asked for the brief its
+  // pre-judge back, once: marked here, given back by paidRoute after the payment settled (never for a payment that
+  // failed to settle, a team review, or while payments are off, when paidRoute doesn't run the paywall).
+  if (!c.get("team") && c.env.PAYMENTS_ENABLED !== "false" && input.prejudge?.allowance_ref) c.set("prejudgeEarnBack", input.prejudge.allowance_ref);
   if (!c.get("team")) stat(c, `paid_ok_${tier.replace("-", "")}`);
   const payload = await reviewPayload({
     tier,
@@ -1897,9 +1924,22 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
     stat(c, `${p}bad_input`);
     return err(400, `${v.error} Your free review wasn't used.`);
   }
+  // No brief when prejudge is absent or falsy (null, false, 0, ""), as before the pre-judge; anything else is checked.
+  if (body?.prejudge) {
+    if (body.preset !== undefined) {
+      stat(c, `${p}bad_input`);
+      return err(400, `${PREJUDGE_WITH_PRESET} Your free review wasn't used.`);
+    }
+    const pj = await checkPrejudge(body.prejudge, v.value, c.env.PUBLIC_KEY, c.env.NETWORK ?? "");
+    if (!pj.ok) {
+      stat(c, `${p}bad_input`);
+      return err(400, `${pj.error} Your free review wasn't used.`);
+    }
+    v.value.prejudge = pj.use;
+  }
   let commitment;
   try {
-    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { preset: !!v.value.preset });
+    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { preset: !!v.value.preset }, v.value.prejudge ? [v.value.prejudge.writer] : []);
     // Free reviews never take a model priced above Opus (that's review-3's plus price, paid only).
     // Checked on the named models themselves, whatever the free tier (found by the review-3 of Nov 28, part B).
     if (namedModels(v.value.panel).some((m) => isStrongerModel(m))) throw new Error("Free reviews don't take models priced above Opus's (GET /reviewers lists them as stronger_models): they're on paid review-3 at its plus price.");
@@ -2027,6 +2067,175 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
 app.post("/free/review", (c) => handleFreeReview(c, "review"));
 app.post("/free/review-3", (c) => handleFreeReview(c, "review-3"));
 
+// ---------- the pre-judge (prejudge.ts): a free brief from the customer's question, before anything is judged ----------
+
+async function handlePrejudge(c: any) {
+  const cfg = prejudgeConfig(c.env);
+  // Model ids, never secrets: a typo here turns the pre-judge off, so the operator's logs say why (fresh read N4).
+  if (cfg.unknownWriters.length) console.error(`prejudge: PREJUDGE_WRITERS names models the service doesn't know, left out: ${cfg.unknownWriters.join(", ")}`);
+  const free = freeReviewConfig(c.env);
+  if (!cfg.enabled || !free.budgetMicro) return err(503, "The pre-judge isn't available right now. You can send a review without a brief.");
+  if (await paidPausedNow(c.env)) return err(503, PAUSED_MSG);
+  if (await reviewsPausedNow(c.env)) return err(503, REVIEWS_PAUSED_MSG);
+  const body = await c.req.json().catch(() => null);
+  const v = validatePrejudge(body);
+  if (!v.ok) {
+    stat(c, "prejudge_bad_input");
+    return err(400, `${v.error} Your pre-judge wasn't used.`);
+  }
+  const w = chooseWriter(cfg.writers, v.value.writer);
+  if (!w.ok) {
+    stat(c, "prejudge_bad_input");
+    return err(400, `${w.error} Your pre-judge wasn't used.`);
+  }
+  const writer = w.writer;
+  if (missingReviewKey(c.env, [writer])) return err(503, "The pre-judge is temporarily unavailable. Your pre-judge wasn't used.");
+  const region = regionCheck(c, [writer], "Your pre-judge wasn't used.", true);
+  if (region) return region;
+  const secret = await screenIntake(c, { question: v.value.question }, "Your pre-judge wasn't used.", body?.allow_secrets === true);
+  if (secret) return secret;
+  const caller = await callerHash(c);
+  if (!caller || !c.env.LEDGER) return err(503, "The pre-judge isn't available from here. You can send a review without a brief.");
+  const b = await quickBusy(c.env, [writer]);
+  if (b) {
+    stat(c, "prejudge_busy");
+    return busy(b.retryAfter, "the pre-judge's writer is at capacity. Your pre-judge wasn't used.");
+  }
+  let q: any;
+  try {
+    q = await ledgerJson(c.env, undefined, "free-review", { caller, tier: "prejudge", cost_micro: cfg.costMicro, budget_micro: free.budgetMicro, per_caller: cfg.perDay }, true);
+  } catch (e: any) {
+    await recordEvent(c.env, "ledger_error", `prejudge: ${String(e?.message ?? e)}`);
+    return err(503, "The pre-judge is temporarily unavailable (its limits can't be checked right now). Your pre-judge wasn't used; try again in a minute.");
+  }
+  if (q.__status === 429) {
+    stat(c, q.reason === "per_caller" ? "prejudge_refused_caller" : "prejudge_refused_budget");
+    return err(
+      429,
+      q.reason === "per_caller"
+        ? `You've used today's free pre-judges (${q.limit} per day from one address). They reset at 00:00 UTC, and a paid review that uses a brief gives one back. You can send a review without a brief.`
+        : "Today's free allowance is used up for everyone (the pre-judge shares the free reviews' budget). It resets at 00:00 UTC. You can send a review without a brief.",
+    );
+  }
+  const token: string = q.token;
+  let released = false;
+  const release = async (refundBudget: boolean) => {
+    if (released) return;
+    released = true;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await ledgerJson(c.env, undefined, "free-review", { release_token: token, refund_budget: refundBudget });
+        return;
+      } catch (e: any) {
+        if (attempt === 2) await recordEvent(c.env, "ledger_error", `prejudge release: ${String(e?.message ?? e)}`);
+      }
+    }
+  };
+  let lease: SlotLease;
+  let called = false; // set once the writer may have been called (and cost money)
+  let settled: PromiseSettledResult<any>;
+  const started = Date.now();
+  // What each try did (runOneReviewer's onCall): an answer (usable or not), a cut-off, a timeout, or a provider error;
+  // and whether the provider said our own account was refused (onAccountProblem).
+  const tries: { outcome: string; status?: number }[] = [];
+  const accountTrouble = new Set<AccountProblem>(); // typed, so "account" below can't drift from providers.ts
+  try {
+    const slots = await acquireSlots(c.env, [writer], { leaseMs: PREJUDGE_BUDGET_MS + 30_000, waitMs: GATE_MAX_WAIT_MS });
+    if (!slots.ok) {
+      await release(true);
+      stat(c, "prejudge_busy");
+      return busy(slots.retryAfter, `${busyWhat(slots.reason)} Your pre-judge wasn't used.`);
+    }
+    lease = slots.lease;
+    try {
+      called = true;
+      const fake = fakeAiConfig(c.env, { mix: c.req.header("x-test-fake-mix"), delay: c.req.header("x-test-fake-delay") });
+      const keys = { ANTHROPIC_API_KEY: c.env.ANTHROPIC_API_KEY, OPENROUTER_API_KEY: c.env.OPENROUTER_API_KEY, fake };
+      [settled] = await Promise.allSettled([
+        runOneReviewer(keys, writer, 1, { task: v.value.question, output: "" }, PREJUDGE_CALL_TIMEOUT_MS, {
+          budgetMs: PREJUDGE_BUDGET_MS,
+          how: prejudgeHow(v.value.question),
+          observe: (o) => lease.observe(0, o),
+          onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)),
+          onAccountProblem: (who, problem) => {
+            accountTrouble.add(problem);
+            void inBackground(c, recordAccountProblem(c.env, who, problem));
+          },
+          // Counts and the model only: the first real-cost figures for any route (ADDENDUM-2, point 6). Never the question.
+          onCall: (call) => {
+            tries.push({ outcome: call.outcome, ...(call.status !== undefined ? { status: call.status } : {}) });
+            console.log(JSON.stringify({ prejudge_call: call }));
+          },
+        }),
+      ]);
+    } finally {
+      await lease.release();
+    }
+  } catch (e: any) {
+    await release(!called);
+    throw e;
+  }
+  if (settled.status === "rejected") {
+    const msg = String(settled.reason?.message ?? settled.reason);
+    // Whose failure was it? The use comes back only for the provider's (or ours), capped per caller below; an answer
+    // the parser refused, a cut-off answer, or a refusal the question can cause counts it (F1, N1).
+    // An error status the question can't cause: busy (429), the provider's own failure (5xx), our account or key
+    // refused (401, a 400 or 403 the provider worded as an account problem), our model id unknown (404). A moderation
+    // 403, a region refusal or another 4xx can follow from the question.
+    const providerError = (x: { outcome: string; status?: number }) =>
+      x.outcome === "error" && x.status !== undefined && (x.status === 429 || x.status >= 500 || x.status === 401 || x.status === 404 || ((x.status === 400 || x.status === 403) && accountTrouble.has("account")));
+    const byQuestion = (x: { outcome: string; status?: number }) => x.outcome === "answered" || x.outcome === "cut_off" || (x.outcome === "error" && !providerError(x));
+    const cause = tries.some((x) => x.outcome === "answered" || x.outcome === "cut_off") ? "answer" : tries.some(byQuestion) ? "refused" : tries.some((x) => x.outcome === "timeout") ? "slow" : "provider";
+    // The budget comes back only when no try got further than an error status: nothing was written, nothing billed.
+    const nothingWritten = tries.length > 0 && tries.every(providerError);
+    let giveBack = lease.capHit();
+    let capped = false;
+    if (!giveBack && (cause === "provider" || cause === "slow")) {
+      // At most PREJUDGE_GIVEBACKS_PER_DAY per caller per UTC day (the ledger's own count for them, costing nothing):
+      // a failure classed wrongly can't become a loop. If it can't be counted, the use counts.
+      const g = await ledgerJson(c.env, undefined, "free-review", { caller, tier: "prejudge-retry", cost_micro: 0, budget_micro: free.budgetMicro, per_caller: cfg.givebacksPerDay }, true).catch(() => null);
+      giveBack = !!g && g.__status !== 429 && typeof g.token === "string";
+      capped = !giveBack;
+    }
+    const kinds = tries.map((x) => (x.status !== undefined ? `${x.outcome} ${x.status}` : x.outcome)).join(", ") || "no call";
+    // Kinds only: the provider's or the parser's words can quote the question (F5).
+    console.error(`prejudge failed after ${Date.now() - started}ms: ${kinds}; the use ${giveBack ? "given back" : "counted"}${capped ? " (today's give-backs used)" : ""}`);
+    if (giveBack) await release(lease.capHit() || nothingWritten);
+    stat(c, giveBack ? "prejudge_failed" : capped ? "prejudge_failed_counted" : "prejudge_unusable");
+    if (lease.capHit()) return busy(600, "the AI provider's account limit was reached; the pre-judge resumes when it's lifted. Your pre-judge wasn't used.");
+    const after = "or send your review without a brief.";
+    if (giveBack)
+      return err(502, `The pre-judge's writer ${cause === "slow" ? "took too long (its AI provider was slow)" : "couldn't be reached (its AI provider failed or was busy)"}. Your pre-judge wasn't used; try again in a minute, ${after}`);
+    if (capped)
+      return err(502, `The pre-judge's writer ${cause === "slow" ? "took too long" : "couldn't be reached"} again, and today's ${cfg.givebacksPerDay} failed pre-judges given back to your address are used, so this one counts. Try again later, ${after}`);
+    if (cause === "refused")
+      return err(502, `The writer's AI provider refused the request (${tries.filter(byQuestion).map((x) => x.status).join(", ")}), which the question can cause (its moderation, for example). This counts as one of today's free pre-judges; change the question, ${after}`);
+    return err(502, `The pre-judge's writer answered, but its brief couldn't be used (${msg.slice(0, 200)}). This counts as one of today's free pre-judges; a shorter or simpler question usually works, ${after}`);
+  }
+  const vote: any = settled.value;
+  const draft: PrejudgeDraft = { task: vote.task, ...(vote.criteria ? { criteria: vote.criteria } : {}), changes: vote.changes, please_confirm: vote.please_confirm };
+  stat(c, "prejudge_ok");
+  console.log(`prejudge ok in ${Date.now() - started}ms: ${writer}`);
+  const payload = await prejudgePayload({ id: randomToken(12), writer, ...(vote.model_reported ? { writerReported: String(vote.model_reported) } : {}), question: v.value.question, draft, network: c.env.NETWORK, allowanceRef: token });
+  const receipt = await signReceipt(payload, c.env.SIGNING_KEY, c.env.PUBLIC_KEY);
+  return c.json({
+    prejudge_id: payload.prejudge_id,
+    brief: { task: draft.task, ...(draft.criteria ? { criteria: draft.criteria } : {}) },
+    changes: draft.changes,
+    please_confirm: draft.please_confirm,
+    saw: "your question only, not the work",
+    writer,
+    ...(vote.model_reported ? { writer_reported: vote.model_reported } : {}),
+    question_sha256: payload.question_sha256,
+    brief_sha256: payload.brief_sha256,
+    receipt,
+    free: { used_today: q.used, per_day: q.limit, left_today: Math.max(0, q.limit - q.used) },
+    next: `Read the brief, the changes and what to confirm. If it says what you meant, send its task and criteria unchanged as your review's task and criteria, with this receipt as prejudge (POST /review, /review-3, /free/review or /free/review-3; the multi-part tiers don't take a brief). The writer, ${writer}, can't sit on that review's panel: if the default panel holds it, name a panel without it, or use "rotate". If the brief isn't what you meant, change your question and ask again, or send your review without a brief.`,
+  });
+}
+
+app.post("/prejudge", handlePrejudge);
+
 // ---------- internal: free reviews sent by the hosted MCP server (ChatGPT) ----------
 // Every ChatGPT request comes from OpenAI's addresses, so the hosted server passes its own anonymous id for the
 // person (ChatGPT's "openai/subject") in x-caller-id, proven by the shared INTERNAL_TOKEN secret. Its reviews use a
@@ -2081,6 +2290,8 @@ app.get("/reviewers", async (c) => {
     how: `POST /review or /review-3${review5Open(c.env) ? " or /review-5" : ""} (x402 paid, one agent) with {task, output, title?, criteria?, panel?, preset?, effort? (POST /review only: tiers.review.effort)}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
     free: freeReviewInfo(c.env),
     presets: await presetsInfo(),
+    // Only once it's switched on, so the page stays as it was until then (judge-no-claude.test.ts R5's snapshot).
+    ...(prejudgeConfig(c.env).enabled && freeReviewConfig(c.env).budgetMicro ? { prejudge: prejudgeInfo(c.env, true) } : {}),
     verdicts: REVIEW_VERDICTS,
     model_pool: modelPool(c.env),
     opt_in_models: optInModels(c.env),

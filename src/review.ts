@@ -14,7 +14,8 @@ import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, 
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
 import { PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
-import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
+import type { PrejudgeUse } from "./prejudge.ts";
+import { PanelShortError, allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
 export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3", "review-3-pro", "review-5"];
@@ -187,6 +188,9 @@ export async function reviewCommitment(
   /** team: a team-allowance call (the owner's own sessions), which may name a new model before they're open.
    * preset: the review uses a preset, so its prompt is the preset format (REVIEW_PRESET_FORMAT_VERSION). */
   caller: { team?: boolean; preset?: boolean } = {},
+  /** Models that may not sit on this panel: a pre-judge's writer, for the review of the brief it wrote. A request
+   * naming one, or a default panel holding one, is refused before payment; "rotate" draws without them. */
+  exclude: string[] = [],
 ): Promise<ReviewCommitment> {
   const rule = longReviewRule(env);
   const long = inputChars > rule.max_chars_for_light_models;
@@ -206,7 +210,15 @@ export async function reviewCommitment(
   // name review-5's five (Fable is in no other list). Every other tier draws from model_pool only, as before.
   // review-3-pro (his 17:19 Nov 28) works the same way with its own three: Fable, Astra, Carbon.
   const r5 = tier === "review-5" || tier === "review-3-pro" ? reviewModels(tier, env as any) : [];
-  const drawPool = tier === "review-5" || tier === "review-3-pro" ? [...new Set([...pool, ...r5, ...optInModels(env)])].filter((m) => !(long && light(m))) : pool;
+  let drawPool = tier === "review-5" || tier === "review-3-pro" ? [...new Set([...pool, ...r5, ...optInModels(env)])].filter((m) => !(long && light(m))) : pool;
+  const withWriter = drawPool; // the pool before the writer is left out, to tell whether leaving it out is why a draw fails
+  if (exclude.length) {
+    drawPool = drawPool.filter((m) => !exclude.includes(m));
+    const named = panel === "rotate" || panel === undefined ? reviewModels(tier, env as any) : (Array.isArray(panel) ? (panel as any[]).flat() : Object.values((panel as any).picks ?? {})).map(String);
+    const writer = [...new Set(named.filter((m) => exclude.includes(m)))];
+    if (writer.length && panel !== "rotate")
+      throw new Error(`${writer.join(", ")} wrote this brief (the pre-judge), so it can't review it: name a panel without ${writer.length > 1 ? "them" : "it"}, or send the review without prejudge.`);
+  }
   // On review and review-3, review-5's own models that no other list holds (Claude Fable) may be named by a team-allowance
   // call only (his 22:41: "need more fable carbon n neon on review3"), until the price look prices them for everyone:
   // Fable's list price is twice Opus's, which review-3's public price doesn't cover.
@@ -225,7 +237,20 @@ export async function reviewCommitment(
     if (held.length) throw new Error(`${held.join(", ")} isn't offered on review-3 for now: in testing it ran out of answer room before giving a verdict. The other models priced above Opus's (GET /reviewers, stronger_models) are.`);
   }
   // Throws a readable Error if the request names a model outside the pool.
-  const picked = panel ? choosePanel(panel, REVIEW_SIZE[tier], drawPool, rand, allowed) : undefined;
+  let picked;
+  try {
+    picked = panel ? choosePanel(panel, REVIEW_SIZE[tier], drawPool, rand, allowed) : undefined;
+  } catch (e: any) {
+    // Only when leaving the writer out is why the pool is short (the same draw from the pool with the writer would
+    // seat the panel); any other refusal stands as it is (paid check round 3, review 23ff27fb0cbb38731e786327).
+    if (!exclude.length || !(e instanceof PanelShortError)) throw e;
+    try {
+      choosePanel(panel!, REVIEW_SIZE[tier], withWriter, rand, allowed);
+    } catch {
+      throw e;
+    }
+    throw new Error(`${String(e?.message ?? e)} (The brief's writer, ${exclude.join(", ")}, is left out of this panel: name reviewers without it, or send the review without prejudge.)`);
+  }
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
   // gets the same answer. They're off for the public until NEW_MODELS_ENABLED; a team-allowance call may name one.
   // On review-5, its own five are its default by his decision (Astra and Carbon are new models), so naming one is taken as
@@ -280,7 +305,7 @@ export function reviewModels(tier: ReviewTier, env: PanelEnv & { REVIEW_MODEL?: 
   return (env.REVIEW_3_MODELS || DEFAULT_REVIEW_3_MODELS).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3);
 }
 
-export type ReviewInput = { task: string; output: string; title?: string; criteria?: Criterion[]; panel?: PanelRequest; preset?: AppliedPreset; effort?: ReviewEffort };
+export type ReviewInput = { task: string; output: string; title?: string; criteria?: Criterion[]; panel?: PanelRequest; preset?: AppliedPreset; effort?: ReviewEffort; prejudge?: PrejudgeUse };
 
 // ---------- the team's effort test (his yes to EFFORT-PLAN-v1, 97b4105022f6, Dec 2 09:06) ----------
 // Every model through OpenRouter normally runs at reasoning effort "low" with 10,000 tokens of room (judge.ts callModel);
@@ -437,6 +462,11 @@ export type ReviewerHow = {
   anthropicEffort?: "low" | "medium" | "high";
   /** OpenRouter models: reasoning.effort for this call (review-5x3-max); also lengthens the call's limit to that level's. */
   openRouterEffort?: "low" | "medium" | "high";
+  /** What the logs and cut-off records call this call ("review" when not set). */
+  where?: CutOff["where"];
+  /** Logs say what kind of failure it was (a status, a timeout, an unusable answer), never the provider's or the
+   * parser's words, which can quote the prompt (the pre-judge's question never reaches the logs). */
+  quiet?: boolean;
 };
 
 /** One provider call, for the operator's live tests (cost and speed per model). Never signed into a receipt. */
@@ -536,6 +566,7 @@ export async function runOneReviewer(
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? sleepMs;
   const deadline = now() + (opts.budgetMs ?? REVIEWER_BUDGET_MS);
+  const label = how?.where ?? "review";
   let lastErr = "unknown error";
   let hangsOrBadAnswers = 0;
   for (let tryNumber = 1; tryNumber <= maxTries; tryNumber++) {
@@ -553,14 +584,14 @@ export async function runOneReviewer(
       if (e instanceof PriceCapMissingError) {
         call({ outcome: "error" });
         lastErr = e.message;
-        console.error(`review ${model} reviewer ${reviewer}: ${lastErr}`);
+        console.error(`${label} ${model} reviewer ${reviewer}: ${lastErr}`);
         break;
       }
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       call({ outcome: timedOut ? "timeout" : "network" });
       observe({ kind: timedOut ? "timeout" : "network" });
       lastErr = timedOut ? `reviewer timed out after ${Math.round(callTimeoutMs / 1000)}s` : `reviewer request failed: ${String(e?.message ?? e).slice(0, 150)}`;
-      console.error(`review ${model} reviewer ${reviewer}: ${lastErr}`);
+      console.error(`${label} ${model} reviewer ${reviewer}: ${how?.quiet ? (timedOut ? "timed out" : "request failed") : lastErr}`);
       if (timedOut && ++hangsOrBadAnswers >= 2) break; // a provider that hangs twice won't answer a third time in time
       if (!timedOut && !(await waitBeforeRetry(tryNumber, null))) break;
       continue;
@@ -578,7 +609,7 @@ export async function runOneReviewer(
       call({ outcome: "error", status: res.status });
       observe({ kind, status: res.status, rate: rateInfo(res.headers) });
       lastErr = `reviewer API returned ${res.status}${detail ? `: ${detail}` : ""}${priceCapNote(model, res.status)}`;
-      console.error(`review ${model} reviewer ${reviewer} (try ${tryNumber}): ${lastErr}`);
+      console.error(`${label} ${model} reviewer ${reviewer} (try ${tryNumber}): ${how?.quiet ? `API returned ${res.status}` : lastErr}`);
       // A spend cap or credit problem is account-wide and lasts: stop now, don't retry into it.
       if (kind === "cap") throw new ProviderCapError(model, res.status, detail || raw.slice(0, 160));
       if (res.status >= 400 && res.status < 500 && res.status !== 429) break; // won't fix itself on a retry
@@ -603,7 +634,7 @@ export async function runOneReviewer(
         v = parse(answerText(model, data));
       } catch (pe: any) {
         if (cutOff)
-          opts.onCutOff?.({ where: "review", model, max_tokens: answerTokens(model, anthropicMaxTokens, openRouterMaxTokens), prompt_chars: system.length + user.length, try_number: tryNumber });
+          opts.onCutOff?.({ where: label, model, max_tokens: answerTokens(model, anthropicMaxTokens, openRouterMaxTokens), prompt_chars: system.length + user.length, try_number: tryNumber });
         throw new Error(cutOff ? "reviewer ran out of tokens before finishing its answer" : pe?.message ?? "reviewer returned unusable output");
       }
       const vote: ReviewVote = { reviewer, model, ...v };
@@ -613,7 +644,7 @@ export async function runOneReviewer(
       return vote;
     } catch (e: any) {
       lastErr = e?.message ?? "reviewer returned unusable output";
-      console.error(`review ${model} reviewer ${reviewer} (try ${tryNumber}): ${lastErr}`);
+      console.error(`${label} ${model} reviewer ${reviewer} (try ${tryNumber}): ${how?.quiet ? "unusable or cut-off answer" : lastErr}`);
       if (++hangsOrBadAnswers >= 2) break;
     }
   }
@@ -711,6 +742,8 @@ export async function reviewPayload(opts: {
     output_sha256: await sha256Hex(opts.input.output),
     criteria: opts.input.criteria,
     ...(opts.input.preset ? { preset: await presetRecord(opts.input.preset) } : {}),
+    // The brief came from the pre-judge: what was asked (question_sha256) and what was judged (brief_sha256), and its writer.
+    ...(opts.input.prejudge ? { brief: { source: "prejudge", prejudge_id: opts.input.prejudge.prejudge_id, question_sha256: opts.input.prejudge.question_sha256, brief_sha256: opts.input.prejudge.brief_sha256, writer: opts.input.prejudge.writer, note: "The pre-judge's brief: this service signed the question's and the brief's SHA-256 and named the writer. It doesn't check that the brief is faithful to the question." } } : {}),
     reviewers: opts.commitment,
     votes: opts.votes,
     result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
