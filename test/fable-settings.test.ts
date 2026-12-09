@@ -118,5 +118,5 @@ routeTest("public review-3 refuses Fable before payment (nothing charged); the t
   assert.equal(pro.status, 200, "review-3-pro (team-only) keeps Fable, for the measurement");
   const r = await req(service(), "/reviewers");
   assert.deepEqual(r.body.stronger_models, [ASTRA]);
-  assert.match(r.body.timeouts, /Claude Fable, a slower thinking model: 200 seconds/);
+  assert.match(r.body.timeouts, /Claude Fable, GPT-6 Astra.*one call of 235 seconds/);
 });
