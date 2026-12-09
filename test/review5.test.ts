@@ -193,3 +193,51 @@ routeTest("a team call whose reviewers fail gets the calls with the 502 (the tri
   assert.equal(pub.status, 502);
   assert.equal(pub.body.calls, undefined);
 });
+
+routeTest("four of five on the route: one reviewer gives no usable answer, the review still signs five entries and decides by 3 of 5", async () => {
+  const e = service();
+  // Each fake call draws a pick, then a delay; the five first calls draw in reviewer order. Reviewer 4 is cut off on
+  // both of its tries; the others answer.
+  const seq = [0.9, 0.5, 0.9, 0.5, 0.9, 0.5, 0.1, 0.5, 0.9, 0.5, 0.1, 0.5];
+  const real = Math.random;
+  Math.random = () => (seq.length ? seq.shift()! : 0.9);
+  let t;
+  try {
+    t = await req(e, "/team/review-5", WORK, { ...asTeam, "x-test-fake-mix": "cut:0.5" });
+  } finally {
+    Math.random = real;
+  }
+  assert.equal(t.status, 200, JSON.stringify(t.body).slice(0, 400));
+  const p = t.body.receipt.payload;
+  assert.equal(p.votes.length, 5);
+  assert.deepEqual(p.votes.map((v: any) => v.answered ?? true), [true, true, true, false, true]);
+  assert.equal(p.votes[3].verdict, "cannot_assess");
+  assert.match(p.votes[3].issues[0], /^Didn't give a usable answer: this reviewer gave no verdict on the work\.$/);
+  assert.deepEqual(p.result.tally, { pass: 4, needs_changes: 0, fail: 0, cannot_assess: 1 });
+  assert.equal(p.result.verdict, "pass");
+  // review-3 keeps failing whole when a reviewer fails
+  Math.random = () => 0.1;
+  try {
+    assert.equal((await req(service(), "/team/review-3", WORK, { ...asTeam, "x-test-fake-mix": "cut:0.5" })).status, 502);
+  } finally {
+    Math.random = real;
+  }
+});
+
+routeTest("two missing on review-5: the whole review fails (502), nothing is signed and nothing is charged", async () => {
+  const e = service();
+  // Reviewers 2 and 4 are cut off on every try; the others answer.
+  const seq = [0.9, 0.5, 0.1, 0.5, 0.9, 0.5, 0.1, 0.5, 0.9, 0.5];
+  const real = Math.random;
+  Math.random = () => (seq.length ? seq.shift()! : 0.1);
+  let t;
+  try {
+    t = await req(e, "/team/review-5", WORK, { ...asTeam, "x-test-fake-mix": "cut:0.5" });
+  } finally {
+    Math.random = real;
+  }
+  assert.equal(t.status, 502, JSON.stringify(t.body).slice(0, 400));
+  assert.match(t.body.error, /Nothing was charged/);
+  assert.equal(t.body.receipt, undefined);
+  assert.equal((await req(e, "/team/allowance", undefined, asTeam)).body.team.member_spent_today, "$0.00");
+});

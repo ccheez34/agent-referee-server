@@ -14,7 +14,7 @@ import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, 
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
 import { PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
-import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
+import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
 export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3", "review-3-pro", "review-5"];
@@ -378,6 +378,7 @@ export type ReviewVote = {
   scores?: Record<string, number>; // criterion -> 0..10 (only with criteria)
   total?: number; // weighted total, computed by the service
   issues_dropped?: number; // multi-part tiers only, always present there: usable issues left out by the issue cap
+  answered?: false; // only on the entry for a five-reviewer tier's reviewer that gave no answer (fourOfFive)
 };
 
 export function parseReview(text: string, criteria?: Criterion[]): Omit<ReviewVote, "reviewer" | "model"> {
@@ -460,6 +461,23 @@ export const REVIEWER_CALL_TIMEOUT_MS = 100_000;
 
 /** All tries for one reviewer stay inside this, so a review always finishes or fails inside the 300-second payment authorization. */
 export const REVIEWER_BUDGET_MS = 240_000;
+/** The longest one call can be on the single tiers: the whole budget less a 5-second margin, so one long try fits. */
+export const REVIEWER_LONG_CALL_MS = REVIEWER_BUDGET_MS - 5_000;
+/** The reviewers that reason slowly get that whole long call on the single tiers. On Dec 9 Grok 4.7 (6 of 6 calls), Qwen
+ * 3.8 Max (2 of 2) and Mistral Large 4 ran past 100 seconds on pieces of about 7,000 characters on review-5, and a
+ * review then failed whole. The trade: a reviewer that hangs gets one long try instead of two short ones. The
+ * multi-part tiers set their own limits. */
+export const REVIEWER_CALL_LIMIT_MS: Readonly<Record<string, number>> = Object.fromEntries(
+  ["claude-fable-5-2", "openai/gpt-6-astra", "google/gemini-4-carbon", "x-ai/grok-4.7", "qwen/qwen3.8-max-0902", "moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3", "mistralai/mistral-large-4-0", "deepseek/deepseek-v4-pro-0813"].map((m) => [m, REVIEWER_LONG_CALL_MS]),
+);
+/** A reviewer's call limit before the budget caps it: the tier's, raised for a model that needs longer (Fable's settings,
+ * REVIEWER_CALL_LIMIT_MS; not on the multi-part tiers) and for the effort test's level. */
+export function reviewerCallLimitMs(model: string, tierMs: number, multi: boolean, effortMs?: number): number {
+  let ms = tierMs;
+  if (!multi) ms = Math.max(ms, CLAUDE_REVIEWER_SETTINGS[model]?.callTimeoutMs ?? 0, REVIEWER_CALL_LIMIT_MS[model] ?? 0);
+  if (effortMs) ms = Math.max(ms, effortMs);
+  return ms;
+}
 /** Tries for a busy or failing provider (429, 5xx, network error). A hang (timeout) or an unusable answer gets 2 tries at most. */
 export const REVIEWER_MAX_TRIES = 4;
 /** Answer budget for Claude reviewers. A careful review (up to 10 issues of 300 characters, plus reasoning) can pass
@@ -511,8 +529,7 @@ export async function runOneReviewer(
   const anthropicMaxTokens = how?.anthropicMaxTokens ?? effortSet?.maxTokens ?? tuned?.maxTokens ?? REVIEWER_MAX_TOKENS;
   const openRouterMaxTokens = how?.openRouterMaxTokens ?? effortSet?.maxTokens;
   const anthropicEffort = how?.anthropicEffort ?? effort ?? tuned?.effort;
-  if (tuned) timeoutMs = Math.max(timeoutMs, tuned.callTimeoutMs);
-  if (effortSet) timeoutMs = Math.max(timeoutMs, effortSet.callTimeoutMs);
+  timeoutMs = reviewerCallLimitMs(model, timeoutMs, !!how, effortSet?.callTimeoutMs);
   const maxTries = how?.maxTries ?? REVIEWER_MAX_TRIES;
   const minTryMs = how?.minTryMs ?? REVIEWER_MIN_TRY_MS;
   const parse = how?.parse ?? ((text: string) => parseReview(text, input.criteria));
@@ -533,6 +550,12 @@ export async function runOneReviewer(
     try {
       res = await callModel(keys, model, system, user, AbortSignal.timeout(callTimeoutMs), anthropicMaxTokens, openRouterMaxTokens, anthropicEffort, effort);
     } catch (e: any) {
+      if (e instanceof PriceCapMissingError) {
+        call({ outcome: "error" });
+        lastErr = e.message;
+        console.error(`review ${model} reviewer ${reviewer}: ${lastErr}`);
+        break;
+      }
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       call({ outcome: timedOut ? "timeout" : "network" });
       observe({ kind: timedOut ? "timeout" : "network" });
@@ -554,7 +577,7 @@ export async function runOneReviewer(
       if (problem) opts.onAccountProblem?.(accountOf(model), problem);
       call({ outcome: "error", status: res.status });
       observe({ kind, status: res.status, rate: rateInfo(res.headers) });
-      lastErr = `reviewer API returned ${res.status}${detail ? `: ${detail}` : ""}`;
+      lastErr = `reviewer API returned ${res.status}${detail ? `: ${detail}` : ""}${priceCapNote(model, res.status)}`;
       console.error(`review ${model} reviewer ${reviewer} (try ${tryNumber}): ${lastErr}`);
       // A spend cap or credit problem is account-wide and lasts: stop now, don't retry into it.
       if (kind === "cap") throw new ProviderCapError(model, res.status, detail || raw.slice(0, 160));
@@ -614,6 +637,39 @@ export function decideReview(rule: ReviewDecisionRule, verdicts: ReviewVerdict[]
   if (rule === "single") return { verdict: verdicts[0], tally };
   const top = REVIEW_VERDICTS.find((v) => tally[v] > verdicts.length / 2);
   return { verdict: top ?? "split", tally };
+}
+
+/** The five-reviewer tiers still give a verdict when four of the five answer. */
+export const FOUR_OF_FIVE_TIERS: readonly string[] = ["review-5", "review-5x3", "review-5x3-max"];
+
+/** The entry a five-reviewer receipt holds for the one reviewer that gave no answer: no verdict on the work
+ * (cannot_assess), the reason in plain words, and answered: false. Keeping one entry per committed reviewer means the
+ * receipt checks out with today's clients, and the majority rule is unchanged: 3 of the 5 entries must agree.
+ * "Ran out of time" only when the service itself cut the call at its limit (runOneReviewer's own wording); anything
+ * else, a provider's own timeout or an error whose text happens to say "budget" included, is "Didn't give a usable
+ * answer", which is true of every missing reviewer. */
+export const SERVICE_TIMEOUT = /\breviewer timed out after \d+s\b/;
+export function missingVote(reviewer: number, model: string, reason: unknown, multi: boolean): ReviewVote {
+  const msg = String((reason as any)?.message ?? reason);
+  const what = SERVICE_TIMEOUT.test(msg) ? "Ran out of time" : "Didn't give a usable answer";
+  return {
+    reviewer,
+    model,
+    verdict: "cannot_assess",
+    confidence: "low",
+    issues: [`${what}: this reviewer gave no verdict on the work.`],
+    reasoning: `${what}, so this entry holds no review. The other four reviewers' votes decide: 3 of the 5 entries must agree for a verdict.`,
+    answered: false,
+    ...(multi ? { issues_dropped: 0 } : {}),
+  };
+}
+
+/** When exactly one reviewer of a five-reviewer tier failed, the votes to sign (the four answers and the missing one's
+ * entry); otherwise null, and the review fails as before. */
+export function fourOfFive(tier: string, models: string[], settled: PromiseSettledResult<ReviewVote>[], multi: boolean): ReviewVote[] | null {
+  if (!FOUR_OF_FIVE_TIERS.includes(tier) || models.length !== 5 || settled.length !== 5) return null;
+  if (settled.filter((r) => r.status === "rejected").length !== 1) return null;
+  return settled.map((r, i) => (r.status === "fulfilled" ? r.value : missingVote(i + 1, models[i], r.reason, multi)));
 }
 
 export const missingReviewKey = (env: JudgeKeys, models: string[]) =>

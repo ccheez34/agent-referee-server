@@ -136,3 +136,61 @@ routeTest("GET /reviewers lists both, not open, with review-5's five, and max's 
   assert.equal(r.body.tiers["review-5x3-max"].price, "$5.00");
   assert.equal(r.body.tiers["review-5x3-max"].efforts[CARBON], "medium");
 });
+
+routeTest("four of five on review-5x3: one reviewer cut off twice, the review still signs five entries, the missing one with issues_dropped 0", async () => {
+  const e = service({ MULTI_PART_ENABLED: "true" });
+  const seq = [0.9, 0.5, 0.9, 0.5, 0.1, 0.5, 0.9, 0.5, 0.9, 0.5, 0.1, 0.5];
+  const real = Math.random;
+  Math.random = () => (seq.length ? seq.shift()! : 0.9);
+  let r;
+  try {
+    r = await req(e, "/team/review-5x3", WORK, { ...asTeam, "x-test-fake-mix": "cut:0.5" });
+  } finally {
+    Math.random = real;
+  }
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 400));
+  const v = r.body.receipt.payload.votes;
+  assert.equal(v.length, 5);
+  assert.deepEqual(v.map((x: any) => x.answered ?? true), [true, true, false, true, true]);
+  assert.equal(v[2].issues_dropped, 0);
+  assert.equal(r.body.receipt.payload.result.verdict, "pass");
+});
+
+// Each fake call draws a pick, then a delay; the five first calls draw in reviewer order. A pick under 0.5 is cut off.
+async function withPicks<T>(seq: number[], after: number, run: () => Promise<T>): Promise<T> {
+  const real = Math.random;
+  Math.random = () => (seq.length ? seq.shift()! : after);
+  try {
+    return await run();
+  } finally {
+    Math.random = real;
+  }
+}
+
+routeTest("four of five on review-5x3-max too: one reviewer cut off twice, five entries signed, $5.00", async () => {
+  const e = service({ MULTI_PART_ENABLED: "true" });
+  const r = await withPicks([0.9, 0.5, 0.9, 0.5, 0.9, 0.5, 0.9, 0.5, 0.1, 0.5, 0.1, 0.5], 0.9, () =>
+    req(e, "/team/review-5x3-max", WORK, { ...asTeam, "x-test-fake-mix": "cut:0.5" }),
+  );
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 400));
+  const v = r.body.receipt.payload.votes;
+  assert.equal(v.length, 5);
+  assert.deepEqual(v.map((x: any) => x.answered ?? true), [true, true, true, true, false]);
+  assert.equal(v[4].verdict, "cannot_assess");
+  assert.equal(v[4].issues_dropped, 0);
+  assert.match(v[4].issues[0], /^Didn't give a usable answer: /);
+  assert.equal(r.body.receipt.payload.result.verdict, "pass");
+  assert.equal(await spent(e), "$5.00");
+});
+
+routeTest("two missing on review-5x3: the whole review fails (502) and nothing is charged", async () => {
+  const e = service({ MULTI_PART_ENABLED: "true" });
+  // Reviewers 2 and 4 are cut off on every try; the others answer.
+  const r = await withPicks([0.9, 0.5, 0.1, 0.5, 0.9, 0.5, 0.1, 0.5, 0.9, 0.5], 0.1, () =>
+    req(e, "/team/review-5x3", WORK, { ...asTeam, "x-test-fake-mix": "cut:0.5" }),
+  );
+  assert.equal(r.status, 502, JSON.stringify(r.body).slice(0, 400));
+  assert.match(r.body.error, /Nothing was charged/);
+  assert.equal(r.body.receipt, undefined);
+  assert.equal(await spent(e), "$0.00");
+});

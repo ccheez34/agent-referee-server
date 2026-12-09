@@ -49,7 +49,7 @@ test("Fable's reviewer call: effort medium, 16,000 tokens, up to 200 s; other Cl
   }
 });
 
-test("Fable's 200-second limit: a call that would take 150 s isn't cut at 100 s", async () => {
+test("Fable's long call (235 s): a call that would take 150 s isn't cut at 100 s", async () => {
   const orig = globalThis.fetch;
   let t = 0;
   globalThis.fetch = (async () => {
@@ -62,8 +62,8 @@ test("Fable's 200-second limit: a call that would take 150 s isn't cut at 100 s"
   try {
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, FABLE, 1, WORK, undefined, { sleep: async () => {}, now: () => t });
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, WORK, undefined, { sleep: async () => {}, now: () => t });
-    // Fable's call gets 200 s (inside the 240 s budget); Opus's keeps 100 s
-    assert.deepEqual(limits, [200_000, 100_000]);
+    // Fable's call gets 235 s (the 240 s budget less 5 s); Opus's keeps 100 s
+    assert.deepEqual(limits, [235_000, 100_000]);
   } finally {
     globalThis.fetch = orig;
     (AbortSignal as any).timeout = origTimeout;
@@ -118,5 +118,5 @@ routeTest("public review-3 refuses Fable before payment (nothing charged); the t
   assert.equal(pro.status, 200, "review-3-pro (team-only) keeps Fable, for the measurement");
   const r = await req(service(), "/reviewers");
   assert.deepEqual(r.body.stronger_models, [ASTRA]);
-  assert.match(r.body.timeouts, /Claude Fable, a slower thinking model: 200 seconds/);
+  assert.match(r.body.timeouts, /Claude Fable, GPT-6 Astra.*one call of 235 seconds/);
 });
