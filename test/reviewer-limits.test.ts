@@ -3,9 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MULTI5_ROOM, MULTI_MAX_TOKENS, multiMaxTokens, multiReviewerHow, multi5MaxTokens } from "../src/multipart.ts";
-import { EFFORT_SETTINGS, REVIEWER_BUDGET_MS, REVIEWER_CALL_LIMIT_MS, REVIEWER_LONG_CALL_MS, REVIEWER_CALL_TIMEOUT_MS, reviewerCallLimitMs } from "../src/review.ts";
+import { EFFORT_SETTINGS, REVIEWER_BUDGET_MS, REVIEWER_CALL_LIMIT_MS, REVIEWER_LONG_CALL_MS, REVIEWER_CALL_TIMEOUT_MS, reviewerCallLimitMs, runOneReviewer } from "../src/review.ts";
 
-const FABLE = "claude-fable-5-2", GROK = "x-ai/grok-4.7", QWEN = "qwen/qwen3.8-max-0902", LUNA = "openai/gpt-6-luna", ASTRA = "openai/gpt-6-astra";
+const FABLE = "claude-fable-5-2", LUNA = "openai/gpt-6-luna", ASTRA = "openai/gpt-6-astra";
 const input = { task: "Check that the three parts fit together and do what the task says.", pieces: [{ text: "a" }, { text: "b" }, { text: "c" }] } as any;
 
 test("review-5x3 gives Claude Fable the high level's room; the others and the other tiers keep theirs", () => {
@@ -24,15 +24,39 @@ test("the settings still only lower a room, on review-5x3 too", () => {
   assert.equal(multiMaxTokens(FABLE), MULTI_MAX_TOKENS, "the default base is unchanged");
 });
 
+// The nine reviewers named in GET /reviewers' timeouts line, every one of them (a review found the first version checked 7).
+const SLOW = ["claude-fable-5-2", "openai/gpt-6-astra", "google/gemini-4-carbon", "x-ai/grok-4.7", "qwen/qwen3.8-max-0902", "moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3", "mistralai/mistral-large-4-0", "deepseek/deepseek-v4-pro-0813"];
+
 test("the slow reviewers get one long call (235 s) on the single tiers; the multi-part tiers and other models keep theirs", () => {
   assert.equal(REVIEWER_LONG_CALL_MS, 235_000);
-  for (const m of [GROK, QWEN, FABLE, ASTRA, "mistralai/mistral-large-4-0", "moonshotai/kimi-k3.1-pro", "google/gemini-4-carbon"]) {
+  assert.deepEqual(Object.keys(REVIEWER_CALL_LIMIT_MS).sort(), [...SLOW].sort(), "exactly the nine slow reviewers");
+  for (const m of SLOW) {
     assert.equal(reviewerCallLimitMs(m, REVIEWER_CALL_TIMEOUT_MS, false), 235_000, m);
     assert.equal(reviewerCallLimitMs(m, 120_000, true), 120_000, `${m} on a multi-part tier`);
   }
   assert.equal(reviewerCallLimitMs(LUNA, REVIEWER_CALL_TIMEOUT_MS, false), REVIEWER_CALL_TIMEOUT_MS);
-    assert.equal(reviewerCallLimitMs(LUNA, REVIEWER_CALL_TIMEOUT_MS, false, EFFORT_SETTINGS.high.callTimeoutMs), 200_000, "the effort test's level, as before");
+  assert.equal(reviewerCallLimitMs(LUNA, REVIEWER_CALL_TIMEOUT_MS, false, EFFORT_SETTINGS.high.callTimeoutMs), 200_000, "the effort test's level, as before");
   for (const ms of Object.values(REVIEWER_CALL_LIMIT_MS)) assert.ok(ms < REVIEWER_BUDGET_MS, "one long try fits the budget");
+});
+
+test("a slow reviewer's long call is still cut to the time left", async () => {
+  const orig = globalThis.fetch;
+  let t = 0;
+  globalThis.fetch = (async () => {
+    t += 1_000;
+    return new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fine." }) }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as any;
+  const origTimeout = AbortSignal.timeout;
+  const limits: number[] = [];
+  (AbortSignal as any).timeout = (ms: number) => (limits.push(ms), origTimeout.call(AbortSignal, ms));
+  try {
+    const work = { task: "Write a function that adds two integers and returns the sum.", output: "function add(a, b) { return a + b; }" };
+    await runOneReviewer({ ANTHROPIC_API_KEY: "a" } as any, FABLE, 1, work as any, undefined, { budgetMs: 120_000, sleep: async () => {}, now: () => t });
+    assert.deepEqual(limits, [120_000], "235 s asked, 120 s left: the call gets 120 s");
+  } finally {
+    globalThis.fetch = orig;
+    (AbortSignal as any).timeout = origTimeout;
+  }
 });
 
 // ---------- four of five: a five-reviewer tier still counts when one reviewer gives no answer ----------
@@ -61,6 +85,18 @@ test("four of five: not for other tiers, nor for two missing; the multi-part ent
   assert.equal(fourOfFive("review-5", FIVE, FIVE.map((_, i) => ok(vote(i, "pass"))), false), null, "all five answered: nothing to fill");
   for (const tier of ["review-5x3", "review-5x3-max"]) assert.equal(fourOfFive(tier, FIVE, one, true)![3].issues_dropped, 0, tier);
   assert.match(missingVote(2, FIVE[1], new Error("reviewer ran out of tokens before finishing its answer"), false).issues[0], /^Didn't give a usable answer/);
+});
+
+test("four of five: \"Ran out of time\" only for the service's own timeout, never for a provider's text", () => {
+  const label = (m: string) => missingVote(4, FIVE[3], new Error(m), false).issues[0];
+  assert.match(label("x-ai/grok-4.7: reviewer timed out after 235s"), /^Ran out of time:/);
+  // A provider's words are never taken for the service's own timeout, even when they mention time or a budget.
+  for (const m of [
+    "claude-fable-5-2: reviewer API returned 400: max_tokens must be greater than thinking.budget_tokens",
+    "x-ai/grok-4.7: reviewer API returned 504: deadline exceeded",
+    "qwen/qwen3.8-max-0902: reviewer request failed: The operation timed out at the provider",
+    "x-ai/grok-4.7: reviewer API returned 429: no time left in this minute's quota",
+  ]) assert.match(label(m), /^Didn't give a usable answer:/, m);
 });
 
 test("four of five: the signed payload counts the missing entry in the tally, and 3 of 5 decide", async () => {

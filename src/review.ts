@@ -644,10 +644,14 @@ export const FOUR_OF_FIVE_TIERS: readonly string[] = ["review-5", "review-5x3", 
 
 /** The entry a five-reviewer receipt holds for the one reviewer that gave no answer: no verdict on the work
  * (cannot_assess), the reason in plain words, and answered: false. Keeping one entry per committed reviewer means the
- * receipt checks out with today's clients, and the majority rule is unchanged: 3 of the 5 entries must agree. */
+ * receipt checks out with today's clients, and the majority rule is unchanged: 3 of the 5 entries must agree.
+ * "Ran out of time" only when the service itself cut the call at its limit (runOneReviewer's own wording); anything
+ * else, a provider's own timeout or an error whose text happens to say "budget" included, is "Didn't give a usable
+ * answer", which is true of every missing reviewer. */
+export const SERVICE_TIMEOUT = /\breviewer timed out after \d+s\b/;
 export function missingVote(reviewer: number, model: string, reason: unknown, multi: boolean): ReviewVote {
   const msg = String((reason as any)?.message ?? reason);
-  const what = /timed out|time left|budget/i.test(msg) ? "Ran out of time" : "Didn't give a usable answer";
+  const what = SERVICE_TIMEOUT.test(msg) ? "Ran out of time" : "Didn't give a usable answer";
   return {
     reviewer,
     model,

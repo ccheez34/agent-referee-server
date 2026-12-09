@@ -223,3 +223,21 @@ routeTest("four of five on the route: one reviewer gives no usable answer, the r
     Math.random = real;
   }
 });
+
+routeTest("two missing on review-5: the whole review fails (502), nothing is signed and nothing is charged", async () => {
+  const e = service();
+  // Reviewers 2 and 4 are cut off on every try; the others answer.
+  const seq = [0.9, 0.5, 0.1, 0.5, 0.9, 0.5, 0.1, 0.5, 0.9, 0.5];
+  const real = Math.random;
+  Math.random = () => (seq.length ? seq.shift()! : 0.1);
+  let t;
+  try {
+    t = await req(e, "/team/review-5", WORK, { ...asTeam, "x-test-fake-mix": "cut:0.5" });
+  } finally {
+    Math.random = real;
+  }
+  assert.equal(t.status, 502, JSON.stringify(t.body).slice(0, 400));
+  assert.match(t.body.error, /Nothing was charged/);
+  assert.equal(t.body.receipt, undefined);
+  assert.equal((await req(e, "/team/allowance", undefined, asTeam)).body.team.member_spent_today, "$0.00");
+});
