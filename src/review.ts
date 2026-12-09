@@ -14,7 +14,7 @@ import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, 
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
 import { PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
-import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
+import { allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
 export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3", "review-3-pro", "review-5"];
@@ -533,6 +533,12 @@ export async function runOneReviewer(
     try {
       res = await callModel(keys, model, system, user, AbortSignal.timeout(callTimeoutMs), anthropicMaxTokens, openRouterMaxTokens, anthropicEffort, effort);
     } catch (e: any) {
+      if (e instanceof PriceCapMissingError) {
+        call({ outcome: "error" });
+        lastErr = e.message;
+        console.error(`review ${model} reviewer ${reviewer}: ${lastErr}`);
+        break;
+      }
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       call({ outcome: timedOut ? "timeout" : "network" });
       observe({ kind: timedOut ? "timeout" : "network" });
@@ -554,7 +560,7 @@ export async function runOneReviewer(
       if (problem) opts.onAccountProblem?.(accountOf(model), problem);
       call({ outcome: "error", status: res.status });
       observe({ kind, status: res.status, rate: rateInfo(res.headers) });
-      lastErr = `reviewer API returned ${res.status}${detail ? `: ${detail}` : ""}`;
+      lastErr = `reviewer API returned ${res.status}${detail ? `: ${detail}` : ""}${priceCapNote(model, res.status)}`;
       console.error(`review ${model} reviewer ${reviewer} (try ${tryNumber}): ${lastErr}`);
       // A spend cap or credit problem is account-wide and lasts: stop now, don't retry into it.
       if (kind === "cap") throw new ProviderCapError(model, res.status, detail || raw.slice(0, 160));

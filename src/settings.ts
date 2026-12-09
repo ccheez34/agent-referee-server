@@ -6,7 +6,7 @@
 // model. That last rule is what keeps a new model from judging, or being drawn, before its trials: adding one to
 // JUDGE_MODEL_POOL or a panel's list stops the service, rather than quietly making it a judge.
 
-import { DEFAULT_MODEL_POOL, companyOf, modelPool, newModels, optInModels, panelModels, tierModels, trialedJudges, type JudgeEnv } from "./judge.ts";
+import { DEFAULT_MODEL_POOL, companyOf, modelPool, newModels, optInModels, panelModels, priceCapChecked, tierModels, trialedJudges, type JudgeEnv } from "./judge.ts";
 import { reviewModels } from "./review.ts";
 import { hasPriceRows } from "./prices.ts";
 
@@ -27,6 +27,19 @@ export function defaultModelsBySetting(env: SettingsEnv): Record<string, string[
     PANEL_3_MODELS: panelModels(env, "judge-3"),
     JUDGE_MODEL_POOL: split(env.JUDGE_MODEL_POOL || env.MODEL_POOL || DEFAULT_MODEL_POOL),
   };
+}
+
+/**
+ * Every model a setting names, as set or at the code's default, that would be called through OpenRouter with no price cap
+ * (judge.ts OPENROUTER_MAX_PRICE). Like the new models' problems, each stops the service with its entry named, so a
+ * model added in the settings alone can't run without a cap on any tier.
+ */
+export function priceCapProblems(env: SettingsEnv): string[] {
+  const lists: Record<string, string[]> = { ...defaultModelsBySetting(env), OPT_IN_MODELS: optInModels(env), NEW_MODELS: newModels(env), TRIALED_JUDGES: trialedJudges(env) };
+  const out: string[] = [];
+  for (const [key, models] of Object.entries(lists))
+    for (const m of new Set(models)) if (!priceCapChecked(m)) out.push(`${key} gives ${m}, which goes through OpenRouter with no price cap (src/judge.ts, OPENROUTER_MAX_PRICE). Add its cap there, or take ${m} out of ${key}.`);
+  return out;
 }
 
 /** What the service won't start with, each line naming its entry. Empty when the settings are fine. */

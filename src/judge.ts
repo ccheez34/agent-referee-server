@@ -587,7 +587,6 @@ export function parseVote(text: string, seats: string[], criteria: Criterion[] |
 /** Answer budget for Claude judges (was 1000). A cut-off answer can't be used, and unused tokens cost nothing.
  * OpenRouter models (judges and reviewers) get 10,000, since reasoning models spend part of it thinking. */
 export const JUDGE_MAX_TOKENS = 4000;
-/** The answer budget (max_tokens) a model gets: OpenRouter models a fixed 10,000; Claude models `anthropicMaxTokens`. */
 /** The most each OpenRouter model may cost, in US dollars per million tokens (OpenRouter's provider.max_price): 1.5 times
  * the model maker's own standard price as OpenRouter lists it, so the normal hosts stay open while premium tiers
  * ("priority", "fast") and dearer hosts are left out. Read from OpenRouter's endpoint listings, Oct 25 to Dec 9, 2026;
@@ -625,7 +624,23 @@ export function openRouterProvider(model: string): { provider?: { data_collectio
 }
 /** True for a Claude model (no OpenRouter call) or an OpenRouter model with a cap. */
 export const priceCapChecked = (model: string): boolean => !viaOpenRouter(model) || openRouterMaxPrice(model) !== null;
+/** callModel's refusal of an OpenRouter model with no cap: nothing is sent, and the call isn't tried again. A model the
+ * settings name without a cap stops the service before this (settings.ts priceCapProblems); this is the last guard. */
+export class PriceCapMissingError extends Error {
+  constructor(model: string) {
+    super(`${model} has no price cap set, so the service doesn't call it`);
+    this.name = "PriceCapMissingError";
+  }
+}
+/** What a failed call adds about the cap. OpenRouter answers 404 when no host fits a request's routing rules (its own
+ * messages for tool use, allowed providers and data policy say so), and a host priced above the cap doesn't fit, so on a
+ * 404 the error names the cap: a price rise then isn't read as an outage. The cap's own 404 hasn't been seen yet. */
+export function priceCapNote(model: string, status: number): string {
+  const cap = status === 404 && viaOpenRouter(model) ? openRouterMaxPrice(model) : null;
+  return cap ? ` (calls to this model carry a price cap of $${cap.prompt} in and $${cap.completion} out per million tokens; a host priced above it isn't used)` : "";
+}
 
+/** The answer budget (max_tokens) a model gets: OpenRouter models a fixed 10,000; Claude models `anthropicMaxTokens`. */
 export const OPENROUTER_MAX_TOKENS = 10000;
 export const answerTokens = (model: string, anthropicMaxTokens = JUDGE_MAX_TOKENS, openRouterMaxTokens = OPENROUTER_MAX_TOKENS) =>
   viaOpenRouter(model) ? openRouterMaxTokens : anthropicMaxTokens;
@@ -647,6 +662,8 @@ export async function callModel(
 ): Promise<Response> {
   if (keys.fake) return fakeModelResponse(keys.fake, model, user, signal);
   if (viaOpenRouter(model)) {
+    // Every OpenRouter call carries a cap: a model without one isn't called at all.
+    if (!openRouterMaxPrice(model)) throw new PriceCapMissingError(model);
     return fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       signal,
@@ -751,6 +768,12 @@ export async function runOneJudge(opts: {
       // Each call has its own time limit, so two tries plus a short wait end inside the match's judging limit.
       res = await callModel(keys, opts.model, system, user, AbortSignal.timeout(callTimeoutMs), how ? maxTokens : JUDGE_MAX_TOKENS, how ? maxTokens : OPENROUTER_MAX_TOKENS);
     } catch (e: any) {
+      if (e instanceof PriceCapMissingError) {
+        report({ outcome: "error" });
+        lastErr = e.message;
+        console.error(`judge ${opts.model} panelist ${opts.panelist}: ${lastErr}`);
+        break;
+      }
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       observe({ kind: timedOut ? "timeout" : "network" });
       report({ outcome: timedOut ? "timeout" : "network" });
@@ -771,7 +794,7 @@ export async function runOneJudge(opts: {
       if (problem) opts.onAccountProblem?.(accountOf(opts.model), problem);
       observe({ kind, status: res.status, rate: rateInfo(res.headers) });
       report({ outcome: "error", status: res.status });
-      lastErr = `judge API returned ${res.status}${detail ? `: ${detail}` : ""}`;
+      lastErr = `judge API returned ${res.status}${detail ? `: ${detail}` : ""}${priceCapNote(opts.model, res.status)}`;
       console.error(`judge ${opts.model} panelist ${opts.panelist}: ${lastErr}`);
       if (kind === "cap") throw new ProviderCapError(opts.model, res.status, detail || raw.slice(0, 160)); // account-wide; a retry can't help
       if (res.status >= 400 && res.status < 500 && res.status !== 429) break; // won't fix itself on a retry

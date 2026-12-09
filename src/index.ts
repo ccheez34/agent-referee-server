@@ -7,7 +7,7 @@ import { KEY_RE, MEDIATOR, MAX_SERIES_GAMES, doublePrice, idForKey, isJudgeTier,
 import { MatchRoom } from "./match.ts";
 import { Ledger, ledgerShardName, shardLimit } from "./ledger.ts";
 import { SCOPE_NOTE, landingHtml, llmsTxt, wantsHtml } from "./landing.ts";
-import { newModelsProblems } from "./settings.ts";
+import { newModelsProblems, priceCapProblems } from "./settings.ts";
 import { JUDGE_ADVISORY, JUDGE_HUMAN_REVIEW, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
 import type { Env } from "./types.ts";
 import { payaiToken } from "./payai.ts";
@@ -81,14 +81,14 @@ app.use("*", async (c, next) => {
   }
 });
 
-// The settings' new models, checked before anything is served (PLAN revision 4 of the panels' new models, 2.0's point
-// 3): a bad entry stops the service, with the entry named. /health still answers and names it, so a deploy's live check
-// shows why.
+// The settings, checked before anything is served (settings.ts): a new model where it may not be, or a model with no
+// price cap. A bad entry stops the service, with the entry named. /health still answers and names it, so a deploy's
+// live check shows why.
 const settingsChecked = new WeakMap<object, string[]>();
 /** The settings' problems for this env, worked out once (an isolate serves every request with the same env object). */
 function settingsProblemsOf(env: Env): string[] {
   let p = settingsChecked.get(env);
-  if (!p) settingsChecked.set(env, (p = newModelsProblems(env)));
+  if (!p) settingsChecked.set(env, (p = [...newModelsProblems(env), ...priceCapProblems(env)]));
   return p;
 }
 app.use("*", async (c, next) => {

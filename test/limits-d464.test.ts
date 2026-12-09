@@ -9,6 +9,7 @@ import { Gate, GATE_MAX_WAIT_MS } from "../src/gate.ts";
 import { Ledger } from "../src/ledger.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
 import { EFFORT_SETTINGS, DEFAULT_REVIEW_5_MODELS, runOneReviewer } from "../src/review.ts";
+import { OPENROUTER_MAX_PRICE } from "../src/judge.ts";
 import {
   MODEL_OUTPUT_LIMITS, MULTI_PART_TEAM_TRIAL_MODELS, MULTI_BUDGET_MS, MULTI_CALL_TIMEOUT_MS, MULTI_LEASE_MS, MULTI_CALL_MARGIN_MS,
   MULTI5_TEAM_BUDGET_MS, MULTI5_TEAM_LEASE_MS, MultiClosedError, multi5Commitment, multi5MaxTokens, multiModels, multiReviewerHow,
@@ -241,10 +242,17 @@ routeTest("team review-5x3 and its max ask the gate for the 630 s lease; team re
 });
 
 routeTest("a five with an unrecorded model is refused 503 before anything is charged", async () => {
-  const { e } = service({ REVIEW_5_MODELS: `${FABLE},${ASTRA},${CARBON},${GROK},no/such-model` });
-  const r = await req(e, "/team/review-5x3", WORK, asTeam);
-  assert.equal(r.status, 503, JSON.stringify(r.body).slice(0, 300));
-  assert.match(r.body.error, /no\/such-model has no recorded output limit.*Nothing was charged/);
-  const a = await req(e, "/team/allowance", undefined, asTeam);
-  assert.equal(a.body.team.member_spent_today, "$0.00");
+  // The model gets a price cap here, so the settings check (which stops the service for a model with none) lets the
+  // request reach the five's own check of output limits.
+  OPENROUTER_MAX_PRICE["no/such-model"] = { prompt: 1, completion: 2 };
+  try {
+    const { e } = service({ REVIEW_5_MODELS: `${FABLE},${ASTRA},${CARBON},${GROK},no/such-model` });
+    const r = await req(e, "/team/review-5x3", WORK, asTeam);
+    assert.equal(r.status, 503, JSON.stringify(r.body).slice(0, 300));
+    assert.match(r.body.error, /no\/such-model has no recorded output limit.*Nothing was charged/);
+    const a = await req(e, "/team/allowance", undefined, asTeam);
+    assert.equal(a.body.team.member_spent_today, "$0.00");
+  } finally {
+    delete OPENROUTER_MAX_PRICE["no/such-model"];
+  }
 });
