@@ -203,10 +203,17 @@ export function multiPriceBand(tier: MultiTier, panel: PanelRequest | undefined,
   return bandOf(Math.max(0, ...sets.map((set) => new Set(set.filter((m) => isPremiumSeat(m, tier, at))).size)));
 }
 
-/** max_tokens for one model on these routes: 12,000, capped at the model's published limit and at
- * MULTI_DEFAULT_MAX_TOKENS, and lowered further by MULTI_PART_MAX_TOKENS ("model=n,model=n"). Never raised. */
-export function multiMaxTokens(model: string, env: { MULTI_PART_MAX_TOKENS?: string } = {}): number {
-  let n = Math.min(MULTI_MAX_TOKENS, MULTI_DEFAULT_MAX_TOKENS[model] ?? MULTI_MAX_TOKENS);
+/** review-5x3's room for a model that needs more than the starting 12,000 tokens. Claude Fable reasons at medium effort
+ * and ran out of room twice at 12,000 on three pieces of about 24,600 characters, so it gets its single-review room
+ * (EFFORT_SETTINGS.medium, 16,000). At Fable's list price that adds at most $0.16 to one try, and one try of each of the
+ * default five stays under the tier's price. review-5x3-max sets its own room (multi5MaxTokens). */
+export const MULTI5_ROOM: Readonly<Record<string, number>> = { "claude-fable-5-2": EFFORT_SETTINGS.medium.maxTokens };
+
+/** max_tokens for one model on these routes: the base (12,000, or a review-5x3 room), capped at the model's published
+ * limit and at MULTI_DEFAULT_MAX_TOKENS, and lowered further by MULTI_PART_MAX_TOKENS ("model=n,model=n"). The settings
+ * never raise it. */
+export function multiMaxTokens(model: string, env: { MULTI_PART_MAX_TOKENS?: string } = {}, base: number = MULTI_MAX_TOKENS): number {
+  let n = Math.min(base, MULTI_DEFAULT_MAX_TOKENS[model] ?? base);
   const published = MODEL_OUTPUT_LIMITS[model];
   if (typeof published === "number" && published > 0) n = Math.min(n, published);
   for (const part of String(env.MULTI_PART_MAX_TOKENS ?? "").split(",")) {
@@ -260,6 +267,9 @@ export function multiModels(env: MultiEnv & JudgeEnv, who: "review" | "judge" = 
   // For the judge tiers, a pool model needs a checked output limit too: a model added to the judge pool (Mistral) only
   // joins them once its limit is recorded here and their cost check is redone (judge-tier spec v2.1, §8). Until then
   // they treat it as outside their pool. Reviews drop such a model from their draws too, since the limits fix (Dec 8).
+  // So for the judge tiers, a company whose pool models all lack a limit or a cap counts as outside the pool, not as
+  // missing: the tiers close only if fewer than three companies are left. (A model with no cap can't reach the pool of a
+  // running service anyway: the settings check stops the service first.)
   const pool = who === "judge" ? judgePool(env).filter(checked) : modelPool(env);
   const allowed = who === "judge" ? judgeAllowed(env) : allowedModels(env);
   const drawable = pool.filter((m) => ok(m) && checked(m));
@@ -605,7 +615,7 @@ export function buildMultiMessage(task: string, pieces: Piece[], token: string, 
 export function multiReviewerHow(model: string, input: MultiInput, token: string, env: MultiEnv = {}, tier?: string): ReviewerHow {
   // review-5x3-max: the model's highest offered level, with that level's answer room and call limit.
   const max = tier === "review-5x3-max" ? multi5MaxEffort(model) : undefined;
-  const tokens = max ? multi5MaxTokens(model) : multiMaxTokens(model, env);
+  const tokens = max ? multi5MaxTokens(model) : multiMaxTokens(model, env, tier === "review-5x3" ? (MULTI5_ROOM[model] ?? MULTI_MAX_TOKENS) : MULTI_MAX_TOKENS);
   const cap = MULTI_MAX_ISSUES[input.pieces.length];
   return {
     system: input.preset ? MULTI_SYSTEM_PRESET : MULTI_SYSTEM,

@@ -460,6 +460,18 @@ export const REVIEWER_CALL_TIMEOUT_MS = 100_000;
 
 /** All tries for one reviewer stay inside this, so a review always finishes or fails inside the 300-second payment authorization. */
 export const REVIEWER_BUDGET_MS = 240_000;
+/** A longer call limit for OpenRouter reviewers that reason slowly. On Dec 9, Grok 4.7 (6 of 6 calls) and Qwen 3.8 Max
+ * (2 of 2) ran past 100 seconds on pieces of about 7,000 characters on review-5. 200 seconds, like Claude Fable's, fits
+ * one long try inside REVIEWER_BUDGET_MS. The multi-part tiers set their own limits. */
+export const REVIEWER_CALL_LIMIT_MS: Readonly<Record<string, number>> = { "x-ai/grok-4.7": 200_000, "qwen/qwen3.8-max-0902": 200_000 };
+/** A reviewer's call limit before the budget caps it: the tier's, raised for a model that needs longer (Fable's settings,
+ * REVIEWER_CALL_LIMIT_MS; not on the multi-part tiers) and for the effort test's level. */
+export function reviewerCallLimitMs(model: string, tierMs: number, multi: boolean, effortMs?: number): number {
+  let ms = tierMs;
+  if (!multi) ms = Math.max(ms, CLAUDE_REVIEWER_SETTINGS[model]?.callTimeoutMs ?? 0, REVIEWER_CALL_LIMIT_MS[model] ?? 0);
+  if (effortMs) ms = Math.max(ms, effortMs);
+  return ms;
+}
 /** Tries for a busy or failing provider (429, 5xx, network error). A hang (timeout) or an unusable answer gets 2 tries at most. */
 export const REVIEWER_MAX_TRIES = 4;
 /** Answer budget for Claude reviewers. A careful review (up to 10 issues of 300 characters, plus reasoning) can pass
@@ -511,8 +523,7 @@ export async function runOneReviewer(
   const anthropicMaxTokens = how?.anthropicMaxTokens ?? effortSet?.maxTokens ?? tuned?.maxTokens ?? REVIEWER_MAX_TOKENS;
   const openRouterMaxTokens = how?.openRouterMaxTokens ?? effortSet?.maxTokens;
   const anthropicEffort = how?.anthropicEffort ?? effort ?? tuned?.effort;
-  if (tuned) timeoutMs = Math.max(timeoutMs, tuned.callTimeoutMs);
-  if (effortSet) timeoutMs = Math.max(timeoutMs, effortSet.callTimeoutMs);
+  timeoutMs = reviewerCallLimitMs(model, timeoutMs, !!how, effortSet?.callTimeoutMs);
   const maxTries = how?.maxTries ?? REVIEWER_MAX_TRIES;
   const minTryMs = how?.minTryMs ?? REVIEWER_MIN_TRY_MS;
   const parse = how?.parse ?? ((text: string) => parseReview(text, input.criteria));

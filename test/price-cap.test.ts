@@ -184,6 +184,7 @@ routeTest("an uncapped model in a setting stops the service on every route, with
   }
   const h = await (await app.fetch(new Request("https://x/health"), bad, ctx)).json();
   assert.equal(h.checks.settings, "problem");
+  assert.ok(h.settings_problems.some((x: string) => x.startsWith(`NEW_MODELS gives ${UNCAPPED}`)), JSON.stringify(h.settings_problems));
   // The control: the same settings without the uncapped model serve.
   assert.equal((await app.fetch(new Request("https://x/reviewers"), { ...bad, NEW_MODELS: CARBON }, ctx)).status, 200);
 });
