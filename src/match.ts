@@ -21,6 +21,7 @@ import {
   MAX_SERIES_GAMES,
   type Criterion,
   isMultiJudgeTier,
+  type MultiJudgeTier,
 } from "./logic.ts";
 import {
   MULTI_JUDGE_LEASE_MS,
@@ -35,6 +36,7 @@ import {
 } from "./multijudge.ts";
 import { MultiClosedError } from "./multipart.ts";
 import {
+  type PanelRequest,
   judgeCommitment,
   tierCommitment,
   missingJudgeKey,
@@ -176,6 +178,58 @@ const AUTO_RETRY_MS = [30_000, 60_000, 120_000, 300_000, 600_000];
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body, null, 2), { status, headers: { "content-type": "application/json" } });
 const bad = (status: number, error: string, extra: Record<string, unknown> = {}) => json(status, { error, ...extra });
+
+/** A judge tier's panel commitment, drawn as a match draws it when it's created (before anyone pays): a multi-part
+ * tier by the review tiers' panel rules; a named panel from the judges' pool; else the tier's default panel. Shared by
+ * the match room and the team's judging route, so the two can't draw differently. A refusal carries its status: 400
+ * for the request's to fix, 503 for the service's (closed for now, or a missing key). */
+export async function judgePanelFor(
+  env: any,
+  tier: JudgeTierName,
+  panel: PanelRequest | undefined,
+): Promise<{ ok: true; judge: JudgeCommitment } | { ok: false; status: 400 | 503; error: string }> {
+  if (isMultiJudgeTier(tier)) {
+    // Multi-part judge tiers: the review tiers' panel rules (eligible models, three companies), drawn now.
+    let judge: JudgeCommitment;
+    try {
+      judge = await multiJudgeCommitment(tier as MultiJudgeTier, env, panel);
+    } catch (e: any) {
+      return { ok: false, status: e instanceof MultiClosedError ? 503 : 400, error: String(e?.message ?? e) };
+    }
+    if (missingJudgeKey(env, judge.panel!.map((p) => p.model))) return { ok: false, status: 503, error: "This judge tier is temporarily unavailable." };
+    return { ok: true, judge };
+  }
+  const t = tier as "judge" | "judge-2" | "judge-3";
+  if (panel) {
+    // Panels the agents choose draw from the judge pool (judge.ts). Naming a Claude model while Claude judges are
+    // off is the agents' to fix (400); a pool that can't seat the panel is the service's (503, "closed for now").
+    if (!claudeJudgesOn(env) && namedModels(panel).some(isClaudeModel)) return { ok: false, status: 400, error: CLAUDE_JUDGES_OFF };
+    let picked;
+    try {
+      picked = choosePanel(panel, PANEL_SIZE[t], judgePool(env), undefined, judgeAllowed(env));
+    } catch (e: any) {
+      if (e instanceof PanelShortError) return { ok: false, status: 503, error: `${t} is closed for now: ${e.message}` };
+      return { ok: false, status: 400, error: String(e?.message ?? e) };
+    }
+    // A trialed new model judges only while its price is at or under the dearest model of the judges' pool (every
+    // model the request names is checked, not only a drawn set).
+    for (const m of new Set(namedModels(panel))) {
+      const why = newModelPriceProblem(env, m, t, Date.now(), judgePool(env));
+      if (why) return { ok: false, status: 400, error: why };
+    }
+    if (missingJudgeKey(env, picked.models)) return { ok: false, status: 503, error: "This judge tier is temporarily unavailable." };
+    return { ok: true, judge: { ...(await tierCommitment(t, picked.models)), panel_selection: picked.selection } };
+  }
+  // The default panel: closed (503, before anyone pays) while it would seat a Claude model with the switch off,
+  // or fewer companies than seats (judge-tier spec v2.1, §3 rule 2).
+  let models: string[];
+  try {
+    models = defaultJudgeModels(env, t);
+  } catch (e: any) {
+    return { ok: false, status: e instanceof JudgeClosedError ? 503 : 400, error: String(e?.message ?? e) };
+  }
+  return { ok: true, judge: await tierCommitment(t, models) };
+}
 
 export class MatchRoom {
   state: DOState;
@@ -397,47 +451,10 @@ export class MatchRoom {
     const now = this.now();
     // Panel tiers: the agreed models (fixed, rotating, or one of several sets) are drawn now, before anyone pays.
     let judge: JudgeCommitment | undefined;
-    if (isMultiJudgeTier(input.tier)) {
-      // Multi-part judge tiers: the review tiers' panel rules (eligible models, three companies), drawn now.
-      try {
-        judge = await multiJudgeCommitment(input.tier, this.env, input.panel);
-      } catch (e: any) {
-        return bad(e instanceof MultiClosedError ? 503 : 400, String(e?.message ?? e));
-      }
-      if (missingJudgeKey(this.env, judge.panel!.map((p) => p.model))) return bad(503, "This judge tier is temporarily unavailable.");
-    } else if (isJudgeTier(input.tier)) {
-      const tier = input.tier as "judge" | "judge-2" | "judge-3";
-      if (input.panel) {
-        // Panels the agents choose draw from the judge pool (judge.ts). Naming a Claude model while Claude judges are
-        // off is the agents' to fix (400); a pool that can't seat the panel is the service's (503, "closed for now").
-        if (!claudeJudgesOn(this.env) && namedModels(input.panel).some(isClaudeModel)) return bad(400, CLAUDE_JUDGES_OFF);
-        let picked;
-        try {
-          picked = choosePanel(input.panel, PANEL_SIZE[tier], judgePool(this.env), undefined, judgeAllowed(this.env));
-        } catch (e: any) {
-          if (e instanceof PanelShortError) return bad(503, `${tier} is closed for now: ${e.message}`);
-          return bad(400, String(e?.message ?? e));
-        }
-        // A trialed new model judges only while its price is at or under the dearest model of the judges' pool (every
-        // model the request names is checked, not only a drawn set).
-        for (const m of new Set(namedModels(input.panel))) {
-          const why = newModelPriceProblem(this.env, m, tier, Date.now(), judgePool(this.env));
-          if (why) return bad(400, why);
-        }
-        const missing = missingJudgeKey(this.env, picked.models);
-        if (missing) return bad(503, "This judge tier is temporarily unavailable.");
-        judge = { ...(await tierCommitment(tier, picked.models)), panel_selection: picked.selection };
-      } else {
-        // The default panel: closed (503, before anyone pays) while it would seat a Claude model with the switch off,
-        // or fewer companies than seats (judge-tier spec v2.1, §3 rule 2).
-        let models: string[];
-        try {
-          models = defaultJudgeModels(this.env, tier);
-        } catch (e: any) {
-          return bad(e instanceof JudgeClosedError ? 503 : 400, String(e?.message ?? e));
-        }
-        judge = await tierCommitment(tier, models);
-      }
+    if (isJudgeTier(input.tier)) {
+      const drawn = await judgePanelFor(this.env, input.tier as JudgeTierName, input.panel);
+      if (!drawn.ok) return bad(drawn.status, drawn.error);
+      judge = drawn.judge;
     }
     this.m = {
       id: body.id,
