@@ -408,8 +408,9 @@ export type JudgeEnv = PanelEnv & { CLAUDE_JUDGES_ENABLED?: string; JUDGE_MODEL_
 /** Claude models may judge only when the operator sets CLAUDE_JUDGES_ENABLED to exactly "true" (after the lawyer). */
 export const claudeJudgesOn = (env: { CLAUDE_JUDGES_ENABLED?: string }) => env.CLAUDE_JUDGES_ENABLED === "true";
 export const isClaudeModel = (model: string) => companyOf(model) === "anthropic";
-/** The companies a judge may come from. Anything else (an aggregator id such as openrouter/auto) is refused. */
-export const KNOWN_COMPANIES = ["anthropic", "openai", "google", "mistralai", "deepseek", "qwen", "moonshotai", "z-ai"];
+/** The companies a judge may come from. Anything else (an aggregator id such as openrouter/auto) is refused. xAI since
+ * Dec 2026: Grok may be named as a judge; it joins the drawn pool only after its known-answer check. */
+export const KNOWN_COMPANIES = ["anthropic", "openai", "google", "mistralai", "deepseek", "qwen", "moonshotai", "z-ai", "x-ai"];
 /** Models that may not judge until they pass a judge trial (README, "Judge trials"): JUDGE_EXCLUDE, comma-separated. */
 export const judgeExcludedList = (env: JudgeEnv) => splitModels(env.JUDGE_EXCLUDE);
 export const judgeExcluded = (env: JudgeEnv, model: string) => judgeExcludedList(env).includes(model);
