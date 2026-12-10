@@ -584,7 +584,8 @@ export async function runOneReviewer(
       if (e instanceof PriceCapMissingError) {
         call({ outcome: "error" });
         lastErr = e.message;
-        console.error(`${label} ${model} reviewer ${reviewer}: ${lastErr}`);
+        // The service's own message (the model's id and that it has no cap); quiet still prints a fixed kind, like the rest.
+        console.error(`${label} ${model} reviewer ${reviewer}: ${how?.quiet ? "no price cap set" : lastErr}`);
         break;
       }
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";

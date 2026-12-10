@@ -192,6 +192,18 @@ test("reviewCommitment's exclude: a named or default panel holding the writer is
     reviewCommitment("review-3", { MODEL_POOL: "claude-sonnet-5-5,openai/gpt-6-luna" } as any, "rotate", undefined, 0, Date.now(), {}, ["openai/gpt-6-luna"]),
     (e: any) => /only/.test(e.message) && !/brief's writer/.test(e.message),
   );
+  // review-5 and review-3-pro draw from their own lists too: a named panel holding the writer is refused, and "rotate"
+  // leaves it out (paid check 84c5f2c8, S8 and L2).
+  const five = ["claude-fable-5-2", "openai/gpt-6-astra", "google/gemini-4-carbon", "x-ai/grok-4.7", "moonshotai/kimi-k3.1-pro"];
+  await assert.rejects(reviewCommitment("review-5", {}, five as any, undefined, 0, Date.now(), { team: true }, ["x-ai/grok-4.7"]), /x-ai\/grok-4\.7 wrote this brief/);
+  await assert.rejects(reviewCommitment("review-5", {}, undefined, undefined, 0, Date.now(), { team: true }, ["moonshotai/kimi-k3.1-pro"]), /wrote this brief/, "review-5's default five hold the writer");
+  await assert.rejects(reviewCommitment("review-3-pro", {}, undefined, undefined, 0, Date.now(), { team: true }, ["openai/gpt-6-astra"]), /wrote this brief/, "review-3-pro's default three hold the writer");
+  for (let i = 0; i < 20; i++) {
+    const c5 = await reviewCommitment("review-5", {}, "rotate", rand, 0, Date.now(), { team: true }, ["x-ai/grok-4.7"]);
+    assert.ok(!c5.models.includes("x-ai/grok-4.7"), c5.models.join(","));
+    const cp = await reviewCommitment("review-3-pro", {}, "rotate", rand, 0, Date.now(), { team: true }, ["openai/gpt-6-astra"]);
+    assert.ok(!cp.models.includes("openai/gpt-6-astra"), cp.models.join(","));
+  }
   // Any other refusal stands as it is (fresh read of e5153fa, N5).
   await assert.rejects(reviewCommitment("review", {}, ["made-up-model"] as any, undefined, 0, Date.now(), {}, ["claude-haiku-5-5"]), (e: any) => !/brief's writer/.test(e.message));
 });
@@ -411,7 +423,8 @@ t("a changed brief, an edited receipt or another key's receipt is refused before
 });
 
 t("prejudge with a preset is refused before anything is charged: the preset would change the criteria it signed", async () => {
-  const e = env(ON);
+  // One free review a day, so the closing free review shows the refusal didn't use it (paid check 84c5f2c8, S2).
+  const e = env({ ...ON, FREE_REVIEWS_PER_DAY: "1" });
   const pj = (await call(e, "/prejudge", { question })).body;
   for (const path of ["/review", "/review-3", "/free/review"]) {
     const r = await call(e, path, { task: pj.brief.task, output, prejudge: pj.receipt, preset: "code-review" });
@@ -429,7 +442,10 @@ t("the writer can't review the brief it wrote", async () => {
   assert.equal(r.status, 400, "review's default reviewer is Sonnet");
   assert.match(r.body.error, /wrote this brief.*Nothing was charged/s);
   const other = await call(e, "/review", { task: pj.brief.task, output, prejudge: pj.receipt, panel: ["openai/gpt-6-luna"] });
-  assert.equal(other.status, 200, JSON.stringify(other.body));
+  assert.equal(other.status, 200, JSON.stringify(other.body));  // review-3 through the route: a named panel holding the writer is refused before payment (paid check 84c5f2c8, S8).
+  const three = await call(e, "/review-3", { task: pj.brief.task, output, prejudge: pj.receipt, panel: ["claude-sonnet-5-5", "openai/gpt-6-luna", "google/gemini-3.7-flash"] });
+  assert.equal(three.status, 400, JSON.stringify(three.body));
+  assert.match(three.body.error, /wrote this brief.*Nothing was charged/s);
 });
 
 t("the earn-back: a review paid through the paywall gives the pre-judge back, once, never the budget; free, team and failed reviews give nothing, nor does /review with payments off", async () => {
@@ -572,11 +588,25 @@ t("the question never reaches the logs: a good, an unusable and a cut-off answer
     }) as any;
     const echoed = await call(env({ ...ON, FAKE_AI: "false" }), "/prejudge", { question: `${question} ${MARK}` });
     assert.equal(echoed.status, 502, JSON.stringify(echoed.body));
+    // A call that times out, and one that fails before an answer, each with an error naming the question (paid check
+    // 84c5f2c8, S7): quiet prints "timed out" and "request failed", never the error's words.
+    for (const name of ["TimeoutError", "TypeError"]) {
+      globalThis.fetch = (async (_u: any, init?: any) => {
+        const sent = String(init?.body ?? "");
+        const i = sent.indexOf(MARK);
+        const err = new Error(`${name === "TimeoutError" ? "aborted" : "fetch failed"} near: ${sent.slice(Math.max(0, i - 20), i + 30)}`);
+        err.name = name;
+        throw err;
+      }) as any;
+      const failed = await call(env({ ...ON, FAKE_AI: "false" }), "/prejudge", { question: `${question} ${MARK}` });
+      assert.equal(failed.status, 502, `${name}: ${JSON.stringify(failed.body)}`);
+    }
   } finally {
     globalThis.fetch = orig;
     cap.restore();
   }
   assert.ok(cap.lines.some((l) => l.includes("prejudge failed")), "the failures were logged");
+  assert.ok(cap.lines.some((l) => /timed out/.test(l)) && cap.lines.some((l) => /request failed/.test(l)), "the timeout and the failed request were logged by kind");
   assert.deepEqual(cap.lines.filter((l) => l.includes(MARK)), [], "no log line holds the question");
 });
 
