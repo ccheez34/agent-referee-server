@@ -6,10 +6,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { OPENROUTER_MAX_PRICE, PriceCapMissingError, callModel, openRouterMaxPrice, openRouterProvider, priceCapChecked, priceCapNote, runOneJudge, viaOpenRouter } from "../src/judge.ts";
+import { OPENROUTER_MAX_PRICE, OPENROUTER_MAX_PRICE_FROM, PriceCapMissingError, callModel, openRouterMaxPrice, openRouterProvider, priceCapChecked, priceCapNote, runOneJudge, viaOpenRouter } from "../src/judge.ts";
 import { DEFAULT_REVIEW_5_MODELS, runOneReviewer } from "../src/review.ts";
 import { priceCapProblems } from "../src/settings.ts";
 import { MultiClosedError, multi5Commitment, multiModels } from "../src/multipart.ts";
+import { MODEL_PRICES } from "../src/prices.ts";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FABLE = "claude-fable-5-2", GROK = "x-ai/grok-4.7", KIMI = "moonshotai/kimi-k3.1-pro", CARBON = "google/gemini-4-carbon";
@@ -53,6 +54,39 @@ test("each cap is a positive price per million tokens, and the rows match the li
   assert.deepEqual(OPENROUTER_MAX_PRICE[GROK], { prompt: 3, completion: 9 }, "xAI's standard $2 / $6, times 1.5");
   assert.deepEqual(OPENROUTER_MAX_PRICE[KIMI], { prompt: 3, completion: 15 }, "Moonshot AI's standard $2 / $10, times 1.5");
   assert.deepEqual(OPENROUTER_MAX_PRICE[CARBON], { prompt: 6, completion: 30 }, "Google's standard $4 / $20, times 1.5");
+});
+
+test("no cap sits under the model's own price on any day prices.ts names: a cap below it leaves no ordinary host", () => {
+  // Argon's cap was set from its flex tier's $2 / $10 while its standard price was $4 / $20 from Dec 1, 2026, and every
+  // live call found no host (OpenRouter's 404, "No endpoints found that satisfy the max price"). This keeps that from
+  // coming back, and keeps the caps ahead of the price changes the table already names (Flash on Jan 1, 2027).
+  const low: string[] = [];
+  for (const [m, rows] of Object.entries(MODEL_PRICES)) {
+    if (!viaOpenRouter(m) || !(m in OPENROUTER_MAX_PRICE)) continue;
+    for (const r of rows) {
+      const at = Date.parse(`${r.from}T00:00:00Z`);
+      for (const when of [at, Math.max(at, Date.now())]) {
+        if (r.until && when >= Date.parse(`${r.until}T00:00:00Z`)) continue;
+        const later = rows.find((x) => x.from > r.from && Date.parse(`${x.from}T00:00:00Z`) <= when);
+        if (later) continue;
+        const c = openRouterMaxPrice(m, when);
+        if (!c || c.prompt < r.in || c.completion < r.out) low.push(`${m} on ${new Date(when).toISOString().slice(0, 10)}: cap ${c ? `$${c.prompt} / $${c.completion}` : "none"} under the price $${r.in} / $${r.out}`);
+      }
+    }
+  }
+  assert.deepEqual(low, []);
+  assert.deepEqual(openRouterMaxPrice(ARGON), { prompt: 6, completion: 30 }, "Google's standard $4 / $20 (from Dec 1, 2026), times 1.5");
+});
+
+test("a dated cap change applies from its UTC day on, and only to its model", () => {
+  const dec31 = Date.parse("2026-12-31T23:59:59Z"), jan1 = Date.parse("2027-01-01T00:00:00Z");
+  assert.deepEqual(openRouterMaxPrice(FLASH, dec31), { prompt: 1.125, completion: 5.625 }, "the introductory $0.75 / $3.75, times 1.5");
+  assert.deepEqual(openRouterMaxPrice(FLASH, jan1), { prompt: 2.25, completion: 11.25 }, "$1.50 / $7.50 from Jan 1, 2027, times 1.5");
+  assert.deepEqual(openRouterMaxPrice(ARGON, jan1), { prompt: 6, completion: 30 }, "no dated change: the row stands");
+  for (const [m, rows] of Object.entries(OPENROUTER_MAX_PRICE_FROM)) {
+    assert.ok(m in OPENROUTER_MAX_PRICE, `${m}: a dated change for a model with a row`);
+    for (const r of rows) assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(r.from) && r.prompt > 0 && r.completion >= r.prompt, `${m} ${r.from}`);
+  }
 });
 
 test("priceCapChecked: a Claude model needs none; an OpenRouter model needs a positive cap", async () => {

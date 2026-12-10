@@ -589,14 +589,16 @@ export function parseVote(text: string, seats: string[], criteria: Criterion[] |
 export const JUDGE_MAX_TOKENS = 4000;
 /** The most each OpenRouter model may cost, in US dollars per million tokens (OpenRouter's provider.max_price): 1.5 times
  * the model maker's own standard price as OpenRouter lists it, so the normal hosts stay open while premium tiers
- * ("priority", "fast") and dearer hosts are left out. Read from OpenRouter's endpoint listings, Oct 25 to Dec 9, 2026;
- * the deploy check reads them again and stops if a model has no host under its cap. A model without a row (or with
+ * ("priority", "fast") and dearer hosts are left out. Read from OpenRouter's endpoint listings, Oct 25 to Dec 10, 2026;
+ * the deploy check reads them again and stops if a model has no host under its cap, counting no "flex" or "batch" host
+ * (those tiers don't take ordinary calls: Argon's cap was once set from its flex price and no call found a host). A test
+ * keeps each cap at or above the model's price in prices.ts on every day that table names. A model without a row (or with
  * null) has no cap: the multi-part tiers don't draw it, and a test makes sure every model the service names has one. */
 export const OPENROUTER_MAX_PRICE: Record<string, { prompt: number; completion: number } | null> = {
   "openai/gpt-6-luna": { prompt: 0.15, completion: 0.75 }, // OpenAI's standard $0.10 / $0.50
   "openai/gpt-6-sol": { prompt: 3, completion: 15 }, // $2 / $10
   "openai/gpt-6-astra": { prompt: 15, completion: 75 }, // $10 / $50
-  "google/gemini-4-argon": { prompt: 3, completion: 15 }, // Google AI Studio's standard $2 / $10
+  "google/gemini-4-argon": { prompt: 6, completion: 30 }, // Google's standard $4 / $20 from Dec 1, 2026 (prices.ts); $2 / $10 is the flex tier, which ordinary calls don't reach
   "google/gemini-3.7-flash": { prompt: 1.125, completion: 5.625 }, // $0.75 / $3.75
   "google/gemini-3.8-flash": { prompt: 1.125, completion: 5.625 }, // $0.75 / $3.75
   "google/gemini-4-carbon": { prompt: 6, completion: 30 }, // $4 / $20
@@ -611,9 +613,19 @@ export const OPENROUTER_MAX_PRICE: Record<string, { prompt: number; completion: 
   "z-ai/glm-5.3": { prompt: 2.1, completion: 6.6 }, // Z.AI's standard $1.40 / $4.40
   "qwen/qwen3.8-max-0902": { prompt: 3, completion: 9 }, // Alibaba, its only host: $2 / $6
 };
-/** An OpenRouter model's cap, or null when it has none (no row, null, or a value that isn't a positive number). */
-export function openRouterMaxPrice(model: string): { prompt: number; completion: number } | null {
-  const c = OPENROUTER_MAX_PRICE[model];
+/** A cap that changes on a day the maker has announced a new price (prices.ts holds the price rows): from that UTC day
+ * on, the cap here replaces the model's row above. Gemini 3.7 and 3.8 Flash go from $0.75 / $3.75 to $1.50 / $7.50 on
+ * Jan 1, 2027 (prices.ts), so their caps rise with them; without this every Flash call would find no host that day. */
+export const OPENROUTER_MAX_PRICE_FROM: Record<string, { from: string; prompt: number; completion: number }[]> = {
+  "google/gemini-3.7-flash": [{ from: "2027-01-01", prompt: 2.25, completion: 11.25 }], // $1.50 / $7.50
+  "google/gemini-3.8-flash": [{ from: "2027-01-01", prompt: 2.25, completion: 11.25 }], // $1.50 / $7.50
+};
+/** An OpenRouter model's cap on a day (now by default), or null when it has none (no row, null, or a value that isn't a
+ * positive number). A dated change in OPENROUTER_MAX_PRICE_FROM wins from its day on. */
+export function openRouterMaxPrice(model: string, at: number = Date.now()): { prompt: number; completion: number } | null {
+  const day = new Date(at).toISOString().slice(0, 10);
+  const changed = (OPENROUTER_MAX_PRICE_FROM[model] ?? []).filter((r) => r.from <= day).sort((a, b) => (a.from < b.from ? 1 : -1))[0];
+  const c = changed ? { prompt: changed.prompt, completion: changed.completion } : OPENROUTER_MAX_PRICE[model];
   return c && [c.prompt, c.completion].every((v) => typeof v === "number" && Number.isFinite(v) && v > 0) ? c : null;
 }
 /** The provider object an OpenRouter call carries, or nothing when it needs none. */
