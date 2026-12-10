@@ -62,6 +62,7 @@ const req = async (e: any, path: string, body?: unknown, headers: Record<string,
 const as = (member: string) => ({ "x-team-token": TEAM_TOKEN, "x-team-member": member });
 
 import { verifyReceipt } from "../src/receipt.ts";
+import { createHash } from "node:crypto";
 
 const LUNA = "openai/gpt-6-luna", FLASH = "google/gemini-3.7-flash", GROK = "x-ai/grok-4.7";
 const CASE = {
@@ -69,6 +70,7 @@ const CASE = {
   rules: "The position whose code meets the task (add two integers and return the sum) wins. If both or neither do, mistrial.",
   submissions: { alpha: "function add(a, b) { return a + b; }", beta: "function add(a, b) { return a - b; }" },
 };
+const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const spent = async (e: any, member = "5.0") => (await req(e, "/team/allowance", undefined, as(member))).body.team;
 
 routeTest("judge-3 naming Luna, 3.7 Flash and Grok: three votes, a signed team-judgement, both seats' price from the allowance", async () => {
@@ -84,7 +86,9 @@ routeTest("judge-3 naming Luna, 3.7 Flash and Grok: three votes, a signed team-j
   assert.equal(p.outcome.decision_rule, "majority");
   assert.ok(p.outcome.winner === "alpha" || p.outcome.winner === "beta" || p.outcome.mistrial, JSON.stringify(p.outcome));
   assert.match(p.note, /One caller .* sent both sides/);
-  assert.equal(p.submission_sha256.alpha, Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(CASE.submissions.alpha))).toString("hex"));
+  assert.equal(p.submission_sha256.alpha, sha(CASE.submissions.alpha));
+  assert.equal(p.submission_sha256.beta, sha(CASE.submissions.beta));
+  assert.equal(p.rules_sha256, sha(CASE.rules));
   assert.ok(await verifyReceipt(r.body.receipt, keys.PUBLIC_KEY), "the receipt verifies");
   assert.equal(r.body.team.member_spent_today, "$0.70", "two seats at judge-3's $0.35");
   assert.equal((await spent(e)).group_spent, "$0.70");
@@ -104,6 +108,10 @@ routeTest("the single judge's default: one vote, $0.20 (two seats at $0.10)", as
   const r = await req(e, "/team/judge", CASE, as("5.0"));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.receipt.payload.judge.model, shipped("JUDGE_MODEL")[0]);
+  assert.equal(r.body.receipt.payload.type, "team-judgement");
+  assert.equal(r.body.receipt.payload.funding, "team");
+  assert.match(r.body.receipt.payload.note, /One caller .* sent both sides/);
+  assert.ok(r.body.outcome.winner === "alpha" || r.body.outcome.winner === "beta" || r.body.outcome.mistrial, "the single judge's verdict");
   assert.ok(r.body.outcome.judge_model);
   assert.equal(r.body.team.member_spent_today, "$0.20");
 });
@@ -119,7 +127,15 @@ routeTest("bad requests are refused before anything is used", async () => {
     [{ ...CASE, demo: true }, /demo isn't taken here/],
     [{ ...CASE, rules: "short" }, /needs rules/],
     [{ ...CASE, seats: ["alpha"] }, /exactly 2 seats/],
-    [{ ...CASE, panel: [LUNA, FLASH, "made-up/model"] }, /./],
+    [{ ...CASE, submissions: { alpha: "   ", beta: "y" } }, /submissions\.alpha must be 1 to/],
+    [{ ...CASE, submissions: "alpha wins" }, /exactly one position for each seat/],
+    [{ ...CASE, submissions: [CASE.submissions.alpha, CASE.submissions.beta] }, /exactly one position for each seat/],
+    [{ ...CASE, key: "k".repeat(32) }, /key isn't taken here/],
+    [{ ...CASE, seat_wallets: {} }, /seat_wallets isn't taken here/],
+    [{ ...CASE, step_seconds: 60 }, /step_seconds isn't taken here/],
+    [{ ...CASE, weights: { alpha: 1, beta: 1 } }, /weights isn't taken here/],
+    [{ ...CASE, options: ["a", "b"] }, /options isn't taken here/],
+    [{ ...CASE, panel: [LUNA, FLASH, "made-up/model"] }, /made-up\/model/],
   ];
   for (const [body, why] of cases) {
     const r = await req(e, "/team/judge-3", body, as("5.0"));
@@ -144,6 +160,7 @@ routeTest("without the team's token it is refused; a Claude judge while Claude j
   assert.equal(none.status, 401, "no team token: refused, as on every team route");
   const claude = await req(e, "/team/judge-3", { ...CASE, panel: [LUNA, FLASH, "claude-sonnet-5-5"] }, as("5.0"));
   assert.equal(claude.status, 400, JSON.stringify(claude.body));
+  assert.match(claude.body.error, /Claude models aren't offered as judges for now/, "refused by the Claude switch, not by another check");
   assert.equal((await spent(e)).member_spent_today, "$0.00");
 });
 
@@ -161,4 +178,27 @@ routeTest("the content screen reads the positions too (on the team's routes it c
   }
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.ok(lines.some((l) => l.includes('"screen":"2a"') && l.includes('"passed":"team"') && l.includes("/judge-3")), "the hit in a position was counted");
+});
+
+routeTest("judge-2 names its two judges and costs two seats at $0.20", async () => {
+  // (The test service's fake judges don't score criteria, so criteria_sha256 is checked where criteria are hashed for
+  // matches, not here.)
+  const e = service();
+  const r = await req(e, "/team/judge-2", { ...CASE, title: "add()", panel: [LUNA, FLASH] }, as("5.0"));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const p = r.body.receipt.payload;
+  assert.equal(p.tier, "judge-2");
+  assert.equal(p.title, "add()");
+  assert.equal(p.outcome.votes.length, 2);
+  assert.equal(p.criteria_sha256, undefined, "no criteria sent, none hashed");
+  assert.equal(r.body.team.member_spent_today, "$0.40");
+});
+
+routeTest("a judgement that doesn't fit the allowance: 429 before any judge runs, nothing used", async () => {
+  const e = { ...service(), TEAM_MEMBER_DAILY_USD: "0.50" };
+  const r = await req(e, "/team/judge-3", { ...CASE, panel: [LUNA, FLASH, GROK] }, as("5.0"));
+  assert.equal(r.status, 429, JSON.stringify(r.body));
+  assert.match(r.body.error, /This judge-3 \(\$0\.70\) doesn't fit your allowance today.*Nothing was used\./);
+  assert.equal(r.body.team.member_spent_today, "$0.00");
+  assert.equal(r.body.receipt, undefined, "no judges ran");
 });
