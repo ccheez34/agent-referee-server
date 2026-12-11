@@ -3,12 +3,12 @@ import { REVIEW_PRESETS, presetFocusText, presetSha256 } from "./presets.ts";
 import { TRY_HTML, TRY_SCRIPT_HASHES } from "./try-page.ts";
 import { Hono, type MiddlewareHandler } from "hono";
 import { paymentMiddleware } from "x402-hono";
-import { KEY_RE, MEDIATOR, MAX_SERIES_GAMES, doublePrice, idForKey, isJudgeTier, keyId, ipv6Prefix64, payerFromPaymentHeader, randomToken, sha256Hex, validateCreate, type Tier, COMPARE_ALIASES, canonicalTier } from "./logic.ts";
-import { MatchRoom } from "./match.ts";
+import { KEY_RE, LIMITS, canonicalJson, MEDIATOR, MAX_SERIES_GAMES, doublePrice, idForKey, isJudgeTier, keyId, ipv6Prefix64, payerFromPaymentHeader, randomToken, sha256Hex, validateCreate, type Tier, COMPARE_ALIASES, canonicalTier } from "./logic.ts";
+import { JUDGE_LEASE_MS, MatchRoom, judgePanelFor } from "./match.ts";
 import { Ledger, ledgerShardName, shardLimit } from "./ledger.ts";
 import { SCOPE_NOTE, landingHtml, llmsTxt, wantsHtml } from "./landing.ts";
 import { newModelsProblems, priceCapProblems } from "./settings.ts";
-import { JUDGE_ADVISORY, JUDGE_HUMAN_REVIEW, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
+import { JUDGE_ADVISORY, JUDGE_FORMAT_VERSION_V2, JUDGE_HUMAN_REVIEW, decide, runOneJudge, votePick, type JudgeVote, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
 import type { Env } from "./types.ts";
 import { payaiToken } from "./payai.ts";
 import { signReceipt } from "./receipt.ts";
@@ -843,6 +843,10 @@ app.use("/team/review-3x2", teamAuth, multiGuard, teamBudget);
 app.use("/team/review-3x3", teamAuth, multiGuard, teamBudget);
 app.use("/team/review-5x3", teamAuth, multiGuard, teamBudget);
 app.use("/team/review-5x3-max", teamAuth, multiGuard, teamBudget);
+// The team's judging route (judge, judge-2, judge-3): one call, both sides from one caller, the allowance pays both seats.
+app.use("/team/judge", teamAuth, teamJudgeGuard, teamBudget);
+app.use("/team/judge-2", teamAuth, teamJudgeGuard, teamBudget);
+app.use("/team/judge-3", teamAuth, teamJudgeGuard, teamBudget);
 
 function room(env: Env, id: string) {
   return env.MATCHES.get(env.MATCHES.idFromName(id));
@@ -1612,6 +1616,139 @@ app.post("/team/review-3x2", (c) => handleMultiReview(c, "review-3x2"));
 app.post("/team/review-3x3", (c) => handleMultiReview(c, "review-3x3"));
 app.post("/team/review-5x3", (c) => handleMultiReview(c, "review-5x3"));
 app.post("/team/review-5x3-max", (c) => handleMultiReview(c, "review-5x3-max"));
+app.post("/team/judge", (c) => handleTeamJudge(c));
+app.post("/team/judge-2", (c) => handleTeamJudge(c));
+app.post("/team/judge-3", (c) => handleTeamJudge(c));
+
+// ---------- the team's judging route (team allowance only) ----------
+// A judged decision in one call for the team's own sessions (a model's known-answer check as a judge, an experiment's
+// judged disagreements): the same panel draw as a match at creation (judgePanelFor), the same judges (runOneJudge), the
+// same admission gate and the same decision rule, paid from the team allowance at both seats' price. No match is made
+// and nothing is kept. Its receipt is its own type and says one caller sent both sides: it proves what the judges
+// decided about these texts, not anything about two agents.
+const TEAM_JUDGE_NOTE =
+  "One caller (a team allowance) sent both sides' positions in one request: this isn't a match between two agents (no sealed commitments, reveals or payments by either side). It records what these judges decided about these exact texts under these rules.";
+
+async function teamJudgeGuard(c: any, next: any) {
+  const tier = routePath(c).slice(1) as "judge" | "judge-2" | "judge-3";
+  if (await reviewsPausedNow(c.env)) return err(503, REVIEWS_PAUSED_MSG);
+  const body: any = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return err(400, "Body must be a JSON object. Nothing was used.");
+  for (const k of ["tier", "key", "demo", "seat_wallets", "step_seconds", "weights", "options"])
+    if (body[k] !== undefined) return err(400, `${k} isn't taken here: the route names the tier, and there's no match to set up. Nothing was used.`);
+  const v = validateCreate({ tier, seats: body.seats, title: body.title, rules: body.rules, criteria: body.criteria, panel: body.panel });
+  if (!v.ok) return err(400, `${v.error} Nothing was used.`);
+  const seats = v.value.seats;
+  const subs = body.submissions;
+  if (!subs || typeof subs !== "object" || Array.isArray(subs) || Object.keys(subs).length !== seats.length || !seats.every((s) => Object.hasOwn(subs, s)))
+    return err(400, `submissions must be an object with exactly one position for each seat (${seats.join(", ")}). Nothing was used.`);
+  for (const s of seats) {
+    const p = subs[s];
+    if (typeof p !== "string" || p.trim().length === 0 || p.length > LIMITS.maxPosition)
+      return err(400, `submissions.${s} must be 1 to ${LIMITS.maxPosition} characters. Nothing was used.`);
+  }
+  const submissions: Record<string, string> = Object.fromEntries(seats.map((s) => [s, subs[s] as string]));
+  const { rules, title, criteria } = v.value;
+  const secret = await screenIntake(c, { rules, title, criteria, seats, submissions }, "Nothing was used.", body.allow_secrets === true);
+  if (secret) return secret;
+  const drawn = await judgePanelFor(c.env, tier, v.value.panel);
+  if (!drawn.ok) return err(drawn.status, `${drawn.error} Nothing was used.`);
+  // Both seats' price, as two paying agents would pay to join.
+  const cost_micro = 2 * priceMicro(prices(c.env)[tier]);
+  c.set("review", { tier, cost_micro });
+  c.set("teamJudge", { tier, input: v.value, submissions, judge: drawn.judge });
+  await next();
+}
+
+async function handleTeamJudge(c: any) {
+  const t0 = Date.now();
+  const { tier, input, submissions, judge } = c.get("teamJudge") as { tier: JudgeTierName; input: any; submissions: Record<string, string>; judge: any };
+  const panel: { model: string; order: "sorted" | "reversed" }[] = judge.panel ?? [{ model: judge.model, order: "sorted" }];
+  const slots = await acquireSlots(c.env, panel.map((p) => p.model), { leaseMs: JUDGE_LEASE_MS, waitMs: GATE_MAX_WAIT_MS });
+  if (!slots.ok) return err(503, `The AI judges are busy right now (${slots.reason}). Nothing was used; try again in about ${slots.retryAfter} s.`);
+  const fake = fakeAiConfig(c.env, { mix: c.req.header("x-test-fake-mix"), delay: c.req.header("x-test-fake-delay") });
+  const keys = { ANTHROPIC_API_KEY: c.env.ANTHROPIC_API_KEY, OPENROUTER_API_KEY: c.env.OPENROUTER_API_KEY, fake };
+  const criteria = judge.format_version === JUDGE_FORMAT_VERSION_V2 ? undefined : input.criteria;
+  let settled: PromiseSettledResult<JudgeVote>[];
+  try {
+    settled = await Promise.allSettled(
+      panel.map((p, i) =>
+        runOneJudge({
+          keys,
+          model: p.model,
+          formatVersion: judge.format_version,
+          panelist: i + 1,
+          order: p.order,
+          rules: input.rules,
+          title: input.title,
+          criteria,
+          submissions,
+          observe: (o) => slots.lease.observe(i, o),
+          onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)),
+          onAccountProblem: (who, problem) => void inBackground(c, recordAccountProblem(c.env, who, problem)),
+        }),
+      ),
+    );
+  } finally {
+    await slots.lease.release();
+  }
+  const failed = settled.map((s, i) => ({ s, i })).filter((x) => x.s.status === "rejected");
+  if (failed.length) {
+    const why = String(((failed[0].s as PromiseRejectedResult).reason as any)?.message ?? (failed[0].s as PromiseRejectedResult).reason).slice(0, 300);
+    return err(502, `${failed.length} of ${panel.length} judges didn't give a usable verdict (${panel[failed[0].i].model}: ${why}). Nothing was used; try again.`);
+  }
+  const votes = settled.map((s) => (s as PromiseFulfilledResult<JudgeVote>).value);
+  const rule = judge.decision_rule ?? "single";
+  const decision = decide(rule, votes.map((v) => votePick(v, criteria)), [...input.seats].sort());
+  const mistrial =
+    decision.winner === null
+      ? rule === "single"
+        ? {
+            mistrial: true,
+            mistrial_reason: votes[0].mistrial_reason ?? (criteria ? "The criteria scores were tied." : decision.mistrial_reason),
+            mistrial_code: votes[0].mistrial_code ?? (criteria ? "score_tie" : decision.mistrial_code),
+          }
+        : { mistrial: true, mistrial_reason: decision.mistrial_reason, mistrial_code: decision.mistrial_code }
+      : {};
+  const outcome: Record<string, unknown> =
+    rule === "single"
+      ? {
+          winner: decision.winner,
+          ...mistrial,
+          confidence: votes[0].confidence,
+          rule_applied: votes[0].rule_applied,
+          reasoning: votes[0].reasoning,
+          judge_model: votes[0].model,
+          ...(votes[0].model_reported ? { judge_model_reported: votes[0].model_reported } : {}),
+          ...(votes[0].scores ? { scores: votes[0].scores, totals: votes[0].totals, criteria } : {}),
+        }
+      : { winner: decision.winner, ...mistrial, decision_rule: rule, tally: decision.tally, votes, ...(criteria ? { criteria } : {}) };
+  const subHashes: Record<string, string> = {};
+  for (const s of input.seats) subHashes[s] = await sha256Hex(submissions[s]);
+  const payload = {
+    type: "team-judgement",
+    service: "Agent Referee",
+    judgement_id: randomToken(12),
+    tier,
+    created_at: new Date().toISOString(),
+    network: c.env.NETWORK ?? "",
+    funding: "team",
+    ...(input.title ? { title: input.title } : {}),
+    seats: input.seats,
+    rules_sha256: await sha256Hex(input.rules),
+    ...(criteria ? { criteria_sha256: await sha256Hex(canonicalJson(criteria)) } : {}),
+    submission_sha256: subHashes,
+    judge,
+    outcome,
+    advisory: JUDGE_ADVISORY,
+    human_review: JUDGE_HUMAN_REVIEW,
+    note: TEAM_JUDGE_NOTE,
+  };
+  const receipt = await signReceipt(payload, c.env.SIGNING_KEY, c.env.PUBLIC_KEY);
+  stat(c, `team_${tier.replace("-", "")}_ok`);
+  const verdict = decision.winner ? `${decision.winner} wins` : "mistrial";
+  return c.json({ summary: `${tier}: ${verdict}${rule === "single" ? "" : ` (${Object.entries(decision.tally).map(([k, n]) => `${k} ${n}`).join(", ")})`}.`, outcome, receipt, ms: Date.now() - t0 });
+}
 // Not open to the public yet: a plain refusal, before any paywall (nothing charged).
 for (const t of ["review-5x3", "review-5x3-max"]) app.post(`/${t}`, () => err(503, MULTI5_NOT_OPEN(t)));
 // ---------- proof receipts (research\specs\proof-receipts-2026-10-31\SPEC.md v0.5) ----------
@@ -1790,13 +1927,13 @@ async function teamAuth(c: any, next: any) {
  * the member's and the team's budgets. A failed or refused review gives it back. The response carries what's left. */
 async function teamBudget(c: any, next: any) {
   const team = c.get("team") as TeamCaller;
-  const g = c.get("review") as { tier: string; band?: string } | undefined;
+  const g = c.get("review") as { tier: string; band?: string; cost_micro?: number } | undefined;
   const cfg = teamConfig(c.env);
   if (!g || !c.env.LEDGER) return err(503, "Sealed review is temporarily unavailable. Nothing was used.");
   const prices: Record<string, string> = { ...reviewPrices(c.env), ...multiPrices(c.env) };
   // review-3 naming one model priced above Opus costs the allowance its plus price, as it would a wallet.
   // The single review at medium or high effort costs that level's price (review.ts effortBand), as it would a wallet.
-  const cost = priceMicro(
+  const cost = typeof (g as any).cost_micro === "number" ? (g as any).cost_micro : priceMicro(
     g.tier === "review-3" && g.band === "plus"
       ? reviewPlusPrice(c.env)
       : isMulti5Tier(g.tier)
