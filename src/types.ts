@@ -64,6 +64,7 @@ export interface Env {
   PRICE_REVIEW_MEDIUM?: string; // the single review at effort "medium" (default "$0.07", 5.0's proposal for his decision)
   PRICE_REVIEW_HIGH?: string; // the single review at effort "high" (default "$0.10", 5.0's proposal for his decision)
   PRICE_REVIEW_3_PRO?: string; // review-3-pro's price (default "$0.75", sheet v3)
+  ADVICE_3_PRICE_USD?: string; // the advice tier's price on the team allowance until the pilot sets one (default: review-3's price times 1.5)
   PRICE_REVIEW_3X2?: string; // multi-part review, 2 pieces (per review, default $0.60)
   PRICE_REVIEW_3X3?: string; // multi-part review, 3 pieces (per review, default $0.70)
   PRICE_REVIEW_5X3?: string; // review-5x3, 3 pieces read by review-5's five (default "$2.50", his 14:08 Dec 3)

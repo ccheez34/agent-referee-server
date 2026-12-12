@@ -68,7 +68,25 @@ export async function fakeModelResponse(cfg: FakeAi, model: string, user: string
     changes: ["Restated the question as one checkable instruction."],
     please_confirm: [],
   });
-  const text = question !== undefined
+  // The advice tier's advisor (advice.ts): three suggestions quoting the start of the work, so the quote check passes.
+  // "BROKEN-ADVISOR" in the task makes the answer unusable, so the tests can reach that path.
+  const work = /<work>\n([\s\S]*)\n<\/work>$/.exec(user)?.[1];
+  const advice = work === undefined ? "" : user.includes("BROKEN-ADVISOR") ? "not a JSON answer" : JSON.stringify({
+    suggestions: [1, 2, 3].map((n) => ({
+      title: `Fake staging suggestion ${n}`,
+      priority: n === 1 ? "must_fix" : "consider",
+      location: "the start of the work",
+      quote: work.slice(0, 40),
+      why: "Fake staging answer.",
+      suggestion: "Fake staging answer.",
+      how_to_check: "a judgment call",
+      confidence: "medium",
+    })),
+    nothing_further: false,
+  });
+  const text = work !== undefined
+    ? advice
+    : question !== undefined
     ? brief
     : isReview
     ? JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fake staging answer.", ...(scores ? { scores } : {}) })
