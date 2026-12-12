@@ -94,8 +94,18 @@ routeTest("judge-3 naming Luna, 3.7 Flash and Grok: three votes, a signed team-j
   assert.equal((await spent(e)).group_spent, "$0.70");
 });
 
-routeTest("judge-3's default panel is closed today (two companies in the pool): 503 before anything is used", async () => {
+routeTest("judge-3's default panel, with the shipped settings: Luna, 3.7 Flash and Grok, three companies", async () => {
   const e = service();
+  const r = await req(e, "/team/judge-3", CASE, as("5.0"));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.receipt.payload.judge.panel.map((x: any) => x.model).sort(), [FLASH, GROK, LUNA].sort());
+  assert.equal(r.body.team.member_spent_today, "$0.70");
+});
+
+routeTest("judge-3's default panel with two companies (the settings before Grok): 503 before anything is used", async () => {
+  const e = service();
+  e.JUDGE_MODEL_POOL = [LUNA, "google/gemini-4-argon", FLASH].join(",");
+  e.PANEL_3_MODELS = [LUNA, FLASH].join(",");
   const r = await req(e, "/team/judge-3", CASE, as("5.0"));
   assert.equal(r.status, 503, JSON.stringify(r.body));
   assert.match(r.body.error, /closed|third AI company|company/i);

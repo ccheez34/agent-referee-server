@@ -1,7 +1,7 @@
-// Grok as the third judging company, stage A: xAI becomes a company the judges may come from, so Grok 4.7, already an
-// opt-in model, may be named as a judge (an exact list, an agreed set or a judge-3 pick). Nothing is drawn differently:
-// the judges' pool and judge-3's default stay OpenAI and Google, so judge-3's default stays closed until Grok passes
-// its known-answer check (a separate change).
+// Grok as the third judging company. Stage A: xAI became a company the judges may come from, so Grok 4.7, already an
+// opt-in model, could be named as a judge. Stage B, after its judge trial (Dec 12, 2026: ten cases, two at full size
+// with weighted criteria): Grok joins the judges' pool and judge-3's default panel, so judge-3's default has three
+// companies and is open.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,11 +19,14 @@ test("xAI is a company judges may come from, and Grok 4.7 may be named as a judg
   assert.ok(judgeAllowed(LIVE).includes(GROK));
 });
 
-test("Grok isn't drawn: the judges' pool and judge-3's default are unchanged, and judge-3's default stays closed", () => {
-  assert.ok(!judgePool(LIVE).includes(GROK));
-  assert.ok(!String(LIVE.PANEL_3_MODELS).includes(GROK));
-  assert.match(judgeTierClosed(LIVE, "judge-3") ?? "", /needs a third AI company/);
+test("Grok is drawn: it's in the judges' pool and judge-3's default, and judge-3's default is open", () => {
+  assert.ok(judgePool(LIVE).includes(GROK));
+  assert.deepEqual(String(LIVE.PANEL_3_MODELS).split(","), ["openai/gpt-6-luna", "google/gemini-3.7-flash", GROK]);
+  assert.equal(judgeTierClosed(LIVE, "judge-3"), null);
   assert.equal(judgeTierClosed(LIVE, "judge-2"), null);
+  // Without Grok, judge-3's default would wait for a third company again.
+  const before = { ...LIVE, JUDGE_MODEL_POOL: "openai/gpt-6-luna,google/gemini-4-argon,google/gemini-3.7-flash", PANEL_3_MODELS: "openai/gpt-6-luna,google/gemini-3.7-flash" };
+  assert.match(judgeTierClosed(before, "judge-3") ?? "", /needs a third AI company/);
 });
 
 test("a judge trial can still keep Grok out (JUDGE_EXCLUDE), and Claude stays off while its switch is", () => {

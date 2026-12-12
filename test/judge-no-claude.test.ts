@@ -28,18 +28,22 @@ const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privat
 
 const OPUS = "claude-opus-5-5", SONNET = "claude-sonnet-5-5", HAIKU = "claude-haiku-5-5";
 const LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", MISTRAL = "mistralai/mistral-large-4-0", KIMI = "moonshotai/kimi-k3";
-/** The judge settings wrangler.jsonc ships (live and staging), with the switch off. */
+const GROK = "x-ai/grok-4.7";
+/** The judge settings wrangler.jsonc ships (live and staging), with the switch off. Grok 4.7 joined the judges' pool and
+ * judge-3's default on Dec 12, 2026, after its judge trial. */
 const SHIPPED = {
   JUDGE_MODEL: FLASH,
-  JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH].join(","),
+  JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH, GROK].join(","),
   JUDGE_EXCLUDE: MISTRAL,
   PANEL_2_MODELS: [LUNA, ARGON].join(","),
-  PANEL_3_MODELS: [LUNA, FLASH].join(","),
+  PANEL_3_MODELS: [LUNA, FLASH, GROK].join(","),
   REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(","),
 };
+/** The judge settings shipped from Oct 31 to Dec 12, 2026: OpenAI and Google only, so judge-3's default waited for a
+ * third company. The tests of that wait use them. */
+const TWO_COMPANIES = { JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH].join(","), PANEL_3_MODELS: [LUNA, FLASH].join(",") };
 const RULES = "Pick the cheaper plan; if equal, the faster one.";
-/** A stand-in third company for tests that need judge-3 open. The shipped judge-3 waits for a third company that passes
- * a judge trial (Mistral is excluded since Oct 31), so it's closed with the shipped settings. */
+/** A stand-in third company (other than the shipped one) for tests that need judge-3 open with a company of their own. */
 const THIRD = { JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH, KIMI].join(","), PANEL_3_MODELS: [LUNA, FLASH, KIMI].join(",") };
 
 const mem = () => {
@@ -162,7 +166,9 @@ test("2. judge-2's default with one company, and judge-3's with two, are closed 
   const two = await create(world({ PANEL_3_MODELS: [LUNA, FLASH, ARGON].join(",") }), { tier: "judge-3" });
   assert.equal(two.status, 503);
   assert.match(two.body.error, /third AI company/);
-  assert.match(String(judgeTierClosed({ ...SHIPPED }, "judge-3")), /third AI company/, "the shipped judge-3 waits for a third company (Oct 31)");
+  assert.match(String(judgeTierClosed({ ...SHIPPED, ...TWO_COMPANIES }, "judge-3")), /third AI company/, "with two companies (Oct 31 to Dec 12) judge-3 waits for a third");
+  assert.equal(judgeTierClosed({ ...SHIPPED }, "judge-3"), null, "the shipped judge-3 has its third company (Grok 4.7, Dec 12)");
+  assert.deepEqual(defaultJudgeModels({ ...SHIPPED }, "judge-3").map(companyOf).sort(), ["google", "openai", "x-ai"]);
   assert.equal(judgeTierClosed({ ...SHIPPED, ...THIRD }, "judge-3"), null, "with a third company it's open");
   const models = defaultJudgeModels({ ...SHIPPED, ...THIRD }, "judge-3");
   assert.equal(new Set(models.map(companyOf)).size, 3);
@@ -196,7 +202,7 @@ test("3. judge-2 rotate seats one OpenAI and one Google model", async () => {
 // ---------- 5. The multi-part judge tiers ----------
 
 test("5. the multi-part judge tiers close (503) without three companies in the judge pool", async () => {
-  const w = world({ MULTI_JUDGE_ENABLED: "true" });
+  const w = world({ MULTI_JUDGE_ENABLED: "true", ...TWO_COMPANIES });
   for (const tier of ["judge-3x2", "judge-3x3"]) {
     const c = await create(w, { tier });
     assert.equal(c.status, 503, `${tier}: ${JSON.stringify(c.body)}`);
@@ -524,7 +530,9 @@ test("§10 item 3 (v2.2): judge-2 rotate with the shipped judge pool seats two d
     assert.ok(!cos.includes("anthropic"));
     cos.forEach((x) => seen.add(x));
   }
-  assert.deepEqual([...seen].sort(), ["google", "openai"], "Mistral is never seated while it's excluded (ccheez34, Oct 31 10:13)");
+  // Grok 4.7 is in the shipped pool since Dec 12, 2026, so rotate seats xAI too; Mistral is never seated while excluded.
+  assert.deepEqual([...seen].sort(), ["google", "openai", "x-ai"]);
+  assert.ok(!seen.has("mistralai"), "Mistral is never seated while it's excluded (ccheez34, Oct 31 10:13)");
 });
 
 test("§10 item 6: reviews' commitments and prompt hash are main's, and review-3 falls back to DEFAULT_REVIEW_3_MODELS", async () => {
@@ -654,7 +662,8 @@ routeTest("re-read R3: llms.txt gives judge-3's closed reason once", async () =>
   assert.doesNotMatch(wait, /name three/);
   const off = line(await txt(appEnv({ PANEL_3_MODELS: [LUNA, FLASH, OPUS].join(",") })));
   assert.match(off, /Claude judges are off for now\. Agents can still name three companies themselves \(GET \/judge\)\.$/, off);
-  assert.equal(line(await txt(appEnv())), wait, "the shipped settings: judge-3 waits for a third company, said once");
+  assert.equal(line(await txt(appEnv(TWO_COMPANIES))), wait, "with two companies (Oct 31 to Dec 12): judge-3 waits for a third company, said once");
+  assert.doesNotMatch(line(await txt(appEnv())), /closed/, "the shipped settings (Grok 4.7 since Dec 12): open");
   assert.doesNotMatch(line(await txt(appEnv(THIRD))), /closed/, "open with a third company");
 });
 
@@ -791,7 +800,8 @@ routeTest("judge trials: the shipped settings leave /health ok and GET /judge li
   assert.deepEqual(j.body.not_judging_for_now.models, [MISTRAL]);
   assert.ok(!j.body.opt_in_models.includes(MISTRAL));
   assert.ok(!j.body.model_pool.includes(MISTRAL));
-  assert.match(j.body.panels["judge-3"].closed, /third AI company/);
+  assert.equal(j.body.panels["judge-3"].closed, undefined, "judge-3's default is open with Grok 4.7");
+  assert.match((await http(appEnv(TWO_COMPANIES), "/judge")).body.panels["judge-3"].closed, /third AI company/);
   const bad = await http(appEnv({ PANEL_3_MODELS: [LUNA, FLASH, MISTRAL].join(",") }), "/health");
   assert.equal(bad.body.status, "degraded", JSON.stringify(bad.body));
   assert.ok(bad.body.reasons.includes("judge_closed"));

@@ -45,7 +45,7 @@
     // What judge panels draw from and agents may name (reviews keep MODEL_POOL). Mistral is out for now (ccheez34, Oct 31,
     // 10:13): it ran out of tokens on a long review and gave "unusable output" on 8 of 8 judge runs, so it may not judge
     // until it passes a judge trial (README, "Judge trials"; research\checks\judge-tier-build-2026-10-30\MISTRAL-LIVE-CHECK.md).
-    "JUDGE_MODEL_POOL": "openai/gpt-6-luna,google/gemini-4-argon,google/gemini-3.7-flash",
+    "JUDGE_MODEL_POOL": "openai/gpt-6-luna,google/gemini-4-argon,google/gemini-3.7-flash,x-ai/grok-4.7",
     "JUDGE_EXCLUDE": "mistralai/mistral-large-4-0",
     "REVEAL_WINDOW_SECONDS": "600",
 
@@ -62,10 +62,11 @@
     "PRICE_REVIEW_3": "$0.20",
     // Panel judges, panelist 1 first, from different companies so a panel isn't one model family agreeing with itself.
     // Plain Claude ids go to Anthropic (ANTHROPIC_API_KEY); "provider/model" ids go through OpenRouter (OPENROUTER_API_KEY).
-    // judge-3's default waits for a third company that passes a judge trial: with two companies it's closed (agents can
-    // still name three companies), and /health stays ok (spec v2.2 rule 7).
+    // judge-3's default needs a third company that has passed a judge trial; with two companies it's closed (agents can
+    // still name three companies), and /health stays ok (spec v2.2 rule 7). Grok 4.7 (xAI) became the third company
+    // after its judge trial (README, "Judge trials"; Dec 12, 2026: ten cases, two at full size with weighted criteria).
     "PANEL_2_MODELS": "openai/gpt-6-luna,google/gemini-4-argon",
-    "PANEL_3_MODELS": "openai/gpt-6-luna,google/gemini-3.7-flash",
+    "PANEL_3_MODELS": "openai/gpt-6-luna,google/gemini-3.7-flash,x-ai/grok-4.7",
     // review-3's own default, apart from the judge settings: the list it used before (reviews may still use Claude).
     "REVIEW_3_MODELS": "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash",
     // The new Google models (NEW_MODELS, judge.ts: Carbon, Neon, Hydrogen and 3.8 Flash) open to every caller on review
@@ -147,11 +148,11 @@
         "CONTENT_SCREEN": "shadow",
         "CLAUDE_JUDGES_ENABLED": "false",
         "JUDGE_MODEL": "google/gemini-3.7-flash",
-        "JUDGE_MODEL_POOL": "openai/gpt-6-luna,google/gemini-4-argon,google/gemini-3.7-flash",
+        "JUDGE_MODEL_POOL": "openai/gpt-6-luna,google/gemini-4-argon,google/gemini-3.7-flash,x-ai/grok-4.7",
         "JUDGE_EXCLUDE": "mistralai/mistral-large-4-0",
         "REVEAL_WINDOW_SECONDS": "600",
         "PANEL_2_MODELS": "openai/gpt-6-luna,google/gemini-4-argon",
-        "PANEL_3_MODELS": "openai/gpt-6-luna,google/gemini-3.7-flash",
+        "PANEL_3_MODELS": "openai/gpt-6-luna,google/gemini-3.7-flash,x-ai/grok-4.7",
         "REVIEW_3_MODELS": "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash",
         "GATE_SLOTS_ANTHROPIC_CLAUDE_SONNET_5_5": "20",
         "GATE_SLOTS_ANTHROPIC_CLAUDE_OPUS_5_5": "10",
