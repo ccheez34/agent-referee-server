@@ -9,7 +9,7 @@
 // listed first is never an advantage. The service only combines the signed votes with a published rule,
 // so anyone can recompute the panel's decision from the receipt.
 
-import { sha256Hex } from "./logic.ts";
+import { readCriterionScores, sha256Hex } from "./logic.ts";
 import { fakeModelResponse, type FakeAi } from "./fakeai.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import { priceOn, priceText, type PriceRow } from "./prices.ts";
@@ -563,12 +563,9 @@ export function parseVote(text: string, seats: string[], criteria: Criterion[] |
     if (!s || typeof s !== "object") throw new Error("judge returned no criteria scores");
     scores = {};
     for (const seat of seats) {
-      scores[seat] = {};
-      for (const c of criteria) {
-        const n = s[seat]?.[c.name];
-        if (!Number.isInteger(n) || n < 0 || n > 10) throw new Error(`judge returned an invalid score for ${seat} / ${c.name}`);
-        scores[seat][c.name] = n;
-      }
+      const read = readCriterionScores(s[seat], criteria);
+      if (!read.ok) throw new Error(`judge returned an invalid score for ${seat} / ${read.name}: ${read.why}`);
+      scores[seat] = read.scores;
     }
   }
   const conf = String(parsed.confidence ?? "").toLowerCase();

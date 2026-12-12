@@ -290,6 +290,56 @@ export function validateCriteria(v: unknown): Criterion[] | string {
   return out;
 }
 
+/**
+ * A model's criteria scores, read leniently but never guessed. Each criterion's score comes from the key that is its
+ * name exactly; failing that, from the one key that matches its name once case, spacing, a leading list mark and a
+ * copied " (weight n)" are set aside (a model sometimes copies the prompt's criterion line whole). Two criteria whose
+ * names match each other that way are only read by their exact names. A score is a whole number from 0 to 10, given as
+ * a number or as text like "8" or "8/10". On a failure, `why` says what was wrong (the keys the answer used, or the kind
+ * of value it gave), so a failed answer shows its cause without the answer's text.
+ */
+export function readCriterionScores(
+  scores: unknown,
+  criteria: Criterion[],
+): { ok: true; scores: Record<string, number> } | { ok: false; name: string; why: string } {
+  const first = criteria[0]?.name ?? "";
+  if (!scores || typeof scores !== "object" || Array.isArray(scores)) return { ok: false, name: first, why: "no scores object" };
+  const obj = scores as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  const loose = (k: string) =>
+    k
+      .replace(/\s*\(weight\s*\d+\)\s*:?\s*$/i, "")
+      .replace(/^\s*[-*\u2022]\s*/, "")
+      .replace(/\s*:\s*$/, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  const twins = new Map<string, number>();
+  for (const c of criteria) twins.set(loose(c.name), (twins.get(loose(c.name)) ?? 0) + 1);
+  const out: Record<string, number> = {};
+  for (const c of criteria) {
+    let v: unknown;
+    if (Object.prototype.hasOwnProperty.call(obj, c.name)) v = obj[c.name];
+    else {
+      const want = loose(c.name);
+      const hits = twins.get(want) === 1 ? keys.filter((k) => loose(k) === want) : [];
+      if (hits.length !== 1) {
+        const shown = keys.slice(0, 4).map((k) => JSON.stringify(k.slice(0, 40))).join(", ");
+        const why = hits.length > 1 ? "more than one key matches it" : `missing (the answer's keys: ${shown || "none"}${keys.length > 4 ? ", ..." : ""})`;
+        return { ok: false, name: c.name, why };
+      }
+      v = obj[hits[0]];
+    }
+    const m = typeof v === "string" ? /^\s*(\d{1,2})\s*(?:\/\s*10\s*)?$/.exec(v) : null;
+    const n = m ? Number(m[1]) : v;
+    if (typeof n !== "number" || !Number.isFinite(n)) return { ok: false, name: c.name, why: `not a number (${v === null ? "null" : typeof v})` };
+    if (!Number.isInteger(n)) return { ok: false, name: c.name, why: `not a whole number (${n})` };
+    if (n < 0 || n > 10) return { ok: false, name: c.name, why: `outside 0 to 10 (${n})` };
+    out[c.name] = n;
+  }
+  return { ok: true, scores: out };
+}
+
 export function validateRevealValue(tier: Tier, value: unknown): string | null {
   if (typeof value !== "string" || value.length > LIMITS.maxValue) return "value must be a string.";
   if (tier === "rps" || tier === "rps-bo3") {
