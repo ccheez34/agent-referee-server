@@ -9,7 +9,7 @@
 // The request is stateless: nothing about it is stored. If any reviewer fails, the request fails before the
 // payment settles, so a failed review is never charged.
 
-import { LIMITS, canonicalJson, panelShapeError, sha256Hex, validateCriteria } from "./logic.ts";
+import { LIMITS, canonicalJson, panelShapeError, readCriterionScores, sha256Hex, validateCriteria } from "./logic.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
@@ -429,12 +429,9 @@ export function parseReviewCapped(text: string, criteria: Criterion[] | undefine
   if (criteria?.length && verdict !== "cannot_assess") {
     const s = parsed.scores;
     if (!s || typeof s !== "object") throw new Error("reviewer returned no criteria scores");
-    scores = {};
-    for (const c of criteria) {
-      const n = s[c.name];
-      if (!Number.isInteger(n) || n < 0 || n > 10) throw new Error(`reviewer returned an invalid score for ${c.name}`);
-      scores[c.name] = n;
-    }
+    const read = readCriterionScores(s, criteria);
+    if (!read.ok) throw new Error(`reviewer returned an invalid score for ${read.name}: ${read.why}`);
+    scores = read.scores;
   }
   const conf = String(parsed.confidence ?? "").toLowerCase();
   return {
