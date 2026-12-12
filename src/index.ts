@@ -15,7 +15,7 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
+  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
 import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
@@ -24,6 +24,7 @@ import { classifyPaidResponse, plausiblePayment, priceMicro, reviewBudget, revie
 import { fakeAiConfig } from "./fakeai.ts";
 import type { AccountProblem } from "./providers.ts";
 import { PREJUDGE_BUDGET_MS, PREJUDGE_CALL_TIMEOUT_MS, checkPrejudge, chooseWriter, prejudgeConfig, prejudgeHow, prejudgeInfo, prejudgePayload, validatePrejudge, type PrejudgeDraft } from "./prejudge.ts";
+import { ADVICE_NOTE, ADVICE_TIER, adviceHow, advicePayload } from "./advice.ts";
 import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
@@ -554,7 +555,8 @@ const PREJUDGE_WITH_PRESET = "prejudge and preset can't be sent together: a pres
 
 async function reviewGuard(c: any, next: any) {
   const path = routePath(c);
-  const tier: ReviewTier = path === "/review-5" ? "review-5" : path === "/review-3-pro" ? "review-3-pro" : path === "/review-3" ? "review-3" : "review";
+  // The advice tier (advice.ts) runs on review-3's guard: its panel, consent, screens and slots.
+  const tier: ReviewTier = path === "/review-5" ? "review-5" : path === "/review-3-pro" ? "review-3-pro" : path === "/review-3" || path === "/advice-3" ? "review-3" : "review";
   const team = c.get("team") as TeamCaller | undefined;
   const t0 = Date.now();
   // review-5 is the team's to test first (his words, Nov 27: "we'll be testing it before it goes out"): the public route
@@ -843,6 +845,7 @@ app.use("/team/review-3x2", teamAuth, multiGuard, teamBudget);
 app.use("/team/review-3x3", teamAuth, multiGuard, teamBudget);
 app.use("/team/review-5x3", teamAuth, multiGuard, teamBudget);
 app.use("/team/review-5x3-max", teamAuth, multiGuard, teamBudget);
+app.use("/team/advice-3", teamAuth, adviceGuard, teamBudget);
 // The team's judging route (judge, judge-2, judge-3): one call, both sides from one caller, the allowance pays both seats.
 app.use("/team/judge", teamAuth, teamJudgeGuard, teamBudget);
 app.use("/team/judge-2", teamAuth, teamJudgeGuard, teamBudget);
@@ -1374,7 +1377,7 @@ async function callerHash(c: any): Promise<string | undefined> {
 
 /** Runs every committed reviewer in parallel, so no reviewer sees another's verdict. All are waited for before the
  * caller gives the slots back. */
-function runReviewers(c: any, commitment: any, input: any, lease: SlotLease, budgetMs: number, calls?: ReviewerCall[]) {
+function runReviewers(c: any, commitment: any, input: any, lease: SlotLease, budgetMs: number, calls?: ReviewerCall[], how?: ReviewerHow) {
   const fake = fakeAiConfig(c.env, { mix: c.req.header("x-test-fake-mix"), delay: c.req.header("x-test-fake-delay") });
   const keys = { ANTHROPIC_API_KEY: c.env.ANTHROPIC_API_KEY, OPENROUTER_API_KEY: c.env.OPENROUTER_API_KEY, fake };
   return Promise.allSettled(
@@ -1385,6 +1388,7 @@ function runReviewers(c: any, commitment: any, input: any, lease: SlotLease, bud
         onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)),
         onAccountProblem: (who, problem) => void inBackground(c, recordAccountProblem(c.env, who, problem)),
         onCall: calls ? (call) => void calls.push(call) : undefined,
+        ...(how ? { how } : {}),
       }),
     ),
   );
@@ -1493,6 +1497,97 @@ app.post("/review", (c) => handleReview(c, "review"));
 app.post("/review-3", (c) => handleReview(c, "review-3"));
 app.post("/review-3-pro", (c) => handleReview(c, "review-3-pro"));
 app.post("/review-5", (c) => handleReview(c, "review-5"));
+
+// ---------- the advice tier (advice.ts; DESIGN-v0.3): the team's route first ----------
+
+/** The advice tier's price for the team allowance until the pilot sets it: review-3's price times 1.5 (advice answers
+ * run longer than review answers). ADVICE_3_PRICE_USD overrides it. */
+function adviceCostMicro(env: Env): number {
+  const set = String(env.ADVICE_3_PRICE_USD ?? "").trim();
+  const usd = set !== "" && Number.isFinite(Number(set)) && Number(set) > 0 ? Number(set) : (priceMicro(reviewPrices(env)["review-3"]) * 1.5) / 1_000_000;
+  return Math.round(usd * 1_000_000);
+}
+
+/** Before anything is used: advice takes a review's body except criteria (advice scores nothing) and a pre-judge's
+ * brief (v1), then runs review-3's guard (the input, the panel, consent, the screens, the slots), at the advice price. */
+async function adviceGuard(c: any, next: any) {
+  const body = await c.req.json().catch(() => null);
+  if (body && typeof body === "object" && body.criteria !== undefined) return err(400, "Advice takes no criteria: it scores nothing. Send task and output (title, panel and preset are optional). Nothing was used.");
+  if (body && typeof body === "object" && body.prejudge) return err(400, "Advice doesn't take a pre-judge's brief yet. Nothing was used.");
+  c.set("advice", true);
+  return reviewGuard(c, async () => {
+    const g = c.get("review");
+    if (g) g.cost_micro = adviceCostMicro(c.env);
+    return next();
+  });
+}
+
+/** Advice: each of review-3's three models gives up to 5 suggestions, checked in code (advice.ts parseAdvice) and signed
+ * side by side with no verdict. As with a review, a model that gives no usable answer fails the call: nothing is used. */
+async function handleAdvice(c: any) {
+  const g = c.get("review") as
+    | { tier: ReviewTier; input: any; commitment: any; t0: number; lease?: SlotLease; caller?: string; failLimit?: number; reservation?: string; recorded?: boolean }
+    | undefined;
+  // The team's route only, for now: its guard always takes the slots (a team call is a paying call).
+  if (!g || g.tier !== "review-3" || !c.get("advice") || !c.get("team") || !g.lease) return err(503, "Advice is temporarily unavailable. Nothing was used.");
+  const failLimit = g.failLimit ?? 10;
+  const { input, commitment, caller } = g;
+  const calls: ReviewerCall[] = [];
+  const lease = g.lease;
+  const started = Date.now();
+  let settled: PromiseSettledResult<any>[];
+  try {
+    const budgetMs = reviewBudget({ budgetMs: REVIEWER_BUDGET_MS, elapsedMs: started - g.t0, header: undefined });
+    if (budgetMs === null) {
+      await releaseReservation(c, caller, failLimit, g.reservation);
+      g.recorded = true;
+      return busy(10, "not enough time was left for the advice.");
+    }
+    settled = await runReviewers(c, commitment, input, lease, budgetMs, calls, adviceHow(input));
+  } finally {
+    await lease.release();
+  }
+  const record = async (what: "record" | "record_ok") => {
+    g.recorded = true;
+    if (caller && c.env.LEDGER) await ledgerJson(c.env, caller, "review-fails", { caller, limit: failLimit, [what]: true, release_token: g.reservation }).catch(() => {});
+  };
+  const failed = settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+  if (failed) {
+    const msg = String(failed.reason?.message ?? failed.reason);
+    console.error(`advice failed after ${Date.now() - started}ms: ${msg.slice(0, 200)}`);
+    if (lease.capHit()) {
+      await releaseReservation(c, caller, failLimit, g.reservation);
+      g.recorded = true;
+      return busy(600, "the AI provider's account limit was reached; advice resumes when it's lifted.");
+    }
+    await record("record");
+    const why = `An advisor didn't return usable advice (${msg.slice(0, 200)}). Nothing was used; try again.`;
+    return new Response(JSON.stringify({ error: why, calls }), { status: 502, headers: { "content-type": "application/json" } });
+  }
+  const votes = settled.map((r) => (r as PromiseFulfilledResult<any>).value);
+  console.log(`advice ok in ${Date.now() - started}ms: ${votes.map((v) => `${v.model}=${v.suggestions?.length ?? 0}${v.dropped ? `(-${v.dropped})` : ""}`).join(" ")}`);
+  await record("record_ok");
+  const payload = await advicePayload({
+    input,
+    models: commitment.models,
+    advice: votes.map((v) => ({ model: v.model, model_reported: v.model_reported, draft: { suggestions: v.suggestions, nothing_further: v.nothing_further, dropped: v.dropped, ...(v.dropped_reasons ? { dropped_reasons: v.dropped_reasons } : {}) } })),
+    id: randomToken(12),
+    network: c.env.NETWORK,
+    funding: "team",
+    consent_version: consentRecorded(c),
+  });
+  const receipt = await signReceipt(payload, c.env.SIGNING_KEY, c.env.PUBLIC_KEY);
+  return c.json({
+    advice_id: payload.advice_id,
+    tier: ADVICE_TIER,
+    advice: payload.advice,
+    receipt,
+    calls,
+    note: `${ADVICE_NOTE} Save the receipt with the task and output: anyone holding all three can check the signature and that task_sha256 and output_sha256 match (sha256 of the exact UTF-8 text).`,
+  });
+}
+
+app.post("/team/advice-3", (c) => handleAdvice(c));
 
 /** Multi-part review (spec section 1): every reviewer reads every piece in one call, in parallel. Like handleReview,
  * a failure answers >= 400, so the payment never settles; a failure here uses up as many allowed failures as pieces. */
