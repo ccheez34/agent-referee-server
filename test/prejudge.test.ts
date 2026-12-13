@@ -164,6 +164,18 @@ test("parsePrejudge: a brief that fits a review; the lists whole or refused; cri
   assert.throws(() => parsePrejudge(JSON.stringify({ task: "Return the sum of two whole numbers.", please_confirm: ["x".repeat(501)] })), /please_confirm/);
 });
 
+// A live run (Dec 12, ten known questions on the default writer) found equal-weight criteria in 2 of the 8 questions that
+// rank nothing, against the prompt's own rule; its answer template showed "criteria" with weight 1. The template now
+// leaves criteria out, and the prompt says when to add them.
+test("PREJUDGE_SYSTEM's answer template has no criteria, and the prompt says equal weights aren't a ranking", () => {
+  const line = PREJUDGE_SYSTEM.split("\n").find((l) => l.startsWith('{"task"'));
+  assert.ok(line, "the template line is there");
+  const template = JSON.parse(line!);
+  assert.deepEqual(Object.keys(template), ["task", "changes", "please_confirm"]);
+  assert.match(PREJUDGE_SYSTEM, /Add criteria only where the question says what matters more or less/);
+  assert.match(PREJUDGE_SYSTEM, /Equal weights are not a ranking: a question that ranks nothing gets no "criteria"/);
+});
+
 test("briefSha256 covers the task and the criteria (none: null)", async () => {
   const a = await briefSha256("Return the sum.");
   assert.equal(a, await sha256Hex('{"criteria":null,"task":"Return the sum."}'));
