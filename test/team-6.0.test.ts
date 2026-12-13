@@ -33,12 +33,12 @@ test("both blocks list 6.0 as a member with the default daily budget, and agree"
   for (const seat of ["1.0", "2.0", "3.0", "4.0", "5.0"]) assert.ok(names.includes(seat), `${seat} still listed`);
 });
 
-test("both blocks put 6.0 in core-decisions with 1.0 to 5.0, and the pool stays $230", () => {
+test("both blocks put 6.0 in core-decisions with 1.0 to 5.0, and the pool is $390", () => {
   const groups = shipped("TEAM_GROUPS");
   assert.equal(groups.length, 2, "TEAM_GROUPS in the live block and in staging's");
   assert.equal(groups[0], groups[1], "the two blocks set the same pools");
   const entries = groups[0].split(";");
-  assert.equal(entries.find((g) => g.startsWith("core-decisions=")), "core-decisions=1.0,2.0,3.0,4.0,5.0,6.0:290.00");
+  assert.equal(entries.find((g) => g.startsWith("core-decisions=")), "core-decisions=1.0,2.0,3.0,4.0,5.0,6.0:390.00");
   assert.equal(entries.filter((g) => groupMembers(g).includes("6.0")).length, 1, "6.0 in one pool only");
 });
 
@@ -86,7 +86,7 @@ routeTest("6.0 is accepted and sees the core-decisions pool, the same one 5.0 sp
   assert.equal(six.body.team.member, "6.0");
   assert.equal(six.body.team.member_daily, "$25.00", "the default daily budget");
   assert.equal(six.body.team.group, "core-decisions");
-  assert.equal(six.body.team.group_total, "$290.00");
+  assert.equal(six.body.team.group_total, "$390.00");
   const r = await req(e, "/team/review", { ...WORK, panel: [SOL] }, as("5.0"));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const after = await req(e, "/team/allowance", undefined, as("6.0"));
