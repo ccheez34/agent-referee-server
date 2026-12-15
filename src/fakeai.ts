@@ -54,7 +54,7 @@ export async function fakeModelResponse(cfg: FakeAi, model: string, user: string
   if (kind === "500") return err(529, "overloaded_error", "Overloaded");
   if (kind === "cap") return openrouter ? err(402, "payment_required", "Insufficient credits") : err(429, "rate_limit_error", "enforced_spend_limit_reached: your organization reached its monthly spend limit");
   // A good answer: a review verdict, or a judge verdict naming the first party in the message.
-  const isReview = user.includes("<task>") && (/^=====OUTPUT [0-9a-f]{16}=====$/m.test(user) || user.includes("=====PIECE 1 of "));
+  const isReview = (/^=====TASK [0-9a-f]{16}=====$/m.test(user) && /^=====OUTPUT [0-9a-f]{16}=====$/m.test(user)) || (user.includes("<task>") && user.includes("=====PIECE 1 of "));
   const party = /party="([^"]+)"/.exec(user)?.[1] ?? /^=====SIDE (\S+) [0-9a-f]{16}=====$/m.exec(user)?.[1] ?? "alpha";
   // With criteria, a real reviewer scores each one (review.ts parseReview refuses an answer without them): 8 apiece here.
   const crit = /<criteria>\n([\s\S]*?)\n<\/criteria>/.exec(user)?.[1];

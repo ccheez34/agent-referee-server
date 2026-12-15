@@ -148,6 +148,11 @@ export type CreateInput = {
   panel?: "rotate" | string[] | string[][] | { picks: Record<string, string> }; // judge-2 / judge-3: which models judge (see choosePanel in judge.ts)
 };
 
+/** A title is one line (6.0's BM-1, Dec 15): no line break, line or paragraph separator, or other control character,
+ * so it can't start a block of its own where it's written into a reviewer's or judge's message. */
+export const TITLE_BREAK_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+export const TITLE_ONE_LINE = "title must be one line: no line breaks, tabs or other control characters.";
+
 export function validateCreate(body: any): { ok: true; value: CreateInput } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Body must be a JSON object." };
   const tier = canonicalTier(body.tier) as Tier;
@@ -167,6 +172,7 @@ export function validateCreate(body: any): { ok: true; value: CreateInput } | { 
   const title = body.title;
   if (title !== undefined && (typeof title !== "string" || title.length > LIMITS.maxTitle))
     return { ok: false, error: `title must be a string up to ${LIMITS.maxTitle} chars.` };
+  if (title !== undefined && TITLE_BREAK_RE.test(title)) return { ok: false, error: TITLE_ONE_LINE };
 
   const key = body.key;
   if (key !== undefined && (typeof key !== "string" || !KEY_RE.test(key)))
