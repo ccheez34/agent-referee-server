@@ -31,7 +31,7 @@ const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privat
 
 const OPUS = "claude-opus-5-5", LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol", NEON = "google/gemini-4-neon";
 const V3_PROMPT = "6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e"; // main 06a62fb's review prompt_sha256 (v3, until Dec 15)
-const V5_PROMPT = "67e66cd6eadaf0abdb9c141e006753585fd5787d575a3049df202fa7e7aa6358"; // review-v5's prompt_sha256 (the TASK's and the OUTPUT's boundary lines, Dec 15; amended by BM-1 before its first deploy)
+const V5_PROMPT = "9bffe01fcecef0633e96ae16918f783df4337c59cc0df3b9f37dba225d1387a5"; // review-v5's prompt_sha256 (the TASK's and the OUTPUT's boundary lines, Dec 15; amended by BM-1, then by the issue line's 300 characters, before its first deploy; was 67e66cd6eada before that line)
 const WORK = { task: "Write a function that adds two integers and returns the sum.", output: "function add(a, b) { return a + b; }" };
 
 test("the five presets, in his order; each one's criteria pass the request rules; review-3 panels are model_pool models from three companies", () => {

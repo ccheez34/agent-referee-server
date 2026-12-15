@@ -9,7 +9,7 @@
 // listed first is never an advantage. The service only combines the signed votes with a published rule,
 // so anyone can recompute the panel's decision from the receipt.
 
-import { readCriterionScores, sha256Hex } from "./logic.ts";
+import { keepUpTo, readCriterionScores, sha256Hex } from "./logic.ts";
 import { fakeModelResponse, type FakeAi } from "./fakeai.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import { priceOn, priceText, type PriceRow } from "./prices.ts";
@@ -572,11 +572,11 @@ export function parseVote(text: string, seats: string[], criteria: Criterion[] |
   const code = String(parsed.mistrial_code ?? "").trim().toLowerCase();
   return {
     winner: mistrial ? null : (parsed.winner as string),
-    mistrial_reason: mistrial ? String(parsed.mistrial_reason || "The judge found no fair decision possible.").slice(0, 500) : undefined,
+    mistrial_reason: mistrial ? keepUpTo(String(parsed.mistrial_reason || "The judge found no fair decision possible."), 500) : undefined,
     mistrial_code: mistrial ? ((JUDGE_MISTRIAL_CODES as readonly string[]).includes(code) ? code : "other") as MistrialCode : undefined,
     confidence: (["high", "medium", "low"].includes(conf) ? conf : "not given") as Confidence,
-    rule_applied: typeof parsed.rule_applied === "string" ? parsed.rule_applied.slice(0, 1000) : "",
-    reasoning: parsed.reasoning.slice(0, 2000),
+    rule_applied: typeof parsed.rule_applied === "string" ? keepUpTo(parsed.rule_applied, 1000) : "",
+    reasoning: keepUpTo(parsed.reasoning, 2000),
     scores,
   };
 }

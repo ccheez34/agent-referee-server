@@ -9,7 +9,7 @@
 // The request is stateless: nothing about it is stored. If any reviewer fails, the request fails before the
 // payment settles, so a failed review is never charged.
 
-import { LIMITS, TITLE_BREAK_RE, TITLE_ONE_LINE, canonicalJson, panelShapeError, randomToken, readCriterionScores, sha256Hex, validateCriteria } from "./logic.ts";
+import { LIMITS, TITLE_BREAK_RE, TITLE_ONE_LINE, canonicalJson, keepUpTo, panelShapeError, randomToken, readCriterionScores, sha256Hex, validateCriteria } from "./logic.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
@@ -26,7 +26,7 @@ export const isReviewTier = (t: string): t is ReviewTier => (REVIEW_TIERS as str
 export const REVIEW_VERDICTS = ["pass", "needs_changes", "fail", "cannot_assess"] as const;
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 
-export const REVIEW_LIMITS = { maxTask: 4000, maxOutput: 12000, maxIssues: 10, maxIssueLen: 300 };
+export const REVIEW_LIMITS = { maxTask: 4000, maxOutput: 12000, maxIssues: 10, maxIssueLen: 300, maxReasoningLen: 2000 };
 
 // v3 (Oct 27): adds the LENGTH section, so answers fit the reply budget without changing any verdict.
 // v5 (Dec 15): the OUTPUT sits between two boundary lines carrying a random token, as the multi-part tiers' pieces do
@@ -64,8 +64,8 @@ Give exactly one verdict:
 - cannot_assess: you can't judge it from what you were given (for example the task is unclear, or checking
   it needs information you don't have). Say what is missing in the reasoning.
 
-List the specific problems you found (most important first, at most 10, each one sentence). An empty list
-is fine for a pass.
+List the specific problems you found (most important first, at most 10, each one sentence of at most 300
+characters: the service cuts a longer one). An empty list is fine for a pass.
 
 If CRITERIA are given, score the output on EVERY criterion with a whole number from 0 (fails it) to 10 (fully
 meets it), using the criterion names exactly.
@@ -443,7 +443,8 @@ export function parseReviewCapped(text: string, criteria: Criterion[] | undefine
   if (!(REVIEW_VERDICTS as readonly string[]).includes(verdict)) throw new Error("reviewer returned an invalid verdict");
   if (typeof parsed.reasoning !== "string") throw new Error("reviewer returned no reasoning");
   const usable = (Array.isArray(parsed.issues) ? parsed.issues : []).filter((x: unknown) => typeof x === "string" && x.trim());
-  const issues = usable.slice(0, maxIssues).map((x: string) => x.slice(0, REVIEW_LIMITS.maxIssueLen));
+  // Kept to the limits, and a text the service cut says so (keepUpTo's mark): never cut silently.
+  const issues = usable.slice(0, maxIssues).map((x: string) => keepUpTo(x, REVIEW_LIMITS.maxIssueLen));
   let scores: Record<string, number> | undefined;
   if (criteria?.length && verdict !== "cannot_assess") {
     const s = parsed.scores;
@@ -457,7 +458,7 @@ export function parseReviewCapped(text: string, criteria: Criterion[] | undefine
     verdict: verdict as ReviewVerdict,
     confidence: (["high", "medium", "low"].includes(conf) ? conf : "not given") as Confidence,
     issues,
-    reasoning: parsed.reasoning.slice(0, 2000),
+    reasoning: keepUpTo(parsed.reasoning, REVIEW_LIMITS.maxReasoningLen),
     ...(scores ? { scores } : {}),
     dropped: usable.length - issues.length,
   };

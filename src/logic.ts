@@ -440,3 +440,16 @@ function picksError(v: { picks?: unknown }, tier: string, seats: string[]): stri
   if (!ms.every((m) => typeof m === "string" && m.length > 0 && m.length <= 80) || ms[0] === ms[1]) return err;
   return null;
 }
+
+/** The mark at the end of a model's text that the service shortened (U+2026), so a reader can tell the service cut it,
+ * not the model. */
+export const CUT_MARK = "\u2026";
+/** A model's text kept to at most `max` characters. A longer text is cut and ends with CUT_MARK (the whole result still
+ * at most `max`), and a surrogate pair is never split. A text within the limit comes back unchanged. */
+export function keepUpTo(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = max - CUT_MARK.length;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--; // the low half of this pair would be cut off: keep neither half
+  return text.slice(0, end) + CUT_MARK;
+}
