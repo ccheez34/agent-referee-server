@@ -41,7 +41,7 @@ test("review input is validated before anything is charged", () => {
 
 test("the message puts task and output in fixed sections; the commitment pins models and prompt", async () => {
   const m = buildReviewMessage(input.task, input.output, "Sum", [{ name: "accuracy", weight: 2 }]);
-  assert.match(m, /^TITLE: Sum\n\n<task>\nAdd 2 and 2[\s\S]*<criteria>\n- accuracy \(weight 2\)\n<\/criteria>\n\n=====OUTPUT ([0-9a-f]{16})=====\n4\n=====END OUTPUT \1=====$/);
+  assert.match(m, /^TITLE: Sum\n\n=====TASK ([0-9a-f]{16})=====\nAdd 2 and 2[\s\S]*=====END TASK \1=====\n\n<criteria>\n- accuracy \(weight 2\)\n<\/criteria>\n\n=====OUTPUT \1=====\n4\n=====END OUTPUT \1=====$/);
   const one = await reviewCommitment("review", {});
   assert.deepEqual(one.models, ["claude-sonnet-5-5"]);
   assert.equal(one.decision_rule, "single");

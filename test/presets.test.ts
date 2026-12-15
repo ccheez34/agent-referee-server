@@ -31,7 +31,7 @@ const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privat
 
 const OPUS = "claude-opus-5-5", LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol", NEON = "google/gemini-4-neon";
 const V3_PROMPT = "6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e"; // main 06a62fb's review prompt_sha256 (v3, until Dec 15)
-const V5_PROMPT = "b8166c89a8afab42f2c58154b9b996f05410de528300c72ea4a009ad7f3f9477"; // review-v5's prompt_sha256 (the OUTPUT's boundary lines, Dec 15)
+const V5_PROMPT = "67e66cd6eadaf0abdb9c141e006753585fd5787d575a3049df202fa7e7aa6358"; // review-v5's prompt_sha256 (the TASK's and the OUTPUT's boundary lines, Dec 15; amended by BM-1 before its first deploy)
 const WORK = { task: "Write a function that adds two integers and returns the sum.", output: "function add(a, b) { return a + b; }" };
 
 test("the five presets, in his order; each one's criteria pass the request rules; review-3 panels are model_pool models from three companies", () => {
@@ -71,8 +71,8 @@ test("the preset prompt: the plain one plus one paragraph; the message gets a <f
   assert.equal(pre.prompt_sha256, await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`));
   const p = findPreset("handoff")!;
   const msg = buildReviewMessage("T task here", "O", undefined, p.criteria, presetFocusText(p));
-  assert.ok(msg.indexOf("</task>") < msg.indexOf("<focus>\nPreset handoff v1.") && msg.indexOf("</focus>") < msg.indexOf("<criteria>") && msg.indexOf("</criteria>") < msg.indexOf("=====OUTPUT "));
-  assert.equal(buildReviewMessage("T task here", "O", undefined, undefined, undefined, "0123456789abcdef"), "<task>\nT task here\n</task>\n\n=====OUTPUT 0123456789abcdef=====\nO\n=====END OUTPUT 0123456789abcdef=====", "no focus: no focus block");
+  assert.ok(msg.indexOf("=====END TASK ") < msg.indexOf("<focus>\nPreset handoff v1.") && msg.indexOf("</focus>") < msg.indexOf("<criteria>") && msg.indexOf("</criteria>") < msg.indexOf("=====OUTPUT "));
+  assert.equal(buildReviewMessage("T task here", "O", undefined, undefined, undefined, "0123456789abcdef"), "=====TASK 0123456789abcdef=====\nT task here\n=====END TASK 0123456789abcdef=====\n\n=====OUTPUT 0123456789abcdef=====\nO\n=====END OUTPUT 0123456789abcdef=====", "no focus: no focus block");
 });
 
 test("validateReview: preset fills criteria and review-3's panel only when the request has none; unknown names refused; free keeps the default panel", () => {
@@ -106,7 +106,7 @@ test("validateReview: preset fills criteria and review-3's panel only when the r
   assert.ok(REVIEW_LIMITS.maxTask > 0);
 });
 
-test("runOneReviewer sends the preset system prompt and the focus block when the input has a preset, and v3 otherwise", async () => {
+test("runOneReviewer sends the preset system prompt and the focus block when the input has a preset, and the plain one otherwise", async () => {
   const orig = globalThis.fetch;
   const seen: any[] = [];
   globalThis.fetch = (async (_u: any, i: any) => {
@@ -121,7 +121,7 @@ test("runOneReviewer sends the preset system prompt and the focus block when the
     assert.equal(vote.verdict, "pass");
     assert.equal(vote.total, 9 * 100);
     assert.equal(seen[0].system, REVIEW_SYSTEM_PRESET);
-    assert.match(seen[0].messages[0].content, /<\/task>\n\n<focus>\nPreset writing v1\. When judging the OUTPUT, also look at:\n- Does it say/);
+    assert.match(seen[0].messages[0].content, /=====END TASK [0-9a-f]{16}=====\n\n<focus>\nPreset writing v1\. When judging the OUTPUT, also look at:\n- Does it say/);
     const plain = validateReview(WORK, "review");
     assert.ok(plain.ok);
     if (!plain.ok) return;

@@ -536,7 +536,7 @@ test("§10 item 3 (v2.2): judge-2 rotate with the shipped judge pool seats two d
 });
 
 test("§10 item 6: reviews' commitments and prompt hash are main's, and review-3 falls back to DEFAULT_REVIEW_3_MODELS", async () => {
-  const PROMPT = "b8166c89a8afab42f2c58154b9b996f05410de528300c72ea4a009ad7f3f9477"; // review-v5 (Dec 15); v3's was 6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e (main 2aa89f2, Oct 30)
+  const PROMPT = "67e66cd6eadaf0abdb9c141e006753585fd5787d575a3049df202fa7e7aa6358"; // review-v5 (Dec 15, as amended by BM-1 before its first deploy); v3's was 6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e (main 2aa89f2, Oct 30)
   const env: any = { ...SHIPPED };
   const one = await reviewCommitment("review", env);
   const three = await reviewCommitment("review-3", env);
@@ -697,7 +697,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // to 600 seconds); nothing else (checked key by key).
   // Four of five and the long calls (Dec 9) changed two values, how_votes_combine (a five-reviewer review still counts when
   // one reviewer gives no answer) and timeouts (the slow models' 235-second call); nothing else (checked key by key).
-  // The OUTPUT's boundary lines (review-v5, Dec 15) changed 15 values and nothing else (checked key by key): system_prompt,
+  // The TASK's and OUTPUT's boundary lines (review-v5, Dec 15, with 6.0's BM-1 before its first deploy) changed 15 values
+  // and nothing else (checked key by key): system_prompt,
   // message_format, each single-piece tier's format_version and prompt_sha256 (review, review-3, review-3-pro, review-5),
   // and presets.preset_prompt's four plus presets.receipt, which names the preset format's version.
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");

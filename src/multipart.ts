@@ -9,7 +9,7 @@
 //
 // "Characters" everywhere means UTF-16 code units, the way JavaScript's .length counts.
 
-import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validateCriteria } from "./logic.ts";
+import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validateCriteria, TITLE_BREAK_RE, TITLE_ONE_LINE } from "./logic.ts";
 import { allowedModels, choosePanel, companyOf, priceCapChecked, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
@@ -428,6 +428,7 @@ export function validateMultiReview(body: any, tier: MultiTier): { ok: true; val
     return { ok: false, error: `task must be what the agent was asked to do, 10 to ${REVIEW_LIMITS.maxTask} characters.` };
   if (title !== undefined && (typeof title !== "string" || title.length > LIMITS.maxTitle))
     return { ok: false, error: `title must be a string up to ${LIMITS.maxTitle} characters.` };
+  if (title !== undefined && TITLE_BREAK_RE.test(title)) return { ok: false, error: TITLE_ONE_LINE };
   if (!Array.isArray(pieces) || pieces.length !== n)
     return { ok: false, error: `pieces must be exactly ${n} items on ${tier}${Array.isArray(pieces) ? ` (got ${pieces.length})` : ""}. ${shape}` };
   const out: Piece[] = [];
