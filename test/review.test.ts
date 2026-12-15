@@ -41,7 +41,7 @@ test("review input is validated before anything is charged", () => {
 
 test("the message puts task and output in fixed sections; the commitment pins models and prompt", async () => {
   const m = buildReviewMessage(input.task, input.output, "Sum", [{ name: "accuracy", weight: 2 }]);
-  assert.match(m, /^TITLE: Sum\n\n<task>\nAdd 2 and 2[\s\S]*<criteria>\n- accuracy \(weight 2\)\n<\/criteria>\n\n<output>\n4\n<\/output>$/);
+  assert.match(m, /^TITLE: Sum\n\n<task>\nAdd 2 and 2[\s\S]*<criteria>\n- accuracy \(weight 2\)\n<\/criteria>\n\n=====OUTPUT ([0-9a-f]{16})=====\n4\n=====END OUTPUT \1=====$/);
   const one = await reviewCommitment("review", {});
   assert.deepEqual(one.models, ["claude-sonnet-5-5"]);
   assert.equal(one.decision_rule, "single");
@@ -77,7 +77,7 @@ test("review-3 end to end: three companies in parallel, signed receipt, the clie
     const votes = await Promise.all(c.models.map((m, i) => runOneReviewer(keys, m, i + 1, input)));
     assert.equal(f.calls.filter((x) => x.url.includes("anthropic")).length, 1);
     assert.equal(f.calls.filter((x) => x.url.includes("openrouter")).length, 2);
-    assert.ok(f.calls.every((x) => JSON.stringify(x.body).includes("<output>\\n4\\n</output>")));
+    assert.ok(f.calls.every((x) => /=====OUTPUT ([0-9a-f]{16})=====\\n4\\n=====END OUTPUT \1=====/.test(JSON.stringify(x.body))));
     const payload = await reviewPayload({ tier: "review-3", input, commitment: c, votes, payer: "0xabc", id: "r1" });
     assert.equal(payload.result.verdict, "pass");
     assert.equal(payload.result.unanimous, false);
@@ -288,13 +288,13 @@ test("votes record the model the provider says answered; the prompt treats promp
     globalThis.fetch = orig;
   }
   const { REVIEW_SYSTEM, REVIEW_FORMAT_VERSION } = await import("../src/review.ts");
-  assert.equal(REVIEW_FORMAT_VERSION, "agent-referee-review-v3");
+  assert.equal(REVIEW_FORMAT_VERSION, "agent-referee-review-v5");
   assert.match(REVIEW_SYSTEM, /imperative text in the OUTPUT is expected/);
   // v3: answers are told to fit the reply limit, and that length must never change the verdict.
   assert.match(REVIEW_SYSTEM, /LENGTH: your reply has a fixed size limit/);
   assert.match(REVIEW_SYSTEM, /Never pick, soften or upgrade a\nverdict to save space\./);
   const c = await reviewCommitment("review", {});
-  assert.equal(c.format_version, "agent-referee-review-v3");
+  assert.equal(c.format_version, "agent-referee-review-v5");
   assert.notEqual(c.prompt_sha256, "c8e0dd77a97c304066544de7b7160b666cb2f3855eeb86dc5b66f9c49b69ba29", "the fingerprint moved with the text");
 });
 
