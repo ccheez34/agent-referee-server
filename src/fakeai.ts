@@ -54,7 +54,7 @@ export async function fakeModelResponse(cfg: FakeAi, model: string, user: string
   if (kind === "500") return err(529, "overloaded_error", "Overloaded");
   if (kind === "cap") return openrouter ? err(402, "payment_required", "Insufficient credits") : err(429, "rate_limit_error", "enforced_spend_limit_reached: your organization reached its monthly spend limit");
   // A good answer: a review verdict, or a judge verdict naming the first party in the message.
-  const isReview = user.includes("<task>") && (user.includes("<output>") || user.includes("=====PIECE 1 of "));
+  const isReview = user.includes("<task>") && (/^=====OUTPUT [0-9a-f]{16}=====$/m.test(user) || user.includes("=====PIECE 1 of "));
   const party = /party="([^"]+)"/.exec(user)?.[1] ?? /^=====SIDE (\S+) [0-9a-f]{16}=====$/m.exec(user)?.[1] ?? "alpha";
   // With criteria, a real reviewer scores each one (review.ts parseReview refuses an answer without them): 8 apiece here.
   const crit = /<criteria>\n([\s\S]*?)\n<\/criteria>/.exec(user)?.[1];
@@ -70,7 +70,7 @@ export async function fakeModelResponse(cfg: FakeAi, model: string, user: string
   });
   // The advice tier's advisor (advice.ts): three suggestions quoting the start of the work, so the quote check passes.
   // "BROKEN-ADVISOR" in the task makes the answer unusable, so the tests can reach that path.
-  const work = /<work>\n([\s\S]*)\n<\/work>$/.exec(user)?.[1];
+  const work = /=====WORK ([0-9a-f]{16})=====\n([\s\S]*)\n=====END WORK \1=====$/.exec(user)?.[2];
   const advice = work === undefined ? "" : user.includes("BROKEN-ADVISOR") ? "not a JSON answer" : JSON.stringify({
     suggestions: [1, 2, 3].map((n) => ({
       title: `Fake staging suggestion ${n}`,

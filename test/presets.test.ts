@@ -30,7 +30,8 @@ const b64 = (b: ArrayBuffer) => Buffer.from(b).toString("base64");
 const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privateKey)), PUBLIC_KEY: b64((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer) };
 
 const OPUS = "claude-opus-5-5", LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol", NEON = "google/gemini-4-neon";
-const V3_PROMPT = "6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e"; // main 06a62fb's review prompt_sha256
+const V3_PROMPT = "6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e"; // main 06a62fb's review prompt_sha256 (v3, until Dec 15)
+const V5_PROMPT = "b8166c89a8afab42f2c58154b9b996f05410de528300c72ea4a009ad7f3f9477"; // review-v5's prompt_sha256 (the OUTPUT's boundary lines, Dec 15)
 const WORK = { task: "Write a function that adds two integers and returns the sum.", output: "function add(a, b) { return a + b; }" };
 
 test("the five presets, in his order; each one's criteria pass the request rules; review-3 panels are model_pool models from three companies", () => {
@@ -51,9 +52,9 @@ test("the five presets, in his order; each one's criteria pass the request rules
   assert.throws(() => (REVIEW_PRESETS as any).push({}), "the list is frozen");
 });
 
-test("the preset prompt: v3 plus one paragraph; the message gets a <focus> block after the task; reviews without a preset keep v3", async () => {
-  assert.equal(REVIEW_FORMAT_VERSION, "agent-referee-review-v3");
-  assert.equal(REVIEW_PRESET_FORMAT_VERSION, "agent-referee-review-v3-preset");
+test("the preset prompt: the plain one plus one paragraph; the message gets a <focus> block after the task; reviews without a preset keep the plain one", async () => {
+  assert.equal(REVIEW_FORMAT_VERSION, "agent-referee-review-v5");
+  assert.equal(REVIEW_PRESET_FORMAT_VERSION, "agent-referee-review-v5-preset");
   const extra = REVIEW_SYSTEM_PRESET.length - REVIEW_SYSTEM.length;
   assert.ok(extra > 100 && extra < 500);
   const at = REVIEW_SYSTEM_PRESET.indexOf("You will also receive a FOCUS");
@@ -62,15 +63,16 @@ test("the preset prompt: v3 plus one paragraph; the message gets a <focus> block
   assert.match(REVIEW_MESSAGE_FORMAT_PRESET, /<focus>/);
   assert.doesNotMatch(REVIEW_MESSAGE_FORMAT, /focus/);
   const plain = await reviewCommitment("review-3", {});
-  assert.equal(plain.prompt_sha256, V3_PROMPT, "no preset: the same fingerprint as before presets");
+  assert.equal(plain.prompt_sha256, V5_PROMPT, "no preset: the plain format's fingerprint");
+  assert.notEqual(plain.prompt_sha256, V3_PROMPT, "v5 moved it from v3's");
   assert.equal(plain.format_version, REVIEW_FORMAT_VERSION);
   const pre = await reviewCommitment("review-3", {}, undefined, undefined, 0, Date.now(), { preset: true });
   assert.equal(pre.format_version, REVIEW_PRESET_FORMAT_VERSION);
   assert.equal(pre.prompt_sha256, await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`));
   const p = findPreset("handoff")!;
   const msg = buildReviewMessage("T task here", "O", undefined, p.criteria, presetFocusText(p));
-  assert.ok(msg.indexOf("</task>") < msg.indexOf("<focus>\nPreset handoff v1.") && msg.indexOf("</focus>") < msg.indexOf("<criteria>") && msg.indexOf("</criteria>") < msg.indexOf("<output>"));
-  assert.equal(buildReviewMessage("T task here", "O"), "<task>\nT task here\n</task>\n\n<output>\nO\n</output>", "no focus: unchanged");
+  assert.ok(msg.indexOf("</task>") < msg.indexOf("<focus>\nPreset handoff v1.") && msg.indexOf("</focus>") < msg.indexOf("<criteria>") && msg.indexOf("</criteria>") < msg.indexOf("=====OUTPUT "));
+  assert.equal(buildReviewMessage("T task here", "O", undefined, undefined, undefined, "0123456789abcdef"), "<task>\nT task here\n</task>\n\n=====OUTPUT 0123456789abcdef=====\nO\n=====END OUTPUT 0123456789abcdef=====", "no focus: no focus block");
 });
 
 test("validateReview: preset fills criteria and review-3's panel only when the request has none; unknown names refused; free keeps the default panel", () => {
@@ -178,7 +180,7 @@ routeTest("a review-3 with the code-review preset: its panel, criteria and promp
   assert.match(JSON.stringify(pay.body), /"maxAmountRequired":"200000"/, "review-3's standard price");
   // no preset: v3, no preset field
   const plain = await req(e, "/review-3", WORK);
-  assert.equal(plain.body.receipt.payload.reviewers.prompt_sha256, V3_PROMPT);
+  assert.equal(plain.body.receipt.payload.reviewers.prompt_sha256, V5_PROMPT);
   assert.equal(plain.body.receipt.payload.preset, undefined);
 });
 
@@ -255,6 +257,6 @@ routeTest("GET /reviewers lists the presets with their sha256, focus text and th
   assert.match(r.body.free.how, /preset included/);
   assert.equal(pr.preset_prompt.format_version, REVIEW_PRESET_FORMAT_VERSION);
   assert.equal(pr.preset_prompt.prompt_sha256, await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`));
-  assert.equal(r.body.tiers["review-3"].prompt_sha256, V3_PROMPT);
+  assert.equal(r.body.tiers["review-3"].prompt_sha256, V5_PROMPT);
   assert.match(r.body.how, /preset\?/);
 });
