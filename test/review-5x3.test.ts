@@ -23,14 +23,14 @@ const FABLE = "claude-fable-5-2", CARBON = "google/gemini-4-carbon", GROK = "x-a
 const PIECE = (n: number) => ({ name: `part${n}.js`, text: `function f${n}(a, b) { return a + b; } // piece ${n}` });
 const WORK = { task: "Write three JavaScript helpers that each add two integers and return the sum.", pieces: [PIECE(1), PIECE(2), PIECE(3)] };
 
-test("max: each model at its highest offered effort, Carbon at medium, with that level's room", async () => {
+test("max: each model at its highest offered effort and that level's room; Carbon at medium, with its own room", async () => {
   assert.equal(multi5MaxEffort(FABLE), "high");
   assert.equal(multi5MaxEffort(GROK), "high");
   assert.equal(multi5MaxEffort(CARBON), "medium");
   const c = await multi5Commitment("review-5x3-max", {});
   assert.deepEqual(c.models, FIVE);
   assert.equal(c.decision_rule, "majority");
-  assert.deepEqual(c.efforts?.[CARBON], { level: "medium", max_tokens: EFFORT_SETTINGS.medium.maxTokens });
+  assert.deepEqual(c.efforts?.[CARBON], { level: "medium", max_tokens: 32_768 }, "Carbon's own room: the most one request allows");
   assert.deepEqual(c.efforts?.[FABLE], { level: "high", max_tokens: EFFORT_SETTINGS.high.maxTokens });
   const plain = await multi5Commitment("review-5x3", {});
   assert.equal(plain.efforts, undefined, "review-5x3 records no effort: each model as on the multi-part tiers");
@@ -97,6 +97,10 @@ routeTest("team review-5x3: review-5's five read all three pieces, majority, $2.
   assert.deepEqual(r.body.receipt.payload.reviewers.models, FIVE);
   assert.equal(r.body.receipt.payload.votes.length, 5);
   assert.equal(r.body.receipt.payload.pieces.length, 3);
+  assert.ok(Array.isArray(r.body.calls) && r.body.calls.length >= 5, "the team gets each call's time and tokens, as on the single tiers");
+  assert.ok(r.body.calls.every((x: any) => FIVE.includes(x.model) && typeof x.ms === "number" && typeof x.outcome === "string"));
+  assert.equal(r.body.operator, undefined, "operator.calls stays the operator's");
+  assert.equal(JSON.stringify(r.body.receipt).includes("try_number"), false, "never in the signed receipt");
   assert.equal(await spent(e), "$2.50");
 });
 
@@ -104,7 +108,7 @@ routeTest("team review-5x3-max: the receipt records each reviewer's level and ro
   const e = service({ MULTI_PART_ENABLED: "true" });
   const r = await req(e, "/team/review-5x3-max", WORK, asTeam);
   assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 400));
-  assert.deepEqual(r.body.receipt.payload.reviewers.efforts[CARBON], { level: "medium", max_tokens: EFFORT_SETTINGS.medium.maxTokens });
+  assert.deepEqual(r.body.receipt.payload.reviewers.efforts[CARBON], { level: "medium", max_tokens: 32_768 }, "Carbon's own room on max");
   assert.deepEqual(r.body.receipt.payload.reviewers.efforts[GROK], { level: "high", max_tokens: EFFORT_SETTINGS.high.maxTokens });
   assert.equal(await spent(e), "$5.00");
 });

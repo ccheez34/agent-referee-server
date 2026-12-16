@@ -12,7 +12,7 @@ import { EFFORT_SETTINGS, DEFAULT_REVIEW_5_MODELS, runOneReviewer } from "../src
 import { OPENROUTER_MAX_PRICE } from "../src/judge.ts";
 import {
   MODEL_OUTPUT_LIMITS, MULTI_PART_TEAM_TRIAL_MODELS, MULTI_BUDGET_MS, MULTI_CALL_TIMEOUT_MS, MULTI_LEASE_MS, MULTI_CALL_MARGIN_MS,
-  MULTI5_TEAM_BUDGET_MS, MULTI5_TEAM_LEASE_MS, MultiClosedError, multi5Commitment, multi5MaxTokens, multiModels, multiReviewerHow,
+  MULTI5_TEAM_BUDGET_MS, MULTI5_TEAM_LEASE_MS, MultiClosedError, multi5Commitment, multi5MaxTokens, MULTI5_MAX_ROOM_EXCEPTIONS, multi5MaxEffort, multiModels, multiReviewerHow,
   multiTiming, outputLimitChecked, pickMultiPanel,
 } from "../src/multipart.ts";
 
@@ -97,7 +97,17 @@ test("review-5x3 and its max refuse before payment when one of the five has no r
 test("max's room is its level's room, never above the published limit", async () => {
   for (const m of FIVE) assert.ok(multi5MaxTokens(m) <= (MODEL_OUTPUT_LIMITS[m] as number), m);
   assert.equal(multi5MaxTokens(GROK), EFFORT_SETTINGS.high.maxTokens, "today no limit is below the room");
-  assert.equal(multi5MaxTokens(CARBON), EFFORT_SETTINGS.medium.maxTokens);
+  assert.equal(multi5MaxTokens(CARBON), 32_768, "Carbon's own room on max: the most one request allows");
+  assert.equal(MULTI5_MAX_ROOM_EXCEPTIONS[CARBON], MODEL_OUTPUT_LIMITS[CARBON], "its room is its published limit");
+  assert.equal(multi5MaxEffort(CARBON), "medium", "its level stays medium");
+  await withLimits({ [CARBON]: 20_000 }, async () => {
+    assert.equal(multi5MaxTokens(CARBON), 20_000, "its own room is never above the published limit either");
+    assert.deepEqual((await multi5Commitment("review-5x3-max", {})).efforts?.[CARBON], { level: "medium", max_tokens: 20_000 });
+  });
+  const carbonHow = multiReviewerHow(CARBON, { task: "t", pieces: [{ text: "a" }, { text: "b" }, { text: "c" }] }, "tok", {}, "review-5x3-max");
+  assert.equal(carbonHow.openRouterMaxTokens, 32_768);
+  assert.equal(carbonHow.openRouterEffort, "medium");
+  assert.equal(multiReviewerHow(CARBON, { task: "t", pieces: [{ text: "a" }, { text: "b" }, { text: "c" }] }, "tok", {}, "review-5x3").openRouterMaxTokens === 32_768, false, "the other 5x3 tier keeps its room");
   await withLimits({ [GROK]: 8_000 }, async () => {
     assert.equal(multi5MaxTokens(GROK), 8_000);
     const c = await multi5Commitment("review-5x3-max", {});
