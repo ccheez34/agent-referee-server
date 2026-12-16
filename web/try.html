@@ -39,6 +39,11 @@
   .row select { width: 100%; }
   p code { overflow-wrap: anywhere; }
   h2.tool { font-size: 1rem; margin: 0 0 6px; }
+  .draft { border: 1px solid var(--edge); border-radius: 8px; padding: 4px 12px 12px; margin-top: 12px; overflow-wrap: anywhere; }
+  .draft h3 { font-size: 0.95rem; margin: 12px 0 4px; }
+  .draft pre { white-space: pre-wrap; max-height: none; font-size: 0.95rem; }
+  label.tick { display: flex; gap: 8px; align-items: baseline; }
+  label.tick input { width: auto; }
   #key-shown { overflow-wrap: anywhere; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
   .row > div { flex: 1 1 160px; }
@@ -87,8 +92,18 @@
     <h2 class="tool">Free sealed review</h2>
     <p class="muted">Independent AI reviewers check a piece of work against the task it was given. Free: <span id="r-allowance">a few reviews a day</span> from each internet connection (IP address), while the service's shared free budget lasts. The reviewers are AI models, and they can be wrong.</p>
     <p class="muted"><strong>What you type leaves your browser:</strong> it's sent to Agent Referee and on to the AI companies that review it. Leave out secrets and personal data. The receipt stores fingerprints of your text, not the text, though reviewers' comments may quote parts of it.</p>
+    <details id="d-box" hidden>
+      <summary>Not sure how to word the task? Get a draft from your own question <span class="hint">(optional, free)</span></summary>
+      <p class="muted">Say in your own words what the work should be checked against. A small AI model writes a clear task from it, lists what it changed and what you should confirm, and you decide whether to use it. It sees this question only, never the work, and it judges nothing. Free: <span id="d-allowance">a few drafts a day</span> from each internet connection, inside the same shared free budget.</p>
+      <p class="muted"><strong>Your question leaves your browser too:</strong> it's sent to Agent Referee and on to the company whose model writes the draft. Leave out secrets and personal data.</p>
+      <div class="lab"><label for="d-q">Your question <span class="hint">(what should the work be checked against?)</span></label><span class="cnt" id="d-q-n"></span></div>
+      <textarea id="d-q" aria-describedby="d-q-n" placeholder="For example: Does this SQL really give me the ten newest orders, and will it stay fast on a big table?"></textarea>
+      <button class="go" id="d-go">Draft the task</button>
+      <div class="out" id="d-out" aria-live="polite"></div>
+    </details>
     <div class="lab"><label for="r-task">Task <span class="hint">(what the work was supposed to do)</span></label><span class="cnt" id="r-task-n"></span></div>
     <textarea id="r-task" aria-describedby="r-task-n" placeholder="For example: Write a SQL query returning the 10 newest orders."></textarea>
+    <div id="d-note" aria-live="polite"></div>
     <div class="lab"><label for="r-output">Output <span class="hint">(the work to check)</span></label><span class="cnt" id="r-output-n"></span></div>
     <textarea id="r-output" aria-describedby="r-output-n" placeholder="For example: SELECT * FROM orders ORDER BY created_at DESC LIMIT 10;"></textarea>
     <div class="row">
@@ -285,6 +300,7 @@ if (!keysReady) disableAll(); // in test mode, nothing runs until the test servi
     const per = rv.free?.per_address_per_day;
     if (Number.isInteger(per?.review) && Number.isInteger(per?.["review-3"]))
       $("r-allowance").textContent = `${per.review} single review${per.review === 1 ? "" : "s"} and ${per["review-3"]} three-reviewer review${per["review-3"] === 1 ? "" : "s"} a day`;
+    offerDraft(rv);
   } catch {}
 })();
 
@@ -341,6 +357,8 @@ function errorHtml(e) {
 // 1. Free review, typed or from files. Limits as the service publishes them (GET /reviewers), these until it answers.
 const LIMITS = { task: 4000, output: 12000, minTask: 10 };
 const files = { task: null, output: null }; // text read from the files tab
+const DRAFT = { min: 10, max: 3500, panels: {} }; // the optional draft's limits, and each tier's usual reviewers
+let draft = null; // the draft the visitor chose to use
 function showCount(id, text, max, min = 0) {
   const n = text == null ? null : text.length; // UTF-16 code units, the way the service counts
   const el = $(id);
@@ -354,6 +372,7 @@ function countAll() {
   showCount("r-output-n", $("r-output").value, LIMITS.output);
   showCount("f-task-n", files.task, LIMITS.task, LIMITS.minTask);
   showCount("f-output-n", files.output, LIMITS.output);
+  showCount("d-q-n", $("d-q").value, DRAFT.max, DRAFT.min);
 }
 countAll();
 $("r-task").addEventListener("input", countAll);
@@ -391,14 +410,108 @@ for (const which of ["task", "output"]) {
   });
 }
 
-async function runReview(task, output, tier, panel, btn, outEl) {
+// 1c. The optional draft (the service's pre-judge): a small model words the task from the visitor's question, the
+// visitor reads it and decides, and the review then carries the draft's signed receipt. The service refuses a draft
+// that was changed, and it keeps the draft's writer off the panel that reviews it.
+/** The service's answer, checked before anything in it can be used: its receipt is signed by the service and is about
+ * exactly this question, this task and weights, and these two lists. Throws a plain Error otherwise. */
+async function readDraft(d, question, keys) {
+  const r = d?.receipt, p = r?.payload, b = d?.brief;
+  const texts = (x) => Array.isArray(x) && x.every((t) => typeof t === "string");
+  const weights = (x) => x === undefined || (Array.isArray(x) && x.length > 0 && x.every((c) => typeof c?.name === "string" && Number.isFinite(c.weight)));
+  if (!p || typeof p !== "object" || typeof r.signature !== "string" || typeof b?.task !== "string" || !weights(b.criteria) || !texts(d.changes) || !texts(d.please_confirm))
+    throw new Error("The service's answer didn't include a complete draft, so there's nothing to use. Try again, or write the task yourself.");
+  if (p.type !== "prejudge" || p.format_version !== "agent-referee-prejudge-v1")
+    throw new Error("The draft came in a format this page can't check yet, so it can't be used here. You can write the task yourself.");
+  const hash = (x) => AR.sha256Hex(AR.canonicalJson(x));
+  const criteria = b.criteria ?? null;
+  const same = (await AR.verifySignature(r, keys)) && p.question_sha256 === (await AR.sha256Hex(question)) &&
+    p.brief_sha256 === (await hash({ task: b.task, criteria })) && p.lists_sha256 === (await hash({ changes: d.changes, please_confirm: d.please_confirm }));
+  if (!same) throw new Error("The draft's receipt doesn't match what the service sent, so it can't be used here. Try again, or write the task yourself.");
+  return { task: b.task, criteria, changes: d.changes, confirm: d.please_confirm, writer: String(p.writer), id: p.prejudge_id, question_sha256: p.question_sha256, brief_sha256: p.brief_sha256, receipt: r };
+}
+/** What a review's receipt must say about the draft it was sent with, or about none. */
+function draftProblems(p, used) {
+  const same = (a, b) => AR.canonicalJson(a ?? null) === AR.canonicalJson(b ?? null);
+  const b = p?.brief;
+  const out = [];
+  if (!same(p?.criteria, used?.criteria)) out.push(used ? "The receipt's weights aren't the draft's." : "The receipt has weights this page didn't send.");
+  if (used ? b?.source !== "prejudge" || b.prejudge_id !== used.id || b.question_sha256 !== used.question_sha256 || b.brief_sha256 !== used.brief_sha256 || b.writer !== used.writer : b !== undefined)
+    out.push(used ? "The receipt doesn't name the draft this review was sent with." : "The receipt names a draft this page didn't send.");
+  return out;
+}
+const inBox = (t) => t.replace(/\r\n?/g, "\n"); // a text box turns every line ending into a plain line break
+const draftInUse = () => (draft && $("r-task").value === inBox(draft.task) ? draft : null);
+const weightList = (criteria) => `<ul>${criteria.map((c) => `<li>${esc(c.name)} <span class="muted">(weight ${esc(c.weight)})</span></li>`).join("")}</ul>`;
+const lines = (items, none) => (items.length ? `<ul>${items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : `<p class="muted">${none}</p>`);
+function offerDraft(rv) {
+  if (rv?.prejudge?.available !== true) return; // off, or a service that doesn't have it: the page stays as it was
+  const l = rv.prejudge.limits ?? {}, n = rv.prejudge.per_address_per_day;
+  if (Number.isInteger(l.minQuestion) && Number.isInteger(l.maxQuestion)) { DRAFT.min = l.minQuestion; DRAFT.max = l.maxQuestion; }
+  if (Number.isInteger(n)) $("d-allowance").textContent = `${n} draft${n === 1 ? "" : "s"} a day`;
+  for (const t of ["review", "review-3"]) if (Array.isArray(rv.tiers?.[t]?.models)) DRAFT.panels[t] = rv.tiers[t].models;
+  $("d-box").hidden = false;
+  countAll();
+}
+function showDraftNote() {
+  const used = draftInUse();
+  $("d-note").innerHTML = !draft ? "" : used
+    ? `<div class="draft"><p>This task was drafted from your question by <code>${esc(used.writer)}</code>. The review's receipt will say so.</p>
+      ${used.criteria ? `<h3>The reviewers also score these</h3>${weightList(used.criteria)}` : ""}
+      <p class="muted">If you change the task, it's reviewed as your own words, without the draft${used.criteria ? " and its weights" : ""}.</p></div>`
+    : `<p class="warn">You changed the drafted task, so it will be reviewed as your own words, without the draft${draft.criteria ? " and its weights" : ""}.</p>`;
+}
+$("r-task").addEventListener("input", showDraftNote);
+$("d-q").addEventListener("input", () => countAll());
+$("d-go").addEventListener("click", async () => {
+  const q = $("d-q").value, out = $("d-out");
+  if (q.trim().length < DRAFT.min || q.length > DRAFT.max) {
+    out.innerHTML = errorHtml(new Error(`Not sent: the question must be ${DRAFT.min} to ${DRAFT.max.toLocaleString()} characters. No draft was used.`));
+    return;
+  }
+  $("d-go").disabled = true;
+  out.innerHTML = `<p class="muted">Writing a draft… usually a few seconds.</p>`;
+  try {
+    const d = await api("POST", "/prejudge", { question: q });
+    const x = await readDraft(d, q, KEYS);
+    out.innerHTML = `<div class="draft">
+      <h3>The drafted task</h3><pre>${esc(x.task)}</pre>
+      ${x.criteria ? `<h3>What counts, and how much</h3>${weightList(x.criteria)}` : ""}
+      <h3>What it changed from your question</h3>${lines(x.changes, "It listed no changes.")}
+      <h3>Please confirm</h3>${lines(x.confirm, "It listed nothing to confirm.")}
+      <p class="muted">Written by <code>${esc(x.writer)}</code>, which can be wrong and can miss what you meant. Nobody else checked this draft.</p>
+      <label class="tick" for="d-ok"><input type="checkbox" id="d-ok"> <span>I've read it, and it says what I mean.</span></label>
+      <button class="go" id="d-use" disabled>Use this task</button>
+      <p class="muted">It goes into the Task box below, in place of what's there. Not right? Change your question and draft again, or just write the task yourself.</p>
+      ${Number.isInteger(d.free?.left_today) ? `<p class="muted">Drafts left today: ${d.free.left_today}.</p>` : ""}</div>`;
+    $("d-ok").addEventListener("change", () => { $("d-use").disabled = !$("d-ok").checked; });
+    $("d-use").addEventListener("click", () => {
+      if (!$("d-ok").checked) return;
+      draft = x;
+      $("r-task").value = x.task;
+      countAll();
+      showDraftNote();
+      $("d-box").open = false; // what matters of it stands under the Task box now
+      $("r-output").focus();
+    });
+  } catch (e) {
+    out.innerHTML = errorHtml(e);
+  } finally {
+    $("d-go").disabled = false;
+  }
+});
+async function runReview(task, output, tier, panel, btn, outEl, used = null) {
+  if (used) task = used.task; // exactly as the service signed it: a text box may have changed its line endings
+  // The draft's writer can't review its own draft. If it sits on the usual panel, the service picks another at random.
+  const swapped = !!used && !panel && (DRAFT.panels[tier] ?? []).includes(used.writer);
+  if (swapped) panel = "rotate";
   if (!task || !task.trim() || !output || !output.trim()) { outEl.innerHTML = errorHtml(new Error("Fill in both the task and the output.")); return; }
   const tooLong = [task.length > LIMITS.task ? `the task is ${task.length.toLocaleString()} characters (at most ${LIMITS.task.toLocaleString()})` : "", task.length < LIMITS.minTask ? `the task needs at least ${LIMITS.minTask} characters` : "", output.length > LIMITS.output ? `the output is ${output.length.toLocaleString()} characters (at most ${LIMITS.output.toLocaleString()})` : ""].filter(Boolean);
   if (tooLong.length) { outEl.innerHTML = errorHtml(new Error(`Not sent: ${tooLong.join("; ")}. Nothing was used.${task.length < LIMITS.minTask ? " Describe the task in a little more detail." : " Shorten it, or split the work into pieces and review each."}`)); return; }
   btn.disabled = true;
   outEl.innerHTML = `<p class="muted">Reviewing… usually seconds, sometimes up to a few minutes.</p>`;
   try {
-    const r = await api("POST", `/free/${tier}`, { task, output, ...(panel ? { panel } : {}) });
+    const r = await api("POST", `/free/${tier}`, { task, output, ...(used?.criteria ? { criteria: used.criteria } : {}), ...(panel ? { panel } : {}), ...(used ? { prejudge: used.receipt } : {}) });
     const pp = r.receipt?.payload;
     if (pp?.receipt_format !== undefined) throw new Error("The service answered with a receipt format this page can't check yet, so nothing was confirmed.");
     if (!pp || typeof r.receipt.signature !== "string" || !Array.isArray(pp.votes) || typeof pp.result?.verdict !== "string")
@@ -406,14 +519,16 @@ async function runReview(task, output, tier, panel, btn, outEl) {
     const ref = new AR.AgentReferee({ url: API, publicKeys: KEYS });
     const check = await ref.verifyReview(r.receipt, { task, output, tier, panel });
     const p = r.receipt.payload;
-    const extra = p.funding === "free" && p.payer == null ? [] : ["This receipt isn't marked as a free review."];
+    const extra = [...(p.funding === "free" && p.payer == null ? [] : ["This receipt isn't marked as a free review."]), ...draftProblems(p, used)];
     const good = check.ok && extra.length === 0;
     // The check comes first: if it fails, what follows is the service's unverified answer, and says so.
     outEl.innerHTML = `${checkBox(check, extra)}
       ${good ? "" : `<p class="bad"><strong>Unverified:</strong> the result below couldn't be confirmed from the receipt.</p>`}
       <p class="verdict ${vclass(p.result.verdict)}">${esc(words(p.result.verdict))}</p>
+      ${used ? `<p class="muted">Checked against the task drafted from your question by <code>${esc(used.writer)}</code>.${swapped ? " That model is one of the usual reviewers here, so the service picked the reviewers at random without it." : ""}</p>` : ""}
       <div class="votes">${p.votes.map((v) => `<div class="vote"><strong class="${vclass(v?.verdict)}">${esc(words(v?.verdict))}</strong> · <code>${esc(v?.model)}</code> <span class="muted">(${esc(v?.confidence)} confidence)</span>
         ${Array.isArray(v?.issues) && v.issues.length ? `<ul>${v.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
+        ${used?.criteria && v?.scores && typeof v.scores === "object" ? `<p class="muted">Scores out of 10: ${used.criteria.map((c) => `${esc(c.name)} ${esc(Object.hasOwn(v.scores, c.name) ? v.scores[c.name] : "none")}`).join(", ")}.</p>` : ""}
         ${v?.reasoning ? `<p class="muted">${esc(v.reasoning)}</p>` : ""}</div>`).join("")}</div>
       ${receiptTools(r.receipt, "review-" + p.review_id, outEl.id)}
       ${Number.isInteger(r.free?.left_today) ? `<p class="muted">Free ${tier === "review-3" ? "three-reviewer reviews" : "single reviews"} left today: ${r.free.left_today}.</p>` : ""}
@@ -424,7 +539,7 @@ async function runReview(task, output, tier, panel, btn, outEl) {
     btn.disabled = false;
   }
 }
-$("r-go").addEventListener("click", () => runReview($("r-task").value, $("r-output").value, $("r-tier").value, $("r-panel").value || undefined, $("r-go"), $("r-out")));
+$("r-go").addEventListener("click", () => runReview($("r-task").value, $("r-output").value, $("r-tier").value, $("r-panel").value || undefined, $("r-go"), $("r-out"), draftInUse()));
 $("f-go").addEventListener("click", () => {
   if (!files.task || !files.output) { $("f-out").innerHTML = errorHtml(new Error("Pick both a task file and an output file.")); return; }
   runReview(files.task, files.output, $("f-tier").value, $("f-panel").value || undefined, $("f-go"), $("f-out"));
