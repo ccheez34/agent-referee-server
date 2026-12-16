@@ -149,9 +149,14 @@ export type CreateInput = {
 };
 
 /** A title is one line (6.0's BM-1, Dec 15): no line break, line or paragraph separator, or other control character,
- * so it can't start a block of its own where it's written into a reviewer's or judge's message. */
-export const TITLE_BREAK_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-export const TITLE_ONE_LINE = "title must be one line: no line breaks, tabs or other control characters.";
+ * so it can't start a block of its own where it's written into a reviewer's or judge's message. Nor a direction
+ * override or isolate (U+202A to U+202E, U+2066 to U+2069, 6.0's BM-1c note), which can make a title read differently
+ * where a page shows a receipt. The same test serves criterion names. */
+export const TITLE_BREAK_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+export const TITLE_ONE_LINE = "title must be one line: no line breaks, tabs, other control characters or direction overrides.";
+/** A criterion name is one line of plain text (6.0's BM-1c, Dec 15): TITLE_BREAK_RE's characters, and < and >, would
+ * let a name close the criteria block early and build a block of its own (a preset's focus) in the reviewer's message. */
+export const CRITERION_NAME_PLAIN = "criterion names must be one line of plain text: no line breaks, tabs, other control characters, direction overrides, < or >.";
 
 export function validateCreate(body: any): { ok: true; value: CreateInput } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Body must be a JSON object." };
@@ -287,7 +292,8 @@ export function validateCriteria(v: unknown): Criterion[] | string {
   for (const c of v) {
     if (!c || typeof c !== "object" || typeof c.name !== "string") return err;
     const name = c.name.trim();
-    if (!name || name.length > LIMITS.maxCriterionName || /[\n\r]/.test(name)) return err;
+    if (!name || name.length > LIMITS.maxCriterionName) return err;
+    if (TITLE_BREAK_RE.test(name) || /[<>]/.test(name)) return CRITERION_NAME_PLAIN;
     if (!Number.isInteger(c.weight) || c.weight < 1 || c.weight > 100) return err;
     if (objectName(name)) return `criterion name "${name}" is reserved: "prototype" and every name a JavaScript object already has ("__proto__", "constructor", "toString" ...) can't be criteria.`;
     if (out.some((x) => x.name === name)) return err;
