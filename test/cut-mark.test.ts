@@ -8,7 +8,7 @@ import { REVIEW_LIMITS, REVIEW_SYSTEM, REVIEW_SYSTEM_PRESET, parseReview, parseR
 import { parseVote } from "../src/judge.ts";
 import { MULTI_FORMAT_VERSION } from "../src/multipart.ts";
 
-const MARK = "…";
+const MARK = "\u2026";
 const ans = (o: object) => JSON.stringify({ verdict: "needs_changes", confidence: "high", issues: [], reasoning: "Two sentences. Here.", ...o });
 const loneHalf = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 

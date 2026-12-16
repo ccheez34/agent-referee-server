@@ -536,7 +536,7 @@ test("§10 item 3 (v2.2): judge-2 rotate with the shipped judge pool seats two d
 });
 
 test("§10 item 6: reviews' commitments and prompt hash are main's, and review-3 falls back to DEFAULT_REVIEW_3_MODELS", async () => {
-  const PROMPT = "9bffe01fcecef0633e96ae16918f783df4337c59cc0df3b9f37dba225d1387a5"; // review-v5 (Dec 15, as amended by BM-1 and by the issue line's 300 characters before its first deploy; 67e66cd6eada before that line); v3's was 6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e (main 2aa89f2, Oct 30)
+  const PROMPT = "9d505b357b42d310e8631d3cd7bf2323c8b8d3c4daa9d7b38f6483dfa1a4e22d"; // review-v5 (Dec 15, as amended by BM-1, the issue line's 300 characters and BM-1c's line on criterion names before its first deploy; 9bffe01fcece before BM-1c's line); v3's was 6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa031e (main 2aa89f2, Oct 30)
   const env: any = { ...SHIPPED };
   const one = await reviewCommitment("review", env);
   const three = await reviewCommitment("review-3", env);
@@ -705,6 +705,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // 8 values and added 2 keys, nothing else (checked key by key): system_prompt and presets.preset_prompt's system_prompt
   // (the issue line names its 300 characters), their prompt_sha256 (review, review-3, review-3-pro, review-5 and the
   // preset's), multi_part.issues (says a cut ends with U+2026); added limits.maxReasoningLen and reviewer_text.
+  // BM-1c's line on criterion names (Dec 16) changed 7 values, nothing else (checked key by key): system_prompt and
+  // presets.preset_prompt's system_prompt, and their prompt_sha256 (review, review-3, review-3-pro, review-5, the preset's).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).
