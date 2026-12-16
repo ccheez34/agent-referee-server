@@ -35,12 +35,19 @@ export const MULTI5_DEFAULT_PRICES: Record<Multi5Tier, string> = { "review-5x3":
  * one-piece review in the effort test and timed out once: RESULTS-v2 F7). */
 export const MULTI5_MAX_EFFORT_EXCEPTIONS: Readonly<Record<string, ReviewEffort>> = { "google/gemini-4-carbon": "medium" };
 export const multi5MaxEffort = (model: string): ReviewEffort => MULTI5_MAX_EFFORT_EXCEPTIONS[model] ?? "high";
-/** A reviewer's room on review-5x3-max: its level's room (EFFORT_SETTINGS), never above its published output limit. A model
- * with no recorded limit has no room here: it throws (multi5Commitment refuses such a five before payment anyway). */
+/** A room of its own on review-5x3-max, for a model whose answers ran out at its level's room. Gemini 4 Carbon (medium):
+ * on Dec 12-13, 7 of its 10 tries on 27,759-34,941 characters of work ran out at medium's 16,000 tokens, and in 3 of the
+ * 4 reviews where the first try ran out, the retry at the same room ran out too (the receipts and the service's cut-off
+ * records). So it gets the most one request allows: Google's own 32,768 (MODEL_OUTPUT_LIMITS). Billing counts the tokens
+ * used, so a try that finishes early costs what it did before; about 330 seconds at its speed, inside the 600 s budget. */
+export const MULTI5_MAX_ROOM_EXCEPTIONS: Readonly<Record<string, number>> = { "google/gemini-4-carbon": 32_768 };
+/** A reviewer's room on review-5x3-max: its level's room (EFFORT_SETTINGS) or its own (MULTI5_MAX_ROOM_EXCEPTIONS), never
+ * above its published output limit. A model with no recorded limit has no room here: it throws (multi5Commitment refuses
+ * such a five before payment anyway). */
 export function multi5MaxTokens(model: string): number {
   const published = MODEL_OUTPUT_LIMITS[model];
   if (!(typeof published === "number" && Number.isInteger(published) && published > 0)) throw new Error(`${model} has no recorded output limit.`);
-  return Math.min(EFFORT_SETTINGS[multi5MaxEffort(model)].maxTokens, published);
+  return Math.min(MULTI5_MAX_ROOM_EXCEPTIONS[model] ?? EFFORT_SETTINGS[multi5MaxEffort(model)].maxTokens, published);
 }
 
 export const MULTI_LIMITS = {
@@ -91,8 +98,8 @@ export const MULTI_MAX_TOKENS = 12_000;
  * model has a number here (see the test "every eligible model has a checked output limit").
  */
 // Checked Oct 28, 2026 (the first five) and Dec 8, 2026 (the rest). Where two listings differ, the lower figure. All are
-// above MULTI_MAX_TOKENS and the max tier's room (EFFORT_SETTINGS), so none lowers either today; recheck if a model changes,
-// and read the maker's own figure before any room rises.
+// above MULTI_MAX_TOKENS and at or above the max tier's room (Carbon's room is its limit, MULTI5_MAX_ROOM_EXCEPTIONS), so
+// none lowers either today; recheck if a model changes, and read the maker's own figure before any room rises.
 export const MODEL_OUTPUT_LIMITS: Record<string, number | null> = {
   "claude-opus-5-5": 128_000, // platform.claude.com model overview: "Max output: 128K tokens" (300K only on the Batch API, beta)
   "claude-sonnet-5-5": 128_000, // same page's comparison table: 128K
@@ -103,7 +110,7 @@ export const MODEL_OUTPUT_LIMITS: Record<string, number | null> = {
   "claude-fable-5-2": 128_000, // maker's own page: platform.claude.com Fable 5.2 overview: "Max output 128K tokens"
   "openai/gpt-6-astra": 128_000, // maker's own page: developers.openai.com GPT-6 Astra: "128,000 max output tokens"; OpenRouter the same
   "openai/gpt-6-sol": 128_000, // maker's own page: developers.openai.com GPT-6 Sol: "128,000 max output tokens"; OpenRouter the same
-  "google/gemini-4-carbon": 32_768, // a listing, not the maker's: 32,768 non-streaming (APIYI's docs; models.dev); 65,536 a streaming segment, 1M with long decode
+  "google/gemini-4-carbon": 32_768, // maker's own page (Google Cloud's Gemini 4 Carbon page, read Dec 16, 2026): one request gives up to 32,768 output tokens non-streaming, 65,536 streaming; up to 1,048,576 only with long decodes (continuation), which this service doesn't use
   "google/gemini-4-neon": 65_536, // a listing, not the maker's: OpenRouter's providers page: up to 65,536 completion tokens (another listing says 943,718)
   "x-ai/grok-4.7": 450_000, // a listing, not the maker's: OpenRouter caps it at 450,000 (xAI's own API sets no output limit)
   "moonshotai/kimi-k3.1-pro": 131_072, // a listing, not the maker's: 131,072 max tokens on OpenRouter (pi.dev's OpenRouter listing)

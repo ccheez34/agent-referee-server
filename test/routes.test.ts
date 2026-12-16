@@ -839,6 +839,8 @@ t("multi-part: off for the public until MULTI_PART_ENABLED; the operator's token
   assert.equal((await call(e, "/review-3x3", multi(3), { "x-operator-token": "wrong".repeat(10) })).status, 503, "a wrong token");
   const op = await call(e, "/review-3x3", multi(3), { "x-operator-token": ADMIN });
   assert.equal(op.status, 200, JSON.stringify(op.body));
+  assert.ok(Array.isArray(op.body.operator?.calls) && op.body.operator.calls.length >= 3, "the operator's calls, as before");
+  assert.equal(op.body.calls, undefined, "calls at the top are the team's only");
   assert.equal((await call(env(MP), "/review-3x2", multi(2))).status, 200);
   const paused = await call(env({ ...MP, REVIEWS_PAUSED: "true" }), "/review-3x2", multi(2));
   assert.equal(paused.status, 503, "the reviews pause switch stops them too");
@@ -851,6 +853,8 @@ t("multi-part: a completed review returns three votes and a review-multi-v1 rece
   const body = multi(3);
   const r = await call(e, "/review-3x3", body);
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.calls, undefined, "a public caller gets no call records");
+  assert.equal(r.body.operator, undefined);
   const p = r.body.receipt.payload;
   assert.equal(p.tier, "review-3x3");
   assert.equal(p.receipt_format, "review-multi-v1");

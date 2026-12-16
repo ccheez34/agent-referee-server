@@ -1613,10 +1613,11 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
   }
   const st = g; // narrowed: defined from here on (also inside runMulti)
   // Every provider call's model, time, outcome and token counts: logged for the operator's cost and speed checks
-  // (spec 4.3), and returned in the response only to the operator (x-operator-token). Never in the signed receipt.
+  // (spec 4.3), and returned in the response to the operator (x-operator-token, as operator.calls) and to the team (as
+  // calls, the same as the single tiers give it), so a team can measure each model's room. Never in the signed receipt.
   const calls: ReviewerCall[] = [];
   const operator = await isOperator(c);
-  const forOperator = () => (operator ? { operator: { calls } } : {});
+  const forOperator = () => ({ ...(c.get("team") ? { calls } : {}), ...(operator ? { operator: { calls } } : {}) });
   const { input, commitment, caller } = g;
   const lease = g.lease;
   const started = Date.now();
