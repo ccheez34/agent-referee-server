@@ -244,7 +244,7 @@ test("criteria: the winner is computed from the judges' scores and the agreed we
   try {
     const { done } = await judgeMatch(world(), { tier: "judge", seats: ["alpha", "beta"], rules: "Best value for the buyer.", criteria });
     assert.equal(done.match.phase, "error");
-    assert.match(done.match.error, /invalid score/);
+    assert.match(done.match.error, /^Judge failed: [a-z0-9./-]+: unusable answer\. /, "the kind only, not the parser's words");
   } finally {
     g.restore();
   }
@@ -267,13 +267,14 @@ test("panel retry reruns only the judge that failed; verdicts already given are 
   }
 });
 
-test("a judge API error shows the provider's reason, isn't retried pointlessly, and the client's submit retries judging for you", async () => {
+test("a judge API error shows its kind, never the provider's words, isn't retried pointlessly, and the client's submit retries judging for you", async () => {
   const f = fakeJudges({ [H]: "credit" });
   try {
     const w = world();
     const { id, t, done } = await judgeMatch(w, { tier: "judge", seats: ["alpha", "beta"], rules: "Pick the cheaper plan." });
     assert.equal(done.match.phase, "error");
-    assert.match(done.match.error, /400: Your credit balance is too low/);
+    assert.match(done.match.error, /^Judge failed: [a-z0-9./-]+: API returned 400\. /);
+    assert.doesNotMatch(done.match.error, /credit balance/i, "the provider's words about our own account stay off the match's page");
     assert.equal(f.counts[H], 1, "a 400 isn't retried immediately; it won't fix itself");
     // the provider is fixed (credits added): retry-judge finishes the match
     f.restore();
@@ -570,7 +571,7 @@ test("judge-2 with Opus + Gemini 4 Argon; a judge that runs out of tokens is a c
     const w = world(MIXED);
     const { id, t, done } = await judgeMatch(w, { tier: "judge-2", seats: ["alpha", "beta"], rules: "Pick the cheaper plan." });
     assert.equal(done.match.phase, "error");
-    assert.match(done.match.error, /1 of 2 judges failed \([a-z0-9./-]+: judge ran out of tokens before answering\)/);
+    assert.match(done.match.error, /1 of 2 judges failed \([a-z0-9./-]+: cut off\)/);
     f.restore();
     const g = fakeMixed({ "claude-opus-5-5": { winner: "nobody-asked" }, "google/gemini-4-argon": { winner: "alpha" } });
     try {

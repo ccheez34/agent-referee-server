@@ -456,6 +456,10 @@ export const CUT_MARK = "\u2026";
  * words, which can quote the caller's text (the owner's yes, Dec 16, 2026: no customer text in any log). */
 export function failureKind(message: unknown): string {
   const m = String((message as any)?.message ?? message ?? "");
+  // The service's own words come first ("<model>: reviewer API returned 500: <the provider's words>"), so they decide:
+  // what is quoted after them can say "timed out" or "price cap" too.
+  const own = m.match(/^\S{1,120}: (?:(?:reviewer|judge) )?(?:API returned (\d{3})\b|request failed\b)/i);
+  if (own) return own[1] ? `API returned ${own[1]}` : "request failed";
   if (/timed out|timeout|ran out of time/i.test(m)) return "timed out";
   if (/ran out of tokens|cut off|cut-off/i.test(m)) return "cut off";
   if (/price cap/i.test(m)) return "no price cap set";

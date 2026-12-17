@@ -112,6 +112,9 @@ export function chooseWriter(writers: string[], asked?: string, rand: () => numb
   return { ok: true, writer: writers[Math.min(writers.length - 1, Math.floor(rand() * writers.length))] };
 }
 
+/** Control characters but line breaks and tabs, direction overrides (as in a title, logic.ts), and the invisible tag characters. */
+const UNSEEN_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/u;
+
 export type PrejudgeDraft = { task: string; criteria?: Criterion[]; changes: string[]; please_confirm: string[] };
 
 /** The writer's answer, checked whole: a brief that fits a review's task, criteria a review accepts, and the two lists.
@@ -127,6 +130,11 @@ export function parsePrejudge(text: string): PrejudgeDraft {
   if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("the pre-judge's writer returned unusable output");
   if (typeof p.task !== "string") throw new Error("the writer's brief isn't text");
   const task = p.task.trim();
+  // A person reads the draft and confirms it (the task, the criteria's names and the two lists), so nothing in it may be
+  // there without being seen, or read in another order.
+  const names = Array.isArray(p.criteria) ? p.criteria.map((c: any) => c?.name).filter((x: unknown) => typeof x === "string") : [];
+  const shown = [task, ...names, ...[p.changes, p.please_confirm].flatMap((v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []))];
+  if (shown.some((x) => UNSEEN_RE.test(x))) throw new Error("the writer's brief has characters a reader can't see (control characters, direction overrides or tag characters)");
   if (task.length < PREJUDGE_LIMITS.minTask || task.length > PREJUDGE_LIMITS.maxTask)
     throw new Error(`the writer's brief isn't ${PREJUDGE_LIMITS.minTask} to ${PREJUDGE_LIMITS.maxTask} characters`);
   const list = (v: unknown, what: string): string[] => {

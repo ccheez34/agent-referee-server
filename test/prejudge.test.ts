@@ -164,6 +164,29 @@ test("parsePrejudge: a brief that fits a review; the lists whole or refused; cri
   assert.throws(() => parsePrejudge(JSON.stringify({ task: "Return the sum of two whole numbers.", please_confirm: ["x".repeat(501)] })), /please_confirm/);
 });
 
+// The visitor ticks "I've read it, and it says what I mean", so the draft may hold nothing they can't see: no control
+// characters but line breaks and tabs, no direction overrides or isolates, no tag characters.
+test("parsePrejudge refuses a draft with characters a reader can't see, in the task, the criteria's names or the lists", () => {
+  const ok = "Return the sum of two whole numbers.";
+  const tag = String.fromCodePoint(0xe0041, 0xe0042); // invisible tag characters that spell "AB"
+  const rlo = String.fromCharCode(0x202e); // right-to-left override
+  const fsi = String.fromCharCode(0x2068); // first strong isolate
+  const bel = String.fromCharCode(0x07);
+  const nel = String.fromCharCode(0x85);
+  const unseen = /characters a reader can't see/;
+  for (const bad of [tag, rlo, fsi, bel, nel]) {
+    assert.throws(() => parsePrejudge(JSON.stringify({ task: ok + bad })), unseen);
+    assert.throws(() => parsePrejudge(JSON.stringify({ task: ok, changes: ["Stated the input type." + bad] })), unseen);
+    assert.throws(() => parsePrejudge(JSON.stringify({ task: ok, please_confirm: [bad + "Inputs are whole numbers."] })), unseen);
+    assert.throws(() => parsePrejudge(JSON.stringify({ task: ok, criteria: [{ name: "speed" + bad, weight: 2 }] })), unseen);
+  }
+  // What a reader does see stays allowed: line breaks, tabs, accents, other scripts, and an emoji joined by U+200D.
+  const seen = ok + "\nLine two,\tafter a tab: caf" + String.fromCharCode(0xe9) + ", " + String.fromCodePoint(0x4f60, 0x597d) + " " + String.fromCodePoint(0x1f469, 0x200d, 0x1f4bb);
+  const d = parsePrejudge(JSON.stringify({ task: seen, criteria: [{ name: "caf" + String.fromCharCode(0xe9), weight: 2 }], changes: ["Kept the accents."], please_confirm: [] }));
+  assert.equal(d.task, seen);
+  assert.deepEqual(d.criteria, [{ name: "caf" + String.fromCharCode(0xe9), weight: 2 }]);
+});
+
 // A live run (Dec 12, ten known questions on the default writer) found equal-weight criteria in 2 of the 8 questions that
 // rank nothing, against the prompt's own rule; its answer template showed "criteria" with weight 1. The template now
 // leaves criteria out, and the prompt says when to add them.
