@@ -781,14 +781,15 @@ export async function runOneJudge(opts: {
       if (e instanceof PriceCapMissingError) {
         report({ outcome: "error" });
         lastErr = e.message;
-        console.error(`judge ${opts.model} panelist ${opts.panelist}: ${lastErr}`);
+        console.error(`judge ${opts.model} panelist ${opts.panelist}: no price cap set`);
         break;
       }
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       observe({ kind: timedOut ? "timeout" : "network" });
       report({ outcome: timedOut ? "timeout" : "network" });
       lastErr = timedOut ? `judge timed out after ${Math.round(callTimeoutMs / 1000)}s` : `judge request failed: ${String(e?.message ?? e).slice(0, 150)}`;
-      console.error(`judge ${opts.model} panelist ${opts.panelist}: ${lastErr}`);
+      // The log says the kind only: an error's own words can quote the submissions (as the reviewers' logs, Dec 16).
+      console.error(`judge ${opts.model} panelist ${opts.panelist}: ${timedOut ? "timed out" : "request failed"}`);
       continue;
     }
     if (!res.ok) {
@@ -805,7 +806,7 @@ export async function runOneJudge(opts: {
       observe({ kind, status: res.status, rate: rateInfo(res.headers) });
       report({ outcome: "error", status: res.status });
       lastErr = `judge API returned ${res.status}${detail ? `: ${detail}` : ""}${priceCapNote(opts.model, res.status)}`;
-      console.error(`judge ${opts.model} panelist ${opts.panelist}: ${lastErr}`);
+      console.error(`judge ${opts.model} panelist ${opts.panelist}: API returned ${res.status}`);
       if (kind === "cap") throw new ProviderCapError(opts.model, res.status, detail || raw.slice(0, 160)); // account-wide; a retry can't help
       if (res.status >= 400 && res.status < 500 && res.status !== 429) break; // won't fix itself on a retry
       // Busy (429) or a provider error (5xx, 529): a short wait before the one retry, so it doesn't pile on.
