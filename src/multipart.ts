@@ -39,8 +39,12 @@ export const multi5MaxEffort = (model: string): ReviewEffort => MULTI5_MAX_EFFOR
  * on Dec 12-13, 7 of its 10 tries on 27,759-34,941 characters of work ran out at medium's 16,000 tokens, and in 3 of the
  * 4 reviews where the first try ran out, the retry at the same room ran out too (the receipts and the service's cut-off
  * records). So it gets the most one request allows: Google's own 32,768 (MODEL_OUTPUT_LIMITS). Billing counts the tokens
- * used, so a try that finishes early costs what it did before; about 330 seconds at its speed, inside the 600 s budget. */
-export const MULTI5_MAX_ROOM_EXCEPTIONS: Readonly<Record<string, number>> = { "google/gemini-4-carbon": 32_768 };
+ * used, so a try that finishes early costs what it did before; about 330 seconds at its speed, inside the 600 s budget.
+ * Claude Fable (high): on Dec 17, 4 of 4 tries on a team review of three pieces (about 17,900 tokens in) ran out at
+ * high's 24,000, and both reviews were thrown away with nothing charged; on Dec 16 its one answer there used 22,491. So it
+ * gets 40,000 of its published 128,000: about 420 seconds at the speed it showed (24,000 tokens in 245 to 258 s), one try
+ * inside the team tier's 600 s. */
+export const MULTI5_MAX_ROOM_EXCEPTIONS: Readonly<Record<string, number>> = { "google/gemini-4-carbon": 32_768, "claude-fable-5-2": 40_000 };
 /** A reviewer's room on review-5x3-max: its level's room (EFFORT_SETTINGS) or its own (MULTI5_MAX_ROOM_EXCEPTIONS), never
  * above its published output limit. A model with no recorded limit has no room here: it throws (multi5Commitment refuses
  * such a five before payment anyway). */

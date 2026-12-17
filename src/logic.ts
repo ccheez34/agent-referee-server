@@ -457,9 +457,13 @@ export const CUT_MARK = "\u2026";
 export function failureKind(message: unknown): string {
   const m = String((message as any)?.message ?? message ?? "");
   // The service's own words come first ("<model>: reviewer API returned 500: <the provider's words>"), so they decide:
-  // what is quoted after them can say "timed out" or "price cap" too.
-  const own = m.match(/^\S{1,120}: (?:(?:reviewer|judge) )?(?:API returned (\d{3})\b|request failed\b)/i);
-  if (own) return own[1] ? `API returned ${own[1]}` : "request failed";
+  // what is quoted after them (the provider's words, a criterion's or a seat's name) can say "timed out" or "price cap" too.
+  const own = m.match(/^\S{1,120}: (?:(?:reviewer|judge|advisor) )?(?:API returned (\d{3})\b|(API error)\b|(request failed)\b|returned (?:an invalid|unusable|unparseable|no) )/i);
+  if (own) {
+    // A 404 can be a price above the cap (judge.ts, priceCapNote): the note is the service's own, so its meaning stays.
+    if (own[1] === "404" && / \(calls to this model carry a price cap of \$[\d.]+ in and \$[\d.]+ out per million tokens; a host priced above it isn't used\)$/.test(m)) return "API returned 404 (a price above the model's cap can cause it)";
+    return own[1] ? `API returned ${own[1]}` : own[2] ? "API error" : own[3] ? "request failed" : "unusable answer";
+  }
   if (/timed out|timeout|ran out of time/i.test(m)) return "timed out";
   if (/ran out of tokens|cut off|cut-off/i.test(m)) return "cut off";
   if (/price cap/i.test(m)) return "no price cap set";

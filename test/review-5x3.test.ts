@@ -23,7 +23,7 @@ const FABLE = "claude-fable-5-2", CARBON = "google/gemini-4-carbon", GROK = "x-a
 const PIECE = (n: number) => ({ name: `part${n}.js`, text: `function f${n}(a, b) { return a + b; } // piece ${n}` });
 const WORK = { task: "Write three JavaScript helpers that each add two integers and return the sum.", pieces: [PIECE(1), PIECE(2), PIECE(3)] };
 
-test("max: each model at its highest offered effort and that level's room; Carbon at medium, with its own room", async () => {
+test("max: each model at its highest offered effort and that level's room; Carbon at medium and Fable at high, each with its own room", async () => {
   assert.equal(multi5MaxEffort(FABLE), "high");
   assert.equal(multi5MaxEffort(GROK), "high");
   assert.equal(multi5MaxEffort(CARBON), "medium");
@@ -31,7 +31,8 @@ test("max: each model at its highest offered effort and that level's room; Carbo
   assert.deepEqual(c.models, FIVE);
   assert.equal(c.decision_rule, "majority");
   assert.deepEqual(c.efforts?.[CARBON], { level: "medium", max_tokens: 32_768 }, "Carbon's own room: the most one request allows");
-  assert.deepEqual(c.efforts?.[FABLE], { level: "high", max_tokens: EFFORT_SETTINGS.high.maxTokens });
+  assert.deepEqual(c.efforts?.[FABLE], { level: "high", max_tokens: 40_000 }, "Fable's own room: 4 of 4 tries ran out at high's 24,000 on Dec 17");
+  assert.deepEqual(c.efforts?.[GROK], { level: "high", max_tokens: EFFORT_SETTINGS.high.maxTokens }, "the others keep their level's room");
   const plain = await multi5Commitment("review-5x3", {});
   assert.equal(plain.efforts, undefined, "review-5x3 records no effort: each model as on the multi-part tiers");
 });
@@ -43,7 +44,7 @@ test("max reaches each call: Claude's output_config and OpenRouter's reasoning, 
   assert.equal(hi.openRouterMaxTokens, EFFORT_SETTINGS.high.maxTokens);
   const fb = multiReviewerHow(FABLE, input, "tok", {}, "review-5x3-max");
   assert.equal(fb.anthropicEffort, "high");
-  assert.equal(fb.anthropicMaxTokens, EFFORT_SETTINGS.high.maxTokens);
+  assert.equal(fb.anthropicMaxTokens, 40_000, "Fable's own room reaches its call");
   const cb = multiReviewerHow(CARBON, input, "tok", {}, "review-5x3-max");
   assert.equal(cb.openRouterEffort, "medium");
   const plain = multiReviewerHow(GROK, input, "tok", {}, "review-5x3");

@@ -100,6 +100,8 @@ export function validatePrejudge(body: any): { ok: true; value: PrejudgeInput } 
   const { question, writer } = body;
   if (typeof question !== "string" || question.trim().length < PREJUDGE_LIMITS.minQuestion || question.length > PREJUDGE_LIMITS.maxQuestion)
     return { ok: false, error: `question must be what the work should be checked against, in your words, ${PREJUDGE_LIMITS.minQuestion} to ${PREJUDGE_LIMITS.maxQuestion} characters.` };
+  // The writer would read what the person can't see, and a brief that copies it is refused: say so here, before anything is sent or used.
+  if (UNSEEN_RE.test(question)) return { ok: false, error: "question has characters that can't be seen (control characters, direction overrides or hidden text), often copied along from a PDF, Word or a file's properties. Type that part again, or paste it as plain text. Nothing was sent or used." };
   if (writer !== undefined && typeof writer !== "string") return { ok: false, error: "writer must be the name of one of the pre-judge's writers (GET /reviewers, prejudge.writers)." };
   return { ok: true, value: writer === undefined ? { question } : { question, writer } };
 }
@@ -112,8 +114,10 @@ export function chooseWriter(writers: string[], asked?: string, rand: () => numb
   return { ok: true, writer: writers[Math.min(writers.length - 1, Math.floor(rand() * writers.length))] };
 }
 
-/** Control characters but line breaks and tabs, direction overrides (as in a title, logic.ts), and the invisible tag characters. */
-const UNSEEN_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/u;
+/** Control characters but line breaks and tabs, direction overrides (as in a title, logic.ts), and the whole block of characters that no
+ * browser shows (U+E0000 to U+E0FFF: the tag characters, variation selectors 17 to 256, and the unassigned rest). Any other character that
+ * isn't shown may stand alone or in a pair (an emoji's joiner, a Persian non-joiner, a soft hyphen); three in a row are hidden text. */
+export const UNSEEN_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e0fff}]|\p{Default_Ignorable_Code_Point}{3}/u;
 
 export type PrejudgeDraft = { task: string; criteria?: Criterion[]; changes: string[]; please_confirm: string[] };
 
@@ -134,7 +138,7 @@ export function parsePrejudge(text: string): PrejudgeDraft {
   // there without being seen, or read in another order.
   const names = Array.isArray(p.criteria) ? p.criteria.map((c: any) => c?.name).filter((x: unknown) => typeof x === "string") : [];
   const shown = [task, ...names, ...[p.changes, p.please_confirm].flatMap((v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []))];
-  if (shown.some((x) => UNSEEN_RE.test(x))) throw new Error("the writer's brief has characters a reader can't see (control characters, direction overrides or tag characters)");
+  if (shown.some((x) => UNSEEN_RE.test(x))) throw new Error("the writer's brief has characters a reader can't see (control characters, direction overrides or hidden text)");
   if (task.length < PREJUDGE_LIMITS.minTask || task.length > PREJUDGE_LIMITS.maxTask)
     throw new Error(`the writer's brief isn't ${PREJUDGE_LIMITS.minTask} to ${PREJUDGE_LIMITS.maxTask} characters`);
   const list = (v: unknown, what: string): string[] => {
