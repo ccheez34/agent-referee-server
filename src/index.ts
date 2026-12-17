@@ -3,7 +3,7 @@ import { REVIEW_PRESETS, presetFocusText, presetSha256 } from "./presets.ts";
 import { TRY_HTML, TRY_SCRIPT_HASHES } from "./try-page.ts";
 import { Hono, type MiddlewareHandler } from "hono";
 import { paymentMiddleware } from "x402-hono";
-import { KEY_RE, LIMITS, canonicalJson, MEDIATOR, MAX_SERIES_GAMES, doublePrice, idForKey, isJudgeTier, keyId, ipv6Prefix64, payerFromPaymentHeader, randomToken, sha256Hex, validateCreate, type Tier, COMPARE_ALIASES, canonicalTier } from "./logic.ts";
+import { KEY_RE, LIMITS, canonicalJson, failureKind, MEDIATOR, MAX_SERIES_GAMES, doublePrice, idForKey, isJudgeTier, keyId, ipv6Prefix64, payerFromPaymentHeader, randomToken, sha256Hex, validateCreate, type Tier, COMPARE_ALIASES, canonicalTier } from "./logic.ts";
 import { JUDGE_LEASE_MS, MatchRoom, judgePanelFor } from "./match.ts";
 import { Ledger, ledgerShardName, shardLimit } from "./ledger.ts";
 import { SCOPE_NOTE, landingHtml, llmsTxt, wantsHtml } from "./landing.ts";
@@ -1448,7 +1448,7 @@ async function handleReview(c: any, tier: ReviewTier) {
   const failed = kept ? undefined : (settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined);
   if (failed) {
     const msg = String(failed.reason?.message ?? failed.reason);
-    console.error(`review ${tier} failed after ${Date.now() - started}ms: ${msg.slice(0, 200)}`);
+    console.error(`review ${tier} failed after ${Date.now() - started}ms: ${failureKind(msg)}`);
     // Returning an error means the payment never settles: a failed review costs the agent nothing.
     if (lease.capHit()) {
       // The provider's account limit isn't the caller's fault: don't count it against their allowance.
@@ -1554,7 +1554,7 @@ async function handleAdvice(c: any) {
   const failed = settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
   if (failed) {
     const msg = String(failed.reason?.message ?? failed.reason);
-    console.error(`advice failed after ${Date.now() - started}ms: ${msg.slice(0, 200)}`);
+    console.error(`advice failed after ${Date.now() - started}ms: ${failureKind(msg)}`);
     if (lease.capHit()) {
       await releaseReservation(c, caller, failLimit, g.reservation);
       g.recorded = true;
@@ -1668,7 +1668,7 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
     const failed = kept ? undefined : (settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined);
     if (failed) {
       const msg = String(failed.reason?.message ?? failed.reason);
-      console.error(`review ${tier} failed after ${Date.now() - started}ms: ${msg.slice(0, 200)}`);
+      console.error(`review ${tier} failed after ${Date.now() - started}ms: ${failureKind(msg)}`);
       if (lease.capHit()) {
         await releaseReservation(c, caller, failLimit, st.reservation);
         st.recorded = true;
@@ -2272,7 +2272,7 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
   const failed = settled.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
   if (failed) {
     const msg = String(failed.reason?.message ?? failed.reason);
-    console.error(`free review ${tier} failed after ${Date.now() - started}ms: ${msg.slice(0, 200)}`);
+    console.error(`free review ${tier} failed after ${Date.now() - started}ms: ${failureKind(msg)}`);
     // The person gets their review back. The budget is refunded only when a provider's account limit stopped a
     // single-reviewer review (the provider refused, so nothing was spent). In a review-3 the other reviewers may
     // already have answered and cost money, so the budget keeps the reservation.
