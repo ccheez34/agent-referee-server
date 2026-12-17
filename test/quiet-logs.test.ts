@@ -191,3 +191,18 @@ test("failureKind names the kind from a fixed list and never repeats the message
   assert.equal(all.includes(MARK), false);
   assert.equal(failureKind(undefined), "error");
 });
+
+// The service's own words come first ("<model>: reviewer API returned 500: <the provider's words>"), so they decide the
+// kind, whatever the words after them say: a timeout, a price cap or a cut-off.
+test("failureKind: the service's own words at the start decide, not the words quoted after them", () => {
+  const cases: Array<[string, string]> = [
+    [`openai/gpt-6-luna: reviewer API returned 500: upstream says the request timed out ${MARK}`, "API returned 500"],
+    [`google/gemini-4-argon: judge API returned 402: ${MARK} (calls to this model carry a price cap of $6 in and $30 out per million tokens; a host priced above it isn't used)`, "API returned 402"],
+    [`claude-opus-5-5: judge request failed: the answer was cut off after a timeout ${MARK}`, "request failed"],
+    [`x: reviewer API returned 503: ran out of tokens ${MARK}`, "API returned 503"],
+    [`claude-sonnet-5-5: reviewer timed out after 90s ${MARK}`, "timed out"],
+    ["google/gemini-4-carbon has no price cap set, so the service doesn't call it", "no price cap set"],
+  ];
+  for (const [msg, want] of cases) assert.equal(failureKind(msg), want, msg);
+  assert.equal(cases.map(([m]) => failureKind(m)).join(" ").includes(MARK), false);
+});

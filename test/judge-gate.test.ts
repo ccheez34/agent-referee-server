@@ -137,6 +137,30 @@ test(`judging that keeps failing stops after ${MAX_JUDGE_RUNS} tries and puts th
   }
 });
 
+// A provider's words can quote a position the service calls sealed, and say what's wrong with our own account; the
+// match's page is open to anyone with its id, so the page and the operator's refund list name the failure's kind only.
+test("a judge's failure shows its kind only on the match's page and in the refund list, never the provider's words", async () => {
+  judgeCalls = 0;
+  globalThis.fetch = (async () => {
+    judgeCalls++;
+    return new Response(JSON.stringify({ error: { message: 'the position "Plan B" was refused' } }), { status: 400 }); // its words quote a sealed position
+  }) as any;
+  try {
+    const w = world();
+    const { id, t, done } = await judgeMatch(w);
+    assert.match(done.match.error, /^Judge failed: [a-z0-9./-]+: API returned 400\. /);
+    for (let i = 2; i <= MAX_JUDGE_RUNS; i++) await w.call(id, "retry-judge", { seat: "alpha", seat_token: t.alpha });
+    const st = await w.call(id, "status");
+    assert.equal(st.body.error_code, "unjudged");
+    const list: any = await (await w.env.HEALTH.get("global").fetch("https://health/unjudged")).json();
+    assert.equal(list.length, 1);
+    assert.match(list[0].reason, new RegExp(`^judging failed ${MAX_JUDGE_RUNS} times: [a-z0-9./-]+: API returned 400$`));
+    for (const text of [done.match.error, st.body.error, list[0].reason]) assert.doesNotMatch(text, /Plan B|refused/, text);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("a stale retry alarm after the match finished doesn't delete it early", async () => {
   fakeJudge();
   answer = "fail";

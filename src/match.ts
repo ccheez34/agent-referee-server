@@ -1,5 +1,5 @@
 // One Durable Object per match: holds seats, commitments, reveals and the final signed receipt.
-import {
+import { failureKind,
   MEDIATOR,
   LIMITS,
   type Move,
@@ -911,12 +911,14 @@ export class MatchRoom {
     const failures = outcomes.filter((o) => !o.vote);
     if (failures.length) {
       m.phase = "error";
-      const who = m.judge?.panel ? `${failures.length} of ${m.judge.panel.length} judges failed (${failures[0].error})` : `Judge failed: ${failures[0].error}`;
+      // The kind only: anyone with the match id reads this page, and a provider's own words can quote a sealed position.
+      const why = `${(m.judge?.panel?.[failures[0].index] ?? m.judge)?.model ?? "judge"}: ${failureKind(failures[0].error)}`;
+      const who = m.judge?.panel ? `${failures.length} of ${m.judge.panel.length} judges failed (${why})` : `Judge failed: ${why}`;
       if ((m.judge_runs ?? 0) >= MAX_JUDGE_RUNS) {
         m.error_code = "unjudged";
         m.retry_at = undefined;
         m.error = `${who}. Judging has failed ${m.judge_runs} times, so it won't be retried again. The seats that paid are on the operator's refund list; contact hello@agentreferee.ai with the match id.`;
-        await this.listIfUnjudged(`judging failed ${m.judge_runs} times: ${String(failures[0].error).slice(0, 200)}`);
+        await this.listIfUnjudged(`judging failed ${m.judge_runs} times: ${why}`);
         await this.state.storage.setAlarm(m.delete_at);
       } else {
         m.error_code = "judge_failed";
