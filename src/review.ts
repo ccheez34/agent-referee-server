@@ -484,7 +484,8 @@ export type ReviewerHow = {
   /** What the logs and cut-off records call this call ("review" when not set). */
   where?: CutOff["where"];
   /** Logs say what kind of failure it was (a status, a timeout, an unusable answer), never the provider's or the
-   * parser's words, which can quote the prompt (the pre-judge's question never reaches the logs). */
+   * parser's words, which can quote the prompt. Since Dec 16, 2026 every reviewer call logs this way (reviews, advice
+   * and the pre-judge alike; the owner's yes, Dec 16): the field stays for the callers that set it. */
   quiet?: boolean;
 };
 
@@ -604,14 +605,14 @@ export async function runOneReviewer(
         call({ outcome: "error" });
         lastErr = e.message;
         // The service's own message (the model's id and that it has no cap); quiet still prints a fixed kind, like the rest.
-        console.error(`${label} ${model} reviewer ${reviewer}: ${how?.quiet ? "no price cap set" : lastErr}`);
+        console.error(`${label} ${model} reviewer ${reviewer}: no price cap set`);
         break;
       }
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       call({ outcome: timedOut ? "timeout" : "network" });
       observe({ kind: timedOut ? "timeout" : "network" });
       lastErr = timedOut ? `reviewer timed out after ${Math.round(callTimeoutMs / 1000)}s` : `reviewer request failed: ${String(e?.message ?? e).slice(0, 150)}`;
-      console.error(`${label} ${model} reviewer ${reviewer}: ${how?.quiet ? (timedOut ? "timed out" : "request failed") : lastErr}`);
+      console.error(`${label} ${model} reviewer ${reviewer}: ${timedOut ? "timed out" : "request failed"}`);
       if (timedOut && ++hangsOrBadAnswers >= 2) break; // a provider that hangs twice won't answer a third time in time
       if (!timedOut && !(await waitBeforeRetry(tryNumber, null))) break;
       continue;
@@ -629,7 +630,7 @@ export async function runOneReviewer(
       call({ outcome: "error", status: res.status });
       observe({ kind, status: res.status, rate: rateInfo(res.headers) });
       lastErr = `reviewer API returned ${res.status}${detail ? `: ${detail}` : ""}${priceCapNote(model, res.status)}`;
-      console.error(`${label} ${model} reviewer ${reviewer} (try ${tryNumber}): ${how?.quiet ? `API returned ${res.status}` : lastErr}`);
+      console.error(`${label} ${model} reviewer ${reviewer} (try ${tryNumber}): API returned ${res.status}`);
       // A spend cap or credit problem is account-wide and lasts: stop now, don't retry into it.
       if (kind === "cap") throw new ProviderCapError(model, res.status, detail || raw.slice(0, 160));
       if (res.status >= 400 && res.status < 500 && res.status !== 429) break; // won't fix itself on a retry
@@ -664,7 +665,7 @@ export async function runOneReviewer(
       return vote;
     } catch (e: any) {
       lastErr = e?.message ?? "reviewer returned unusable output";
-      console.error(`${label} ${model} reviewer ${reviewer} (try ${tryNumber}): ${how?.quiet ? "unusable or cut-off answer" : lastErr}`);
+      console.error(`${label} ${model} reviewer ${reviewer} (try ${tryNumber}): unusable or cut-off answer`);
       if (++hangsOrBadAnswers >= 2) break;
     }
   }

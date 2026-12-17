@@ -452,6 +452,21 @@ function picksError(v: { picks?: unknown }, tier: string, seats: string[]): stri
 export const CUT_MARK = "\u2026";
 /** A model's text kept to at most `max` characters. A longer text is cut and ends with CUT_MARK (the whole result still
  * at most `max`), and a surrogate pair is never split. A text within the limit comes back unchanged. */
+/** What a failure's log line may say about it: its kind only, from a fixed list, never the provider's or the parser's
+ * words, which can quote the caller's text (the owner's yes, Dec 16, 2026: no customer text in any log). */
+export function failureKind(message: unknown): string {
+  const m = String((message as any)?.message ?? message ?? "");
+  if (/timed out|timeout|ran out of time/i.test(m)) return "timed out";
+  if (/ran out of tokens|cut off|cut-off/i.test(m)) return "cut off";
+  if (/price cap/i.test(m)) return "no price cap set";
+  const status = m.match(/returned (\d{3})\b/i)?.[1];
+  if (status) return `API returned ${status}`;
+  if (/API error/i.test(m)) return "API error";
+  if (/request failed|fetch failed|network/i.test(m)) return "request failed";
+  if (/unusable|invalid score|parse|JSON/i.test(m)) return "unusable answer";
+  return "error";
+}
+
 export function keepUpTo(text: string, max: number): string {
   if (text.length <= max) return text;
   let end = max - CUT_MARK.length;
