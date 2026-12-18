@@ -32,8 +32,11 @@ export const isMulti5Tier = (t: string): t is Multi5Tier => (MULTI5_TIERS as str
 export const MULTI5_PIECES = 3;
 export const MULTI5_DEFAULT_PRICES: Record<Multi5Tier, string> = { "review-5x3": "$2.50", "review-5x3-max": "$5.00" };
 /** Each model's highest offered effort on review-5x3-max: high, but Gemini 4 Carbon medium (at high it cost $0.134 a
- * one-piece review in the effort test and timed out once: RESULTS-v2 F7). */
-export const MULTI5_MAX_EFFORT_EXCEPTIONS: Readonly<Record<string, ReviewEffort>> = { "google/gemini-4-carbon": "medium" };
+ * one-piece review in the effort test and timed out once: RESULTS-v2 F7), and Claude Fable medium: on Dec 18, at high, it
+ * used all 40,000 tokens of its room in 405 s on a team review of three pieces (about 18,300 tokens in), and its retry
+ * ran out of the 600 s; more room can't fit that budget at its speed (about 100 tokens a second). Medium is its usual
+ * effort on the single and five-reviewer tiers (CLAUDE_REVIEWER_SETTINGS). */
+export const MULTI5_MAX_EFFORT_EXCEPTIONS: Readonly<Record<string, ReviewEffort>> = { "google/gemini-4-carbon": "medium", "claude-fable-5-2": "medium" };
 export const multi5MaxEffort = (model: string): ReviewEffort => MULTI5_MAX_EFFORT_EXCEPTIONS[model] ?? "high";
 /** A room of its own on review-5x3-max, for a model whose answers ran out at its level's room. Gemini 4 Carbon (medium):
  * on Dec 12-13, 7 of its 10 tries on 27,759-34,941 characters of work ran out at medium's 16,000 tokens, and in 3 of the

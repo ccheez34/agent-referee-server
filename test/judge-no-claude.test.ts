@@ -707,6 +707,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // preset's), multi_part.issues (says a cut ends with U+2026); added limits.maxReasoningLen and reviewer_text.
   // BM-1c's line on criterion names (Dec 16) changed 7 values, nothing else (checked key by key): system_prompt and
   // presets.preset_prompt's system_prompt, and their prompt_sha256 (review, review-3, review-3-pro, review-5, the preset's).
+  // Claude Fable at medium on review-5x3-max (Dec 18: at high, its 40,000 ran out in 405 s) changed one value,
+  // tiers.review-5x3-max.efforts.claude-fable-5-2, and nothing else (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).
