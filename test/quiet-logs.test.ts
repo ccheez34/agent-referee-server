@@ -11,7 +11,8 @@ import { MatchRoom } from "../src/match.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
 import { failureKind } from "../src/logic.ts";
 import { runOneReviewer } from "../src/review.ts";
-import { runOneJudge } from "../src/judge.ts";
+import { priceCapNote, runOneJudge } from "../src/judge.ts";
+import { ProviderCapError } from "../src/providers.ts";
 
 let app: any = null;
 try {
@@ -205,4 +206,26 @@ test("failureKind: the service's own words at the start decide, not the words qu
   ];
   for (const [msg, want] of cases) assert.equal(failureKind(msg), want, msg);
   assert.equal(cases.map(([m]) => failureKind(m)).join(" ").includes(MARK), false);
+});
+
+// Outside words also follow other phrases of the service's own: an error inside a 200 answer, and a score that's named after the
+// caller's criterion or seat. They don't pick the kind either. An account limit keeps its status, and a 404 keeps the cap's hint.
+test("failureKind: neither a 200 answer's error nor the caller's own names pick the kind; a 404 under a price cap says so", () => {
+  const note = priceCapNote("google/gemini-4-argon", 404);
+  assert.match(note, /price cap/);
+  const cases: Array<[string, string]> = [
+    [`x: judge API error: the upstream timed out ${MARK}`, "API error"],
+    [`x: reviewer returned an invalid score for Timeout handling: missing ${MARK}`, "unusable answer"],
+    [`x: judge returned an invalid score for timeout-labs / Respects the price cap: missing ${MARK}`, "unusable answer"],
+    ["x: judge returned an invalid winner", "unusable answer"],
+    ["x: reviewer returned no criteria scores", "unusable answer"],
+    ["x: judge returned no reasoning", "unusable answer"],
+    ["x: advisor returned no suggestions list", "unusable answer"],
+    [`x: advisor API returned 500: the advice ran out of time near ${MARK}`, "API returned 500"],
+    [new ProviderCapError("claude-opus-5-5", 402, `it timed out, says the text ${MARK}`).message, "API returned 402"],
+    [`x: judge timed out after 50s; the text says x: API returned 500 ${MARK}`, "timed out"],
+    [`google/gemini-4-argon: judge API returned 404: ${MARK}${note}`, "API returned 404 (a price above the model's cap can cause it)"],
+    [`google/gemini-4-argon: judge API returned 404: ${MARK} about a price cap`, "API returned 404"],
+  ];
+  for (const [msg, want] of cases) assert.equal(failureKind(msg), want, msg);
 });

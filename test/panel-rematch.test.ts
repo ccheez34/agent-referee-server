@@ -571,7 +571,7 @@ test("judge-2 with Opus + Gemini 4 Argon; a judge that runs out of tokens is a c
     const w = world(MIXED);
     const { id, t, done } = await judgeMatch(w, { tier: "judge-2", seats: ["alpha", "beta"], rules: "Pick the cheaper plan." });
     assert.equal(done.match.phase, "error");
-    assert.match(done.match.error, /1 of 2 judges failed \([a-z0-9./-]+: cut off\)/);
+    assert.match(done.match.error, /1 of 2 judges failed \(google\/gemini-4-argon: cut off\)/, "the judge that failed is the one named");
     f.restore();
     const g = fakeMixed({ "claude-opus-5-5": { winner: "nobody-asked" }, "google/gemini-4-argon": { winner: "alpha" } });
     try {
@@ -800,4 +800,18 @@ test("a judge-3 match where both agents pick opt-in judges is created, with a de
   const models = body.judge.panel.map((p: any) => p.model);
   assert.ok(models.includes("mistralai/mistral-large-4-0") && models.includes("deepseek/deepseek-v4-pro-0813"));
   assert.ok(models.some((m: string) => DEFAULT_MODEL_POOL.split(",").includes(m)));
+});
+
+test("when two judges fail in different ways, the page names the first that failed, with its own kind", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: any, init: any) =>
+    JSON.parse(init.body).model === "claude-opus-5-5"
+      ? new Response(JSON.stringify({ error: { message: "no" } }), { status: 400 })
+      : new Response(JSON.stringify({ error: { message: "no" } }), { status: 403 })) as any;
+  try {
+    const { done } = await judgeMatch(world(MIXED), { tier: "judge-2", seats: ["alpha", "beta"], rules: "Pick the cheaper plan." });
+    assert.match(done.match.error, /^2 of 2 judges failed \(claude-opus-5-5: API returned 400\)\. /);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

@@ -99,6 +99,8 @@ test("max's room is its level's room, never above the published limit", async ()
   assert.equal(multi5MaxTokens(GROK), EFFORT_SETTINGS.high.maxTokens, "today no limit is below the room");
   assert.equal(multi5MaxTokens(CARBON), 32_768, "Carbon's own room on max: the most one request allows");
   assert.equal(MULTI5_MAX_ROOM_EXCEPTIONS[CARBON], MODEL_OUTPUT_LIMITS[CARBON], "its room is its published limit");
+  assert.equal(multi5MaxTokens(FABLE), 40_000, "Fable's own room on max: 4 of 4 tries ran out at high's 24,000 on Dec 17");
+  assert.ok(multi5MaxTokens(FABLE) > EFFORT_SETTINGS.high.maxTokens && multi5MaxTokens(FABLE) < (MODEL_OUTPUT_LIMITS[FABLE] as number));
   assert.equal(multi5MaxEffort(CARBON), "medium", "its level stays medium");
   await withLimits({ [CARBON]: 20_000 }, async () => {
     assert.equal(multi5MaxTokens(CARBON), 20_000, "its own room is never above the published limit either");

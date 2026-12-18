@@ -710,3 +710,27 @@ t("an account cap gives the use and the budget back, and closes the writer's pro
     assert.match(next.body.error, /account limit was reached|at capacity/);
   }
 });
+
+// Both ends of every range, in every place a reader confirms, and in the question itself (so nothing is sent or used for it).
+test("characters a reader can't see are refused at both ends of every range, in every item, and in the question; what people write isn't", () => {
+  const ok = "Return the sum of two whole numbers.";
+  const unseen = /characters a reader can't see/;
+  const one = [0x00, 0x08, 0x0b, 0x0c, 0x0e, 0x1b, 0x1f, 0x7f, 0x9f, 0x202a, 0x202d, 0x202e, 0x2066, 0x2069, 0xe0000, 0xe0020, 0xe007f, 0xe0080, 0xe0100, 0xe01ef, 0xe0fff].map((c) => String.fromCodePoint(c));
+  const three = [0x200b, 0x200c, 0x2060, 0xfe0f, 0xfeff].map((c) => String.fromCodePoint(c).repeat(3));
+  for (const bad of [...one, ...three]) {
+    const at = "a" + bad + "b", code = [...bad].map((c) => c.codePointAt(0)!.toString(16)).join(" ");
+    assert.throws(() => parsePrejudge(JSON.stringify({ task: ok + at })), unseen, code);
+    assert.throws(() => parsePrejudge(JSON.stringify({ task: ok, criteria: [{ name: "fast", weight: 1 }, { name: at, weight: 2 }] })), unseen, code);
+    assert.throws(() => parsePrejudge(JSON.stringify({ task: ok, changes: ["One.", at] })), unseen, code);
+    assert.throws(() => parsePrejudge(JSON.stringify({ task: ok, please_confirm: ["One.", at] })), unseen, code);
+    const q = validatePrejudge({ question: ok + at });
+    assert.equal(q.ok, false, code);
+    assert.match((q as any).error, /can't be seen .* Nothing was sent or used/);
+  }
+  // an emoji with its selector and joiner, a Persian non-joiner, a right-to-left mark, a soft hyphen, line breaks and tabs
+  for (const good of [[0x2764, 0xfe0f, 0x200d, 0x1f525], [0x645, 0x6cc, 0x200c, 0x62e], [0x5e9, 0x5dc, 0x200f, 0x21], [0x61, 0xad, 0x62], [0x61, 0x0d, 0x0a, 0x09, 0x62]]) {
+    const s = ok + " " + String.fromCodePoint(...good);
+    assert.equal(parsePrejudge(JSON.stringify({ task: s })).task, s);
+    assert.equal(validatePrejudge({ question: s }).ok, true);
+  }
+});
