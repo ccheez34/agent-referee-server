@@ -102,6 +102,7 @@ test("max's room is its level's room, never above the published limit", async ()
   assert.equal(multi5MaxTokens(FABLE), 40_000, "Fable's own room on max: 4 of 4 tries ran out at high's 24,000 on Dec 17");
   assert.ok(multi5MaxTokens(FABLE) > EFFORT_SETTINGS.high.maxTokens && multi5MaxTokens(FABLE) < (MODEL_OUTPUT_LIMITS[FABLE] as number));
   assert.equal(multi5MaxEffort(CARBON), "medium", "its level stays medium");
+  assert.equal(multi5MaxEffort(FABLE), "medium", "Fable at medium on max: at high, 40,000 ran out in 405 s on Dec 18");
   await withLimits({ [CARBON]: 20_000 }, async () => {
     assert.equal(multi5MaxTokens(CARBON), 20_000, "its own room is never above the published limit either");
     assert.deepEqual((await multi5Commitment("review-5x3-max", {})).efforts?.[CARBON], { level: "medium", max_tokens: 20_000 });
@@ -121,10 +122,10 @@ test("max's room is its level's room, never above the published limit", async ()
   // The Anthropic side of the same cap.
   await withLimits({ [FABLE]: 9_000 }, async () => {
     const c = await multi5Commitment("review-5x3-max", {});
-    assert.deepEqual(c.efforts?.[FABLE], { level: "high", max_tokens: 9_000 });
+    assert.deepEqual(c.efforts?.[FABLE], { level: "medium", max_tokens: 9_000 });
     const how = multiReviewerHow(FABLE, { task: "t", pieces: [{ text: "a" }, { text: "b" }, { text: "c" }] }, "tok", {}, "review-5x3-max");
     assert.equal(how.anthropicMaxTokens, 9_000);
-    assert.equal(how.anthropicEffort, "high");
+    assert.equal(how.anthropicEffort, "medium", "the level stays");
   });
   // No recorded limit, no room: it fails closed (Sonnet's 4th point).
   assert.throws(() => multi5MaxTokens("no/such-model"), /no recorded output limit/);
