@@ -1,7 +1,6 @@
-// The restart pools: his 12:41 Dec 3 in 3.0's chat ("when u guys have to write a restart, we can make it so you each have a
-// restart budget so you don't have to wait on the shared budget to restart") and his 12:55 ("ok $3 per"), 3.0's design in
-// its 1242: each seat 1.0 to 6.0 gets a second member name, <seat>-r, at $3 a day, in its own pool restart-<seat> of $3
-// in all, in both blocks of wrangler.jsonc. The seats' own names and core-decisions are unchanged. These tests read the
+// The restart pools: each session 1.0 to 6.0 has a second member name, <seat>-r, at $15 a day, in its own pool
+// restart-<seat> of $15 in all (raised from $3 each; the pool keeps its name, so what was spent stays spent), in both
+// blocks of wrangler.jsonc. The seats' own names and core-decisions are unchanged. These tests read the
 // shipped values and run them through the service's team routes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -28,7 +27,7 @@ const groupMembers = (entry: string) => (entry.split("=")[1] ?? "").split(":")[0
 
 const SEATS = ["1.0", "2.0", "3.0", "4.0", "5.0", "6.0"];
 
-test("both blocks list 1.0-r to 6.0-r at $3 a day, keep the seats' own names, and agree", () => {
+test("both blocks list 1.0-r to 6.0-r at $15 a day, keep the seats' own names, and agree", () => {
   const members = shipped("TEAM_MEMBERS");
   assert.equal(members.length, 2, "TEAM_MEMBERS in the live block and in staging's");
   assert.equal(members[0], members[1], "the two blocks list the same members");
@@ -36,18 +35,18 @@ test("both blocks list 1.0-r to 6.0-r at $3 a day, keep the seats' own names, an
   for (const seat of SEATS) {
     assert.ok(names.includes(seat), `${seat} still listed by name, with the default daily budget`);
     assert.equal(names.filter((n) => n.startsWith(`${seat}-r`)).length, 1, `${seat}-r listed once`);
-    assert.ok(names.includes(`${seat}-r:3.00`), `${seat}-r at $3 a day`);
+    assert.ok(names.includes(`${seat}-r:15.00`), `${seat}-r at $15 a day`);
   }
 });
 
-test("both blocks give each <seat>-r its own pool restart-<seat> of $3, and leave core-decisions as it was", () => {
+test("both blocks give each <seat>-r its own pool restart-<seat> of $15, and leave core-decisions as it was", () => {
   const groups = shipped("TEAM_GROUPS");
   assert.equal(groups.length, 2, "TEAM_GROUPS in the live block and in staging's");
   assert.equal(groups[0], groups[1], "the two blocks set the same pools");
   const entries = groups[0].split(";");
   assert.equal(entries.find((g) => g.startsWith("core-decisions=")), "core-decisions=1.0,2.0,3.0,4.0,5.0,6.0:490.00");
   for (const seat of SEATS) {
-    assert.ok(entries.includes(`restart-${seat}=${seat}-r:3.00`), `restart-${seat}`);
+    assert.ok(entries.includes(`restart-${seat}=${seat}-r:15.00`), `restart-${seat}`);
     assert.equal(entries.filter((g) => groupMembers(g).includes(`${seat}-r`)).length, 1, `${seat}-r in one pool only`);
     assert.equal(entries.filter((g) => g.startsWith(`restart-${seat}=`)).length, 1, `restart-${seat} named once`);
   }
@@ -90,16 +89,16 @@ const req = async (e: any, path: string, body?: unknown, headers: Record<string,
 };
 const as = (member: string) => ({ "x-team-token": TEAM_TOKEN, "x-team-member": member });
 
-routeTest("each <seat>-r is accepted and sees its own restart pool, $3 a day and $3 in all", async () => {
+routeTest("each <seat>-r is accepted and sees its own restart pool, $15 a day and $15 in all", async () => {
   const e = service();
   for (const seat of SEATS) {
     const r = await req(e, "/team/allowance", undefined, as(`${seat}-r`));
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.team.member, `${seat}-r`);
-    assert.equal(r.body.team.member_daily, "$3.00");
+    assert.equal(r.body.team.member_daily, "$15.00");
     assert.equal(r.body.team.group, `restart-${seat}`);
-    assert.equal(r.body.team.group_total, "$3.00");
-    assert.equal(r.body.team.usable_now, "$3.00");
+    assert.equal(r.body.team.group_total, "$15.00");
+    assert.equal(r.body.team.usable_now, "$15.00");
   }
 });
 
@@ -110,7 +109,7 @@ routeTest("a review under 5.0-r spends 5.0's restart pool only: not core-decisio
   const mine = await req(e, "/team/allowance", undefined, as("5.0-r"));
   assert.equal(mine.body.team.group_spent, "$0.05");
   assert.equal(mine.body.team.member_spent_today, "$0.05");
-  assert.equal(mine.body.team.group_left, "$2.95");
+  assert.equal(mine.body.team.group_left, "$14.95");
   const seat = await req(e, "/team/allowance", undefined, as("5.0"));
   assert.equal(seat.body.team.group, "core-decisions");
   assert.equal(seat.body.team.group_spent, "$0.00", "core-decisions untouched");
