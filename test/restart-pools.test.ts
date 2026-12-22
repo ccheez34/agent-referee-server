@@ -1,6 +1,7 @@
 // The restart pools: each session 1.0 to 6.0 has a second member name, <seat>-r, at $15 a day, in its own pool
 // restart-<seat> of $15 in all (raised from $3 each; the pool keeps its name, so what was spent stays spent), in both
-// blocks of wrangler.jsonc. The seats' own names and core-decisions are unchanged. These tests read the
+// blocks of wrangler.jsonc. The seats' own names and core-decisions are unchanged. E2, one experiment's runs, has its
+// own member name and pool too. These tests read the
 // shipped values and run them through the service's team routes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -124,4 +125,23 @@ routeTest("a name that isn't listed is still refused: 7.0-r, and a doubled suffi
     assert.equal(r.status, 403, name);
     assert.match(JSON.stringify(r.body), /must be one of the team's members/);
   }
+});
+
+// ---------- the experiment's own member and pool ----------
+test("both blocks list E2 once at $15 a day, in its own pool exp2-runs of $15 and in no other", () => {
+  for (const list of shipped("TEAM_MEMBERS")) assert.deepEqual(list.split(",").filter((m) => m.startsWith("E2")), ["E2:15.00"]);
+  for (const list of shipped("TEAM_GROUPS")) assert.deepEqual(list.split(";").filter((g) => groupMembers(g).includes("E2") || g.startsWith("exp2")), ["exp2-runs=E2:15.00"]);
+});
+
+routeTest("E2's reviews spend its own pool only, and stop when it's used up: 25 review-3x3 at $0.60, not a 26th", async () => {
+  const e = { ...service(), MULTI_PART_ENABLED: "true" };
+  const run = () => req(e, "/team/review-3x3", { task: WORK.task, pieces: [{ text: "a" }, { text: "b" }, { text: "c" }] }, as("E2"));
+  for (let i = 1; i <= 25; i++) { const r = await run(); assert.equal(r.status, 200, `run ${i}: ${JSON.stringify(r.body)}`); }
+  const own = (await req(e, "/team/allowance", undefined, as("E2"))).body.team;
+  assert.deepEqual([own.group, own.group_total, own.group_spent, own.group_left, own.usable_now], ["exp2-runs", "$15.00", "$15.00", "$0.00", "$0.00"]);
+  const more = await run();
+  assert.notEqual(more.status, 200);
+  assert.match(JSON.stringify(more.body), /allowance|budget|pool/i);
+  const seat = (await req(e, "/team/allowance", undefined, as("5.0"))).body.team;
+  assert.deepEqual([seat.group, seat.group_spent], ["core-decisions", "$0.00"]);
 });
