@@ -68,7 +68,7 @@ const ns = (make: () => any) => {
 const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
 const b64 = (b: ArrayBuffer) => Buffer.from(b).toString("base64");
 const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privateKey)), PUBLIC_KEY: b64((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer) };
-function service() {
+function service(clock = { now: () => Date.now() }) {
   _clearSnapshots();
   _resetHealthCaches();
   const e: any = {
@@ -80,7 +80,7 @@ function service() {
     GATES: ns(() => new Gate(memFull() as any)),
     HEALTH: ns(() => new Health(memFull() as any)),
   };
-  e.LEDGER = ns(() => new Ledger(memFull() as any, e));
+  e.LEDGER = ns(() => Object.assign(new Ledger(memFull() as any, e), { now: () => clock.now() }));
   e.MATCHES = ns(() => new MatchRoom(memFull() as any, e));
   return e;
 }
@@ -127,21 +127,37 @@ routeTest("a name that isn't listed is still refused: 7.0-r, and a doubled suffi
   }
 });
 
+// ---------- the whole allowance, as it is ----------
+test("what the team can spend, in both blocks, name by name: a change to any of it is a decision, and changes this test too", () => {
+  const both = (key: string, value: string) => assert.deepEqual(shipped(key), [value, value], key);
+  both("TEAM_MEMBERS", "S1,T3,T4,T5,1.0,2.0,3.0,4.0,5.0,6.0,S1Test:0.30,S1TestPool:1.00,1.0-r:15.00,2.0-r:15.00,3.0-r:15.00,4.0-r:15.00,5.0-r:15.00,6.0-r:15.00,E2:15.00");
+  both("TEAM_MEMBER_DAILY_USD", "25.00"); // a member listed without a number
+  both("TEAM_DAILY_USD", "110.00"); // everyone together
+  both("TEAM_GROUPS", [
+    "S1-run1=S1:25.00", "T3-run1=T3:25.00", "T4-run1=T4:25.00", "T5-run1=T5:25.00", "core-decisions=1.0,2.0,3.0,4.0,5.0,6.0:490.00", "S1Test-run1=S1Test:1.00", "S1TestPool-run1=S1TestPool:0.30",
+    ...SEATS.map((s) => `restart-${s}=${s}-r:15.00`), "exp2-runs=E2:15.00",
+  ].join(";"));
+});
+
 // ---------- the experiment's own member and pool ----------
 test("both blocks list E2 once at $15 a day, in its own pool exp2-runs of $15 and in no other", () => {
   for (const list of shipped("TEAM_MEMBERS")) assert.deepEqual(list.split(",").filter((m) => m.startsWith("E2")), ["E2:15.00"]);
   for (const list of shipped("TEAM_GROUPS")) assert.deepEqual(list.split(";").filter((g) => groupMembers(g).includes("E2") || g.startsWith("exp2")), ["exp2-runs=E2:15.00"]);
 });
 
-routeTest("E2's reviews spend its own pool only, and stop when it's used up: 25 review-3x3 at $0.60, not a 26th", async () => {
-  const e = { ...service(), MULTI_PART_ENABLED: "true" };
+routeTest("E2's reviews spend its own pool only, and stop when it's used up, the next day too: 25 review-3x3 at $0.60, not a 26th", async () => {
+  const clock = { now: () => Date.now() };
+  const e = { ...service(clock), MULTI_PART_ENABLED: "true" };
   const run = () => req(e, "/team/review-3x3", { task: WORK.task, pieces: [{ text: "a" }, { text: "b" }, { text: "c" }] }, as("E2"));
   for (let i = 1; i <= 25; i++) { const r = await run(); assert.equal(r.status, 200, `run ${i}: ${JSON.stringify(r.body)}`); }
   const own = (await req(e, "/team/allowance", undefined, as("E2"))).body.team;
   assert.deepEqual([own.group, own.group_total, own.group_spent, own.group_left, own.usable_now], ["exp2-runs", "$15.00", "$15.00", "$0.00", "$0.00"]);
-  const more = await run();
-  assert.notEqual(more.status, 200);
-  assert.match(JSON.stringify(more.body), /allowance|budget|pool/i);
+  const refused = async (why: RegExp) => { const r = await run(); assert.equal(r.status, 429, JSON.stringify(r.body)); assert.match(JSON.stringify(r.body), why); };
+  await refused(/doesn.t fit your allowance today \(\$0\.00 left/);
+  clock.now = () => Date.now() + 86_400_000; // a new day: the daily limit starts again, the pool doesn't
+  const next = (await req(e, "/team/allowance", undefined, as("E2"))).body.team;
+  assert.deepEqual([next.member_spent_today, next.group_left, next.usable_now], ["$0.00", "$0.00", "$0.00"]);
+  await refused(/doesn.t fit your group.s pool \(\$0\.00 left of \$15\.00; it doesn.t reset\)/);
   const seat = (await req(e, "/team/allowance", undefined, as("5.0"))).body.team;
   assert.deepEqual([seat.group, seat.group_spent], ["core-decisions", "$0.00"]);
 });
