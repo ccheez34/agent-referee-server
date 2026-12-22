@@ -5,11 +5,12 @@ import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Ledger } from "../src/ledger.ts";
 import { MatchRoom } from "../src/match.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
-import { NOTICE_VERSION, consentCheck, listedCompanies, noticeText } from "../src/consent.ts";
+import { NOTICE_VERSION, SERVICE_KEEPING, consentCheck, listedCompanies, noticeText } from "../src/consent.ts";
 import { createHash } from "node:crypto";
 import { allowedModels, companyOf, judgeAllowed } from "../src/judge.ts";
 import { readFile } from "node:fs/promises";
-import { canonicalJson } from "../src/review.ts";
+import { canonicalJson, reviewPayload } from "../src/review.ts";
+import { multiReviewPayload } from "../src/multipart.ts";
 
 let app: any = null;
 try {
@@ -282,7 +283,20 @@ const NOTICE_FINGERPRINTS: Record<string, string> = {
   "2026-11-30.1": "ef6e91f0b7b272f917875954abc3934b807f167203023838a5abbc5b2e206a1d", // his own-work clause (withdrawn Nov 27)
   "2026-11-30.2": "bf2e6067baf216dce80d5fc1693856739c66c2a38bf63b82a00c075e306792c4", // own it or are allowed to send it (the team's suggestion)
   "2026-12-01.1": "37fb27f0a3a319f097fc6cd1cb3aae38bd0d1ec7a4b81d78d73267e59b42fa85", // xAI (Grok) added (his 15:56 Dec 1)
+  "2026-12-22.1": "22224ef8d144635fe81b8ec6e6e7e046e374806e80a1b2ad0bf6d9cb1b86942d", // what the receipt holds: more than hashes
 };
+test("the notice names every text of the caller's that a review's receipt really holds", async () => {
+  const mark = (s: string) => `mark-${s}`;
+  const input = { task: mark("task"), output: mark("output"), title: mark("title"), criteria: [{ name: mark("criterion"), weight: 1 }] };
+  const votes = [{ reviewer: 1, model: "m", verdict: "pass", confidence: "high", issues: [mark("comment")], reasoning: mark("comment"), scores: { [mark("criterion")]: 5 } }];
+  const commitment = { models: ["m"], temperature: null, format_version: "f", prompt_sha256: "0", decision_rule: "single" };
+  const one = await reviewPayload({ tier: "review", input, commitment, votes } as any);
+  const parts = await multiReviewPayload({ tier: "review-3x2", input: { ...input, pieces: [{ name: mark("piece-name"), text: mark("piece-text") }, { text: mark("piece-text") }] }, commitment: { ...commitment, decision_rule: "majority" }, votes } as any);
+  const held = [...new Set(JSON.stringify([one, parts]).match(/mark-[a-z-]+/g))].sort();
+  assert.deepEqual(held, ["mark-comment", "mark-criterion", "mark-piece-name", "mark-title"], "a new field with the caller's words in it: name it in the notice");
+  for (const words of [/the reviewers' comments, which may quote your text/, /\btitle\b/, /\bcriteria\b/, /\bpiece names\b/, /sha256 hashes of the task and output/]) assert.match(SERVICE_KEEPING, words);
+  assert.doesNotMatch(SERVICE_KEEPING, /holds only/);
+});
 t("the notice's text can't change without a new NOTICE_VERSION", () => {
   const sha = createHash("sha256").update(noticeText()).digest("hex");
   assert.equal(NOTICE_FINGERPRINTS[V], sha, `notice text changed: bump NOTICE_VERSION and pin "${sha}" for the new version`);
