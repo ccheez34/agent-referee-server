@@ -203,15 +203,15 @@ export class Health {
       const list = (await st.get<UnjudgedEntry[]>("unjudged")) ?? [];
       if (req.method === "POST") {
         if (body?.refunded_match_id) {
-          for (const e of list) if (e.match_id === body.refunded_match_id) e.refunded = true;
-        } else if (body?.entry?.match_id && !list.some((e) => e.match_id === body.entry.match_id)) {
+          for (const e of list) if (e?.match_id === body.refunded_match_id) e.refunded = true;
+        } else if (body?.entry?.match_id && !list.some((e) => e?.match_id === body.entry.match_id)) {
           list.push({ ...body.entry, at: this.now() });
         }
         await st.put("unjudged", capUnjudged(list));
         if (body?.refunded_match_id) await this.tidy();
         return json(200, { ok: true });
       }
-      return json(200, list);
+      return json(200, list.filter((e) => e)); // an empty entry (never written here) is kept in the store, not handed out
     }
     return json(404, { error: "Unknown action." });
   }

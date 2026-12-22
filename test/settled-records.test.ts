@@ -170,6 +170,12 @@ test("a refund entry of another shape stays too, and the others still go", async
   assert.deepEqual(s.data.get("unjudged"), odd);
   assert.equal(s.alarm, null, "nothing left with a date that can be read");
   assert.deepEqual(capUnjudged([null, done("m3", 1), done("m4", 2)] as any, 2), [null, done("m4", 2)]);
+  // An empty entry in the list doesn't stand in the way of the others: one is added, one marked, and the readers see only real ones.
+  await s.call("unjudged", entry("m5"));
+  await s.call("unjudged", { refunded_match_id: "m5" });
+  const listed: any[] = await s.call("unjudged");
+  assert.deepEqual(listed.map((e) => [e.match_id, e.refunded]), [["text", true], ["empty", true], ["m5", true]]);
+  assert.equal((s.data.get("unjudged") as unknown[])[0], null, "still there, for a person to look at");
 });
 
 test("a daily look that fails says so and looks again a day later, however often it fails", async () => {
