@@ -326,6 +326,10 @@ t("the same through the routes: no signed receipt holds the task, or the work bu
     // comment may, so those are left out here: the rest of the receipt holds none of it.
     const p = r.body.receipt.payload;
     assert.deepEqual(marksIn(p.advice ? { ...p, advice: p.advice.map((a: any) => ({ ...a, suggestions: [] })) } : p), held, path);
+    // A field that isn't listed here is new: look whether its text can be the caller's, and if so, name it in the notice.
+    const both = "created_at network note task_sha256 tier title type", review = "criteria payer result review_id reviewers service votes";
+    const fields = path.includes("advice") ? "advice advice_id advisors format_version output_sha256" : path.includes("3x2") ? `${review} pieces pieces_sha256 receipt_format` : `${review} output_sha256`;
+    assert.deepEqual(Object.keys(p).filter((k) => k !== "funding").sort(), `${both} ${fields}`.split(" ").sort(), path);
   }
 });
 
