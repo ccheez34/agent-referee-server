@@ -317,13 +317,15 @@ t("the same through the routes: no signed receipt holds the task, or the work bu
     ["/team/review", one, team, ["mark-criterion", "mark-title"]],
     ["/review-3x2", parts, {}, ["mark-criterion", "mark-piece-name", "mark-title"]],
     ["/team/review-3x2", parts, team, ["mark-criterion", "mark-piece-name", "mark-title"]],
-    ["/team/advice-3", plain, team, ["mark-output", "mark-title"]], // the stand-in advisors quote the work, as the notice says a comment may
+    ["/team/advice-3", plain, team, ["mark-title"]],
   ] as const) {
     const r = await call(e, path, body, h as any);
     assert.equal(r.status, 200, `${path}: ${JSON.stringify(r.body).slice(0, 300)}`);
     assert.ok(await verified(r.body.receipt), path);
-    assert.deepEqual(marksIn(r.body.receipt), held, path); // the stand-in reviewers quote nothing
-    if (path === "/team/advice-3") for (const a of r.body.receipt.payload.advice) assert.deepEqual(marksIn({ ...a, suggestions: [] }), [], "only a suggestion quotes it");
+    // The stand-in reviewers quote nothing. The stand-in advisors do quote the work in their suggestions, as the notice says a
+    // comment may, so those are left out here: the rest of the receipt holds none of it.
+    const p = r.body.receipt.payload;
+    assert.deepEqual(marksIn(p.advice ? { ...p, advice: p.advice.map((a: any) => ({ ...a, suggestions: [] })) } : p), held, path);
   }
 });
 
@@ -332,12 +334,22 @@ t("the notice shows nothing that its version doesn't cover, and a judged match r
   const { version, read_by, models, ...sentences } = shown;
   assert.deepEqual([version, read_by.map((x) => x.company), models], [NOTICE_VERSION, ["Anthropic", "Google"], ["claude-sonnet-5-5", "google/gemini-3.7-flash"]]);
   for (const [k, v] of Object.entries(sentences)) assert.ok(noticeText().includes(JSON.stringify(v)), `${k} isn't in the text the version pins`);
-  const e = env(), alarms: number[] = [];
-  e.MATCHES = ns(() => { const m = mem(); m.storage.setAlarm = async (at?: number) => void alarms.push(at!); return new MatchRoom(m as any, e); });
+  const e = env(), alarms: number[] = [], stores: ReturnType<typeof mem>[] = [], rooms: MatchRoom[] = [];
+  e.MATCHES = ns(() => { const m = mem(); m.storage.setAlarm = async (at?: number) => void alarms.push(at!); stores.push(m); rooms.push(new MatchRoom(m as any, e)); return rooms.at(-1)!; });
   const made = await call(e, "/matches", { tier: "judge-3", seats: ["a", "b"], rules: "Pick the shorter answer." });
   assert.ok(made.status < 300, JSON.stringify(made.body).slice(0, 300));
-  const days = Math.round((alarms[0] - Date.now()) / 86_400_000);
+  const start = Date.now(), days = Math.round((alarms[0] - start) / 86_400_000);
   assert.ok(SERVICE_KEEPING.includes(`A judged match's text is kept with the match for ${days} days, then deleted with it.`), `it goes after ${days} days`);
+  const kept = async () => (await stores[0].storage.list()).size;
+  const clock = Date.now;
+  try {
+    Date.now = () => start + 6 * 86_400_000;
+    await rooms[0].alarm();
+    assert.ok((await kept()) > 0, "a day early: still there");
+    Date.now = () => alarms[0] + 1;
+    await rooms[0].alarm();
+    assert.equal(await kept(), 0, "on its day: nothing of the match is left");
+  } finally { Date.now = clock; }
 });
 t("the notice's text can't change without a new NOTICE_VERSION", () => {
   const sha = createHash("sha256").update(noticeText()).digest("hex");
