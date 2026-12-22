@@ -5,12 +5,13 @@ import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Ledger } from "../src/ledger.ts";
 import { MatchRoom } from "../src/match.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
-import { NOTICE_VERSION, SERVICE_KEEPING, consentCheck, listedCompanies, noticeText } from "../src/consent.ts";
+import { NOTICE_VERSION, SERVICE_KEEPING, consentCheck, listedCompanies, notice, noticeText } from "../src/consent.ts";
 import { createHash } from "node:crypto";
 import { allowedModels, companyOf, judgeAllowed } from "../src/judge.ts";
 import { readFile } from "node:fs/promises";
 import { canonicalJson, reviewPayload } from "../src/review.ts";
 import { multiReviewPayload } from "../src/multipart.ts";
+import { advicePayload } from "../src/advice.ts";
 
 let app: any = null;
 try {
@@ -285,17 +286,58 @@ const NOTICE_FINGERPRINTS: Record<string, string> = {
   "2026-12-01.1": "37fb27f0a3a319f097fc6cd1cb3aae38bd0d1ec7a4b81d78d73267e59b42fa85", // xAI (Grok) added (his 15:56 Dec 1)
   "2026-12-22.1": "22224ef8d144635fe81b8ec6e6e7e046e374806e80a1b2ad0bf6d9cb1b86942d", // what the receipt holds: more than hashes
 };
+const mark = (s: string) => `mark-${s}`;
+const marksIn = (x: unknown) => [...new Set(JSON.stringify(x).match(/mark-[a-z-]+/g) ?? [])].sort();
+const HELD = ["mark-comment", "mark-criterion", "mark-piece-name", "mark-title"]; // every one of them is named in SERVICE_KEEPING
+
 test("the notice names every text of the caller's that a review's receipt really holds", async () => {
-  const mark = (s: string) => `mark-${s}`;
-  const input = { task: mark("task"), output: mark("output"), title: mark("title"), criteria: [{ name: mark("criterion"), weight: 1 }] };
+  // A field that a receipt's builder reads and this test doesn't know answers with a mark, so it shows up below.
+  const watch = <T extends object>(o: T): T => new Proxy(o, { get: (x: any, k) => (k in x || typeof k === "symbol" ? x[k] : mark(`new-${k.toLowerCase()}`)) });
+  const input = { task: mark("task"), output: mark("output"), title: mark("title"), criteria: [{ name: mark("criterion"), weight: 1 }], preset: undefined, prejudge: undefined };
   const votes = [{ reviewer: 1, model: "m", verdict: "pass", confidence: "high", issues: [mark("comment")], reasoning: mark("comment"), scores: { [mark("criterion")]: 5 } }];
   const commitment = { models: ["m"], temperature: null, format_version: "f", prompt_sha256: "0", decision_rule: "single" };
-  const one = await reviewPayload({ tier: "review", input, commitment, votes } as any);
-  const parts = await multiReviewPayload({ tier: "review-3x2", input: { ...input, pieces: [{ name: mark("piece-name"), text: mark("piece-text") }, { text: mark("piece-text") }] }, commitment: { ...commitment, decision_rule: "majority" }, votes } as any);
-  const held = [...new Set(JSON.stringify([one, parts]).match(/mark-[a-z-]+/g))].sort();
-  assert.deepEqual(held, ["mark-comment", "mark-criterion", "mark-piece-name", "mark-title"], "a new field with the caller's words in it: name it in the notice");
+  const draft = { nothing_further: false, dropped: 0, suggestions: [{ title: mark("comment"), quote: mark("comment") }] };
+  const one = await reviewPayload({ tier: "review", input: watch(input), commitment, votes } as any);
+  const parts = await multiReviewPayload({ tier: "review-3x2", input: watch({ ...input, pieces: [watch({ name: mark("piece-name"), text: mark("piece-text") })] }), commitment: { ...commitment, decision_rule: "majority" }, votes } as any);
+  const advice = await advicePayload({ input: watch(input), models: ["m"], advice: [{ model: "m", draft }], id: "x" } as any);
+  assert.deepEqual(marksIn([one, parts, advice]), HELD, "a new field with the caller's words in it: name it in the notice");
   for (const words of [/the reviewers' comments, which may quote your text/, /\btitle\b/, /\bcriteria\b/, /\bpiece names\b/, /sha256 hashes of the task and output/]) assert.match(SERVICE_KEEPING, words);
   assert.doesNotMatch(SERVICE_KEEPING, /holds only/);
+});
+
+t("the same through the routes: no signed receipt holds the task, or the work but for a comment's quote", async () => {
+  const e = env({ MULTI_PART_ENABLED: "true", TEAM_MEMBER_DAILY_USD: "5", TEAM_DAILY_USD: "5" });
+  const one = { task: `${mark("task")} and more of it`, output: mark("output"), title: mark("title"), criteria: [{ name: mark("criterion"), weight: 1 }] };
+  const { criteria: _, ...plain } = one;
+  const parts = { ...one, output: undefined, pieces: [{ name: mark("piece-name"), text: mark("piece-text") }, { text: mark("piece-text") }] };
+  for (const [path, body, h, held] of [
+    ["/review", one, {}, ["mark-criterion", "mark-title"]],
+    ["/review-3", one, {}, ["mark-criterion", "mark-title"]],
+    ["/free/review", one, {}, ["mark-criterion", "mark-title"]],
+    ["/team/review", one, team, ["mark-criterion", "mark-title"]],
+    ["/review-3x2", parts, {}, ["mark-criterion", "mark-piece-name", "mark-title"]],
+    ["/team/review-3x2", parts, team, ["mark-criterion", "mark-piece-name", "mark-title"]],
+    ["/team/advice-3", plain, team, ["mark-output", "mark-title"]], // the stand-in advisors quote the work, as the notice says a comment may
+  ] as const) {
+    const r = await call(e, path, body, h as any);
+    assert.equal(r.status, 200, `${path}: ${JSON.stringify(r.body).slice(0, 300)}`);
+    assert.ok(await verified(r.body.receipt), path);
+    assert.deepEqual(marksIn(r.body.receipt), held, path); // the stand-in reviewers quote nothing
+    if (path === "/team/advice-3") for (const a of r.body.receipt.payload.advice) assert.deepEqual(marksIn({ ...a, suggestions: [] }), [], "only a suggestion quotes it");
+  }
+});
+
+t("the notice shows nothing that its version doesn't cover, and a judged match really goes after the days it says", async () => {
+  const shown = notice(["claude-sonnet-5-5", "google/gemini-3.7-flash"]);
+  const { version, read_by, models, ...sentences } = shown;
+  assert.deepEqual([version, read_by.map((x) => x.company), models], [NOTICE_VERSION, ["Anthropic", "Google"], ["claude-sonnet-5-5", "google/gemini-3.7-flash"]]);
+  for (const [k, v] of Object.entries(sentences)) assert.ok(noticeText().includes(JSON.stringify(v)), `${k} isn't in the text the version pins`);
+  const e = env(), alarms: number[] = [];
+  e.MATCHES = ns(() => { const m = mem(); m.storage.setAlarm = async (at?: number) => void alarms.push(at!); return new MatchRoom(m as any, e); });
+  const made = await call(e, "/matches", { tier: "judge-3", seats: ["a", "b"], rules: "Pick the shorter answer." });
+  assert.ok(made.status < 300, JSON.stringify(made.body).slice(0, 300));
+  const days = Math.round((alarms[0] - Date.now()) / 86_400_000);
+  assert.ok(SERVICE_KEEPING.includes(`A judged match's text is kept with the match for ${days} days, then deleted with it.`), `it goes after ${days} days`);
 });
 t("the notice's text can't change without a new NOTICE_VERSION", () => {
   const sha = createHash("sha256").update(noticeText()).digest("hex");
