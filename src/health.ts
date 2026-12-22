@@ -31,16 +31,25 @@ const keepEvents = (events: HealthEvent[]) =>
     (a, b) => a.at - b.at,
   );
 const MAX_UNJUDGED = 500;
+/** Past the cap, entries already refunded go first, oldest first; one still to refund goes only when nothing else can. */
+export const capUnjudged = (list: UnjudgedEntry[], max = MAX_UNJUDGED) => {
+  let over = list.length - max;
+  return list.filter((e) => !(e.refunded && over-- > 0)).slice(-max);
+};
 /** When a wallet's record may go: never while the wallet is refused, barred or owes; else `keep` after its last entry
- * (it settled up, or the operator unblocked it), and not before its strikes stop counting. */
+ * (it settled up, or the operator unblocked it), and not before its strikes stop counting. A record of another shape
+ * than this service writes stays, and doesn't hold up the others. */
 export const recordDue = (r: WalletRecord, blocked: boolean, keep = KEEP_SETTLED_MS) =>
-  blocked || r.permanent || r.owed_micro > 0 ? Infinity : Math.max((r.history.at(-1)?.at ?? 0) + keep, ...r.strikes.map((t) => t + STRIKE_WINDOW_MS));
+  blocked || !Array.isArray(r?.history) || !Array.isArray(r.strikes) || r.permanent || r.owed_micro > 0
+    ? Infinity
+    : Math.max((r.history.at(-1)?.at ?? 0) + keep, ...r.strikes.map((t) => t + STRIKE_WINDOW_MS));
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 export class Health {
   state: DOState;
   now: () => number = () => Date.now();
   private swept = false;
+  private told = false;
   constructor(state: DOState, _env?: unknown) {
     this.state = state;
   }
@@ -68,10 +77,18 @@ export class Health {
     await this.sweep();
   }
 
-  /** The clean-up beside a request: if it fails, the request goes on, and the next one tries again. */
+  /** The clean-up beside a request: if it fails, the request goes on, and the next one tries again. The log says so
+   * once until it works again, with the kind of error only. */
   private async tidy() {
     this.swept = true;
-    await this.sweep().catch(() => (this.swept = false));
+    try {
+      await this.sweep();
+      this.told = false;
+    } catch (e) {
+      this.swept = false;
+      if (!this.told) console.error(JSON.stringify({ health_event: "clean_up_failed", detail: e instanceof Error ? e.name : "unknown" }));
+      this.told = true;
+    }
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -184,7 +201,7 @@ export class Health {
         } else if (body?.entry?.match_id && !list.some((e) => e.match_id === body.entry.match_id)) {
           list.push({ ...body.entry, at: this.now() });
         }
-        await st.put("unjudged", list.slice(-MAX_UNJUDGED));
+        await st.put("unjudged", capUnjudged(list));
         if (body?.refunded_match_id) await this.tidy();
         return json(200, { ok: true });
       }

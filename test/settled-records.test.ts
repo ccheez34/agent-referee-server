@@ -2,7 +2,7 @@
 // after it was marked refunded. What is still owed, barred or to refund has no end date.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Health, KEEP_SETTLED_MS, STRIKE_WINDOW_MS, recordDue } from "../src/health.ts";
+import { Health, KEEP_SETTLED_MS, STRIKE_WINDOW_MS, capUnjudged, recordDue } from "../src/health.ts";
 
 const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 5);
 const A = `0x${"a".repeat(40)}`, B = `0x${"b".repeat(40)}`;
@@ -137,4 +137,44 @@ test("a clean-up that fails never stands in the way of a request, and the next o
   s.fail = null;
   await s.call("pause");
   assert.equal(s.alarm, s.now + DAY);
+});
+
+test("a record of another shape stays, and the others are still cleaned up", async () => {
+  const old = { owed_micro: 0, strikes: [], permanent: false, history: [{ at: T0 - 200 * DAY, what: "settled up", micro: 1, detail: "" }] };
+  const odd: Record<string, unknown> = { nothing: {}, empty: null, no_history: { ...old, history: undefined }, no_strikes: { ...old, strikes: undefined } };
+  const s = store({ wallet_records: { ...odd, [A]: old } });
+  await s.call("pause");
+  assert.deepEqual(s.records(), Object.keys(odd));
+  await s.goTo(1000);
+  s.start();
+  await s.call("pause");
+  assert.deepEqual(s.records(), Object.keys(odd), "kept for a person to look at, however long");
+});
+
+test("a failing clean-up says so in the log once, by the kind of error alone, and again only after it has worked", async () => {
+  const lines: string[] = [], real = console.error;
+  console.error = (l: string) => void lines.push(l);
+  try {
+    const s = store();
+    s.fail = "wallet_records";
+    for (let i = 0; i < 3; i++) await s.call("pause");
+    assert.deepEqual(lines, ['{"health_event":"clean_up_failed","detail":"Error"}'], "three requests, one line, no text of the error");
+    s.fail = null;
+    await s.call("pause");
+    await s.call("settle-failure", failed(A));
+    s.fail = "unjudged";
+    await s.call("settled-up", { wallet: A });
+    assert.equal(lines.length, 2);
+  } finally { console.error = real; }
+});
+
+test("the refund list's cap: refunded entries go first, oldest first; an open one goes only when all are open", async () => {
+  const e = (n: number, refunded = false) => ({ match_id: `m${n}`, tier: "judge", reason: "", at: T0, payers: [], ...(refunded ? { refunded } : {}) });
+  const ids = (l: { match_id: string }[]) => l.map((x) => x.match_id);
+  assert.deepEqual(ids(capUnjudged([e(1), e(2, true), e(3, true), e(4)], 3)), ["m1", "m3", "m4"]);
+  assert.deepEqual(ids(capUnjudged([e(1), e(2, true), e(3), e(4)], 2)), ["m3", "m4"], "nothing refunded is left to go, so the oldest does");
+  assert.deepEqual(ids(capUnjudged([e(1, true), e(2, true)], 2)), ["m1", "m2"], "within the cap nothing goes");
+  const s = store({ unjudged: [e(0), ...Array.from({ length: 499 }, (_, i) => ({ ...e(i + 1, true), refunded_at: T0 }))] });
+  await s.call("unjudged", entry("new"));
+  assert.deepEqual([s.refunds().length, s.refunds()[0], s.refunds()[1], s.refunds().at(-1)], [500, "m0", "m2", "new"]);
 });
