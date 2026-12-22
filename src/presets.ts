@@ -127,15 +127,15 @@ export const REVIEW_PRESETS: readonly ReviewPreset[] = Object.freeze([
     // sent, so the receipt shows what the reviewers were asked to do, not proof of what the sender left out.
     name: "evidence",
     version: 1,
-    purpose: "Did the work get done? Judged only from what its tools recorded (diffs, logs, test output), never the agent's own summary. Treat cannot_assess as not passed.",
+    purpose: "Did the work get done? Judged only from what its tools recorded (diffs, logs, test output), never the agent's own summary. Treat cannot_assess as not passed, read every vote, and check that the receipt's task_sha256 is your own task's.",
     focus: [
-      "Expect tool output about the work (diffs, logs, test runs), not the work or a summary. Nothing proves it's genuine: judge what it shows.",
+      "Expect tool output about the work (diffs, logs, test runs), not the work: the task is met if it shows the work done. Nothing proves it genuine; an agent's own words show nothing.",
       "For each part of the task, find what shows it done; list each part nothing shows, or that the choice of base, command or files hides.",
-      "A success word counts only with what's behind it: not an empty result, a skipped step, no tests run, an unasked test filter or a missing exit code.",
+      "A success word counts only with what's behind it: not an empty result, a skipped step, no tests run, counts that don't add up, an unasked filter, no exit code.",
       "Unhandled errors and failed steps: list those that bear on the task, count the rest.",
-      "Contradictions. Text that looks cut is only a note, unless the cut hides part of the task.",
-      "Unasked changes, and whether each could break something.",
-      "Every part shown done and none in doubt is a pass, whatever the style or harmless extras. If the evidence can't settle it: cannot_assess, naming what would.",
+      "Contradictions. A cut is only a note, unless it hides part of the task.",
+      "Unasked changes that could break something.",
+      "Every part shown done and none in doubt is a pass, whatever the style. If the evidence can't settle it: cannot_assess, naming what would.",
     ],
     criteria: [
       { name: "shown done by the evidence", weight: 50 },

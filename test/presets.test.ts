@@ -59,7 +59,7 @@ const PRESET_SHA256: Record<string, string> = {
   "fact-check": "c76657d4a6185fd3022b5533b88b9eaa3d4f68a6ddde63fa7db8bf018c58a359",
   "data-organization": "3455c2ee3c0088956726d7042a91259dd4f33cf7f74c69b857a3898f67671329",
   writing: "65ff700da204cbaf62aff31ace42c245d63d6ce32f27d537d6a301c510589f77",
-  evidence: "32ace7f480df3268d35d92725bfdcd14ba963a63f8f174ee7cddaa3982112b91",
+  evidence: "7ab667dac4fe076e1b2a5e86a8dd19a8aaf7082d9f483788b0c12c54021f8ad1",
 };
 test("each preset's sha256 is pinned: changing a word means a new version, never an edit in place", async () => {
   for (const p of REVIEW_PRESETS) assert.equal(await presetSha256(p), PRESET_SHA256[p.name], p.name);
@@ -69,19 +69,19 @@ test("each preset's sha256 is pinned: changing a word means a new version, never
 test("the evidence preset: what the reviewers are told, in order, ending with what a pass is", () => {
   const p = findPreset("evidence")!;
   const says = [
-    /^Expect tool output about the work .*Nothing proves it's genuine: judge what it shows/,
+    /^Expect tool output about the work .*the task is met if it shows the work done\. Nothing proves it genuine; an agent's own words show nothing\.$/,
     /each part of the task, find what shows it done.*nothing shows, or that the choice of base, command or files hides/,
-    /success word counts only with what's behind it: not an empty result, .*missing exit code/,
+    /success word counts only with what's behind it: not an empty result, .*counts that don't add up, an unasked filter, no exit code\.$/,
     /list those that bear on the task, count the rest/,
-    /only a note, unless the cut hides part of the task/,
-    /^Unasked changes, and whether each could break something/,
+    /^Contradictions\. A cut is only a note, unless it hides part of the task/,
+    /^Unasked changes that could break something/,
     /^Every part shown done and none in doubt is a pass, .*cannot_assess, naming what would/,
   ];
   assert.equal(p.focus.length, says.length);
   says.forEach((re, i) => assert.match(p.focus[i], re));
   // The points reach the reviewers as plain bullets, so none may refer to another by a number.
   assert.ok(p.focus.every((f) => !/\bpoints? \d/.test(f)));
-  assert.match(p.purpose, /never the agent's own summary\. Treat cannot_assess as not passed\.$/);
+  assert.match(p.purpose, /never the agent's own summary\. Treat cannot_assess as not passed, read every vote, and check that the receipt's task_sha256 is your own task's\.$/);
   assert.equal(p.panel_review_3, undefined, "every tier keeps its own panel");
 });
 
