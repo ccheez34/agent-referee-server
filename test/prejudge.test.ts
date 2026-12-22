@@ -321,7 +321,7 @@ t("the shipped settings, live and staging: Google's model writes the drafts, GET
     const cfg = prejudgeConfig({ ...vars, PREJUDGE_ENABLED: "true" });
     assert.deepEqual([cfg.enabled, cfg.writers, cfg.unknownWriters], [true, ["google/gemini-3.7-flash"], []]);
     const shown = (await call(env({ ...vars, ...ON }), "/reviewers")).body.prejudge;
-    assert.deepEqual(shown.read_by, [{ company: "Google", based: "United States" }]);
+    assert.deepEqual(shown.read_by, [{ company: "Google", based: "United States", through: "OpenRouter" }]);
     assert.match(shown.privacy, /named in read_by/);
     assert.ok(!(await reviewCommitment("review", vars as any, undefined, undefined, 0, Date.now(), {}, cfg.writers)).models.includes(cfg.writers[0]));
     for (let i = 0; i < 30; i++) {

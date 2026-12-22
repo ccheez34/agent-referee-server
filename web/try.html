@@ -91,7 +91,7 @@
   <section class="panel" id="tab-review" role="tabpanel" aria-labelledby="t-review" tabindex="0">
     <h2 class="tool">Free sealed review</h2>
     <p class="muted">Independent AI reviewers check a piece of work against the task it was given. Free: <span id="r-allowance">a few reviews a day</span> from each internet connection (IP address), while the service's shared free budget lasts. The reviewers are AI models, and they can be wrong.</p>
-    <p class="muted"><strong>What you type leaves your browser:</strong> it's sent to Agent Referee and on to the AI companies that review it. Leave out secrets and personal data. The receipt stores fingerprints of your text, not the text, though reviewers' comments may quote parts of it.</p>
+    <p class="muted"><strong>What you type leaves your browser:</strong> it's sent to Agent Referee and on to the AI companies that review it, some of them through OpenRouter. Leave out secrets and personal data. The receipt stores fingerprints of your text, not the text, though reviewers' comments may quote parts of it.</p>
     <details id="d-box" hidden>
       <summary>Not sure how to word the task? Get a draft from your own question <span class="hint">(optional, free)</span></summary>
       <p class="muted">Say in your own words what the work should be checked against. A small AI model writes a clear task from it, lists what it changed and what you should confirm, and you decide whether to use it. It sees this question only, never the work, and it judges nothing. Free: <span id="d-allowance">a few drafts a day</span> from each internet connection, inside the same shared free budget.</p>
@@ -449,7 +449,7 @@ function offerDraft(rv) {
   const l = rv.prejudge.limits ?? {}, n = rv.prejudge.per_address_per_day;
   if (Number.isInteger(l.minQuestion) && Number.isInteger(l.maxQuestion)) { DRAFT.min = l.minQuestion; DRAFT.max = l.maxQuestion; }
   if (Number.isInteger(n)) $("d-allowance").textContent = `${n} draft${n === 1 ? "" : "s"} a day`;
-  const by = Array.isArray(rv.prejudge.read_by) ? rv.prejudge.read_by.map((x) => x?.company).filter((x) => typeof x === "string" && x) : [];
+  const by = Array.isArray(rv.prejudge.read_by) ? rv.prejudge.read_by.filter((x) => typeof x?.company === "string" && x.company).map((x) => (typeof x.through === "string" && x.through ? `${x.company} (through ${x.through})` : x.company)) : [];
   if (by.length) $("d-company").textContent = `${by.join(" or ")}, whose model writes the draft`; // the writers' companies, as the service names them
   for (const t of ["review", "review-3"]) if (Array.isArray(rv.tiers?.[t]?.models)) DRAFT.panels[t] = rv.tiers[t].models;
   $("d-box").hidden = false;

@@ -3,13 +3,15 @@
 // Mostly the optional draft (the pre-judge): shown only while it's on, checked before use, and recorded in the receipt.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { Gate } from "../src/gate.ts";
 import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Ledger } from "../src/ledger.ts";
 import { MatchRoom } from "../src/match.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
 import { canonicalJson } from "../src/logic.ts";
-import { TRY_HTML } from "../src/try-page.ts";
+import { TRY_HTML, TRY_SCRIPT_HASHES } from "../src/try-page.ts";
 
 let app: any = null;
 let AR: any = null;
@@ -106,6 +108,13 @@ async function drafted(e = env(), question = QUESTION, change?: any) {
 }
 const use = async (p: any) => { p.tick("d-ok"); p.$("d-use").fire("click"); };
 
+test("src/try-page.ts is web/try.html as it stands, with its scripts' fingerprints (node scripts/sync-try-page.mjs)", async () => {
+  const html = await readFile(new URL("../web/try.html", import.meta.url), "utf8");
+  assert.ok(TRY_HTML === html, "web/try.html was changed and the script not run, or src/try-page.ts was changed by hand");
+  const scripts = [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => `sha256-${createHash("sha256").update(m[1], "utf8").digest("base64")}`);
+  assert.deepEqual(TRY_SCRIPT_HASHES, scripts);
+});
+
 t("the page pins the client these tests run with", async () => {
   const pinned = /agent-referee-client@(\d+\.\d+\.\d+)\//.exec(SCRIPT)![1];
   const { readFileSync } = await import("node:fs");
@@ -140,12 +149,15 @@ t("anything but the service's plain yes keeps the draft off the page", async () 
 t("before a question is sent, the page names the company whose model writes the draft, as the service gives it", async () => {
   const google = open(env({ PREJUDGE_WRITERS: "google/gemini-3.7-flash" }));
   await google.ready();
-  assert.equal(google.$("d-company").textContent, "Google, whose model writes the draft");
+  assert.equal(google.$("d-company").textContent, "Google (through OpenRouter), whose model writes the draft");
   assert.deepEqual(google.sent, []);
   const several = open(env({ PREJUDGE_WRITERS: "google/gemini-3.7-flash,claude-haiku-5-5,google/gemini-4-argon" }));
   await several.ready();
-  assert.equal(several.$("d-company").textContent, "Google or Anthropic, whose model writes the draft");
+  assert.equal(several.$("d-company").textContent, "Google (through OpenRouter) or Anthropic, whose model writes the draft");
   // A service that names nobody, or nothing readable: the page's own words stay (the stand-in shows them as "").
+  const odd = open(env(), (path, _sent, a) => (path === "/reviewers" ? { ...a, prejudge: { ...a.prejudge, read_by: [null, { company: "One" }, { company: "Two", through: 5 }, { company: "Three", through: "" }] } } : a));
+  await odd.ready();
+  assert.equal(odd.$("d-company").textContent, "One or Two or Three, whose model writes the draft", "an entry it can't read is left out, and so is a way it can't read");
   for (const read_by of [undefined, null, "Google", [], [null, {}, { company: "" }, { company: 5 }]]) {
     const p = open(env(), (path, _sent, a) => (path === "/reviewers" ? { ...a, prejudge: { ...a.prejudge, read_by } } : a));
     await p.ready();

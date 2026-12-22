@@ -21,7 +21,7 @@
 
 import { LIMITS, canonicalJson, sha256Hex, validateCriteria } from "./logic.ts";
 import { verifyReceipt, type Receipt } from "./receipt.ts";
-import { allowedModels, type Criterion } from "./judge.ts";
+import { allowedModels, viaOpenRouter, type Criterion } from "./judge.ts";
 import { companiesFor } from "./consent.ts";
 import type { ReviewerHow } from "./review.ts";
 
@@ -231,6 +231,13 @@ export async function checkPrejudge(
   };
 }
 
+/** Who gets the question: each writer's company, and OpenRouter where the call goes through it. The page at /try names
+ * them before the visitor sends anything. */
+const readBy = (writers: string[]) => {
+  const passed = new Set(writers.filter(viaOpenRouter).flatMap((m) => companiesFor([m]).map((c) => c.company)));
+  return companiesFor(writers).map((c) => (passed.has(c.company) ? { ...c, through: "OpenRouter" } : c));
+};
+
 /** What GET /reviewers says about the pre-judge. */
 export function prejudgeInfo(env: PrejudgeEnv, freeBudgetSet: boolean) {
   const cfg = prejudgeConfig(env);
@@ -250,8 +257,8 @@ export function prejudgeInfo(env: PrejudgeEnv, freeBudgetSet: boolean) {
     format_version: PREJUDGE_FORMAT_VERSION,
     system_prompt: PREJUDGE_SYSTEM,
     message_format: PREJUDGE_MESSAGE_FORMAT,
-    read_by: companiesFor(cfg.writers), // the page at /try names them before the visitor sends anything
-    privacy: "The question is sent to the writer's AI company, named in read_by (Anthropic directly, any other through OpenRouter). The service keeps nothing of it; the receipt holds only hashes.",
+    read_by: readBy(cfg.writers),
+    privacy: "The question is sent to the writer's AI company, named in read_by, through OpenRouter where it says so. The service keeps nothing of it; the receipt holds only hashes.",
   };
 }
 
