@@ -122,6 +122,27 @@ export const REVIEW_PRESETS: readonly ReviewPreset[] = Object.freeze([
       { name: "concision", weight: 10 },
     ],
   },
+  {
+    // The work judged from what its tools recorded, never from the agent's own summary. The service sees only what it's
+    // sent, so the receipt shows what the reviewers were asked to do, not proof of what the sender left out.
+    name: "evidence",
+    version: 1,
+    purpose: "Did the work get done? Judged only from what its tools recorded (diffs, logs, test output), never the agent's own summary. Treat cannot_assess as not passed.",
+    focus: [
+      "Expect tool output about the work (diffs, logs, test runs), not the work or a summary. Nothing proves it's genuine: judge what it shows.",
+      "For each part of the task, find what shows it done; list each part nothing shows, or that the choice of base, command or files hides.",
+      "A success word counts only with what's behind it: not an empty result, a skipped step, no tests run, an unasked test filter or a missing exit code.",
+      "Unhandled errors and failed steps: list those that bear on the task, count the rest.",
+      "Contradictions. Text that looks cut is only a note, unless the cut hides part of the task.",
+      "Unasked changes, and whether each could break something.",
+      "Every part shown done and none in doubt is a pass, whatever the style or harmless extras. If the evidence can't settle it: cannot_assess, naming what would.",
+    ],
+    criteria: [
+      { name: "shown done by the evidence", weight: 50 },
+      { name: "errors dealt with", weight: 25 },
+      { name: "evidence complete and consistent", weight: 25 },
+    ],
+  },
 ] satisfies ReviewPreset[]);
 
 export const PRESET_NAMES = REVIEW_PRESETS.map((p) => p.name);

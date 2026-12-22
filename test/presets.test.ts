@@ -34,8 +34,8 @@ const V3_PROMPT = "6ddeb4657d84f1a4346b452ce7bb431404dbe1f05bdac62b54372628c9fa0
 const V5_PROMPT = "9d505b357b42d310e8631d3cd7bf2323c8b8d3c4daa9d7b38f6483dfa1a4e22d"; // review-v5's prompt_sha256 (the TASK's and the OUTPUT's boundary lines, Dec 15; amended by BM-1, by the issue line's 300 characters and by BM-1c's line on criterion names, before its first deploy; 9bffe01fcece before BM-1c's line)
 const WORK = { task: "Write a function that adds two integers and returns the sum.", output: "function add(a, b) { return a + b; }" };
 
-test("the five presets, in his order; each one's criteria pass the request rules; review-3 panels are model_pool models from three companies", () => {
-  assert.deepEqual(PRESET_NAMES, ["code-review", "handoff", "fact-check", "data-organization", "writing"]);
+test("the six presets, in order; each one's criteria pass the request rules; review-3 panels are model_pool models from three companies", () => {
+  assert.deepEqual(PRESET_NAMES, ["code-review", "handoff", "fact-check", "data-organization", "writing", "evidence"]);
   for (const p of REVIEW_PRESETS) {
     assert.equal(p.version, 1, p.name);
     assert.deepEqual(validateCriteria(p.criteria), p.criteria, p.name);
@@ -50,6 +50,39 @@ test("the five presets, in his order; each one's criteria pass the request rules
   assert.equal(findPreset("nope"), undefined);
   assert.equal(findPreset(7), undefined);
   assert.throws(() => (REVIEW_PRESETS as any).push({}), "the list is frozen");
+});
+
+// A preset is fixed text: a changed word is a new version. These are every version 1's sha256, so an edit in place fails here.
+const PRESET_SHA256: Record<string, string> = {
+  "code-review": "2b640b608dcb05e17e27c6f59503b899b8e003437a1a51f82dc6e350ed726f4c",
+  handoff: "2e2982674e7765682cec94bf19f4b2b56fde28f4106cf733331059bf2eba9019",
+  "fact-check": "c76657d4a6185fd3022b5533b88b9eaa3d4f68a6ddde63fa7db8bf018c58a359",
+  "data-organization": "3455c2ee3c0088956726d7042a91259dd4f33cf7f74c69b857a3898f67671329",
+  writing: "65ff700da204cbaf62aff31ace42c245d63d6ce32f27d537d6a301c510589f77",
+  evidence: "32ace7f480df3268d35d92725bfdcd14ba963a63f8f174ee7cddaa3982112b91",
+};
+test("each preset's sha256 is pinned: changing a word means a new version, never an edit in place", async () => {
+  for (const p of REVIEW_PRESETS) assert.equal(await presetSha256(p), PRESET_SHA256[p.name], p.name);
+  assert.equal(Object.keys(PRESET_SHA256).length, REVIEW_PRESETS.length);
+});
+
+test("the evidence preset: what the reviewers are told, in order, ending with what a pass is", () => {
+  const p = findPreset("evidence")!;
+  const says = [
+    /^Expect tool output about the work .*Nothing proves it's genuine: judge what it shows/,
+    /each part of the task, find what shows it done.*nothing shows, or that the choice of base, command or files hides/,
+    /success word counts only with what's behind it: not an empty result, .*missing exit code/,
+    /list those that bear on the task, count the rest/,
+    /only a note, unless the cut hides part of the task/,
+    /^Unasked changes, and whether each could break something/,
+    /^Every part shown done and none in doubt is a pass, .*cannot_assess, naming what would/,
+  ];
+  assert.equal(p.focus.length, says.length);
+  says.forEach((re, i) => assert.match(p.focus[i], re));
+  // The points reach the reviewers as plain bullets, so none may refer to another by a number.
+  assert.ok(p.focus.every((f) => !/\bpoints? \d/.test(f)));
+  assert.match(p.purpose, /never the agent's own summary\. Treat cannot_assess as not passed\.$/);
+  assert.equal(p.panel_review_3, undefined, "every tier keeps its own panel");
 });
 
 test("the preset prompt: the plain one plus one paragraph; the message gets a <focus> block after the task; reviews without a preset keep the plain one", async () => {
@@ -97,7 +130,7 @@ test("validateReview: preset fills criteria and review-3's panel only when the r
   assert.ok(fc.ok && fc.value.panel === undefined && fc.value.preset!.panel_from === "tier default", "no suggestion: review-3's default");
   for (const bad of ["nope", "", "Code-Review", 3, null, ["code-review"]]) {
     const r = validateReview({ ...WORK, preset: bad }, "review-3");
-    assert.ok(!r.ok && /preset must be one of: code-review, handoff, fact-check, data-organization, writing/.test(r.error), String(bad));
+    assert.ok(!r.ok && /preset must be one of: code-review, handoff, fact-check, data-organization, writing, evidence \(/.test(r.error), String(bad));
   }
   assert.ok(validateReview(WORK, "review-3").ok && (validateReview(WORK, "review-3") as any).value.preset === undefined);
   // The longest task plus the longest focus still fits review-3's long-input rule's counting (no light model on the preset panel).
@@ -238,6 +271,27 @@ routeTest("the multi-part tiers take a preset: focus and criteria, the tier's ow
   const extra = MULTI_SYSTEM_PRESET.length - MULTI_SYSTEM.length;
   const at = MULTI_SYSTEM_PRESET.indexOf("You will also receive a FOCUS");
   assert.equal(MULTI_SYSTEM_PRESET.slice(0, at) + MULTI_SYSTEM_PRESET.slice(at + extra), MULTI_SYSTEM, "only the paragraph was added");
+});
+
+routeTest("the evidence preset on one piece and on several: its criteria only when the request has none; the receipt names it", async () => {
+  const e = service({ MULTI_PART_ENABLED: "true" });
+  const task = "Fix the crash on an empty list in total(), and keep the other tests passing.";
+  const diff = "diff --git a/total.js b/total.js\n-  return xs.reduce((a, b) => a + b);\n+  return xs.reduce((a, b) => a + b, 0);";
+  const log = "$ npm test\ntests 12\npass 12\nfail 0\nexit code 0";
+  const want = { name: "evidence", version: 1, sha256: PRESET_SHA256.evidence, panel_from: "tier default" };
+  const one = await req(e, "/review-3", { task, output: `${diff}\n${log}`, preset: "evidence" });
+  assert.equal(one.status, 200, JSON.stringify(one.body).slice(0, 300));
+  assert.deepEqual(one.body.receipt.payload.preset, { ...want, criteria_from: "preset" });
+  assert.deepEqual(one.body.receipt.payload.criteria, findPreset("evidence")!.criteria);
+  assert.deepEqual(one.body.receipt.payload.reviewers.models, [OPUS, LUNA, FLASH], "review-3's default panel");
+  const own = await req(e, "/review-3", { task, output: log, preset: "evidence", criteria: [{ name: "crash fixed", weight: 1 }] });
+  assert.equal(own.status, 200, JSON.stringify(own.body).slice(0, 300));
+  assert.deepEqual(own.body.receipt.payload.criteria, [{ name: "crash fixed", weight: 1 }]);
+  assert.deepEqual(own.body.receipt.payload.preset, { ...want, criteria_from: "request" });
+  const parts = await req(e, "/team/review-3x2", { task, pieces: [{ name: "diff", text: diff }, { name: "test output", text: log }], preset: "evidence" }, asTeam);
+  assert.equal(parts.status, 200, JSON.stringify(parts.body).slice(0, 300));
+  assert.deepEqual(parts.body.receipt.payload.preset, { ...want, criteria_from: "preset" });
+  assert.deepEqual(parts.body.receipt.payload.criteria, findPreset("evidence")!.criteria);
 });
 
 routeTest("GET /reviewers lists the presets with their sha256, focus text and the preset prompt's fingerprint", async () => {
