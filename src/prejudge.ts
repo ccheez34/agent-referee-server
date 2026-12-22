@@ -22,6 +22,7 @@
 import { LIMITS, canonicalJson, sha256Hex, validateCriteria } from "./logic.ts";
 import { verifyReceipt, type Receipt } from "./receipt.ts";
 import { allowedModels, type Criterion } from "./judge.ts";
+import { companiesFor } from "./consent.ts";
 import type { ReviewerHow } from "./review.ts";
 
 export const PREJUDGE_FORMAT_VERSION = "agent-referee-prejudge-v1";
@@ -249,7 +250,8 @@ export function prejudgeInfo(env: PrejudgeEnv, freeBudgetSet: boolean) {
     format_version: PREJUDGE_FORMAT_VERSION,
     system_prompt: PREJUDGE_SYSTEM,
     message_format: PREJUDGE_MESSAGE_FORMAT,
-    privacy: "The question is sent to the writer's AI company. The service keeps nothing of it; the receipt holds only hashes.",
+    read_by: companiesFor(cfg.writers), // the page at /try names them before the visitor sends anything
+    privacy: "The question is sent to the writer's AI company, named in read_by (Anthropic directly, any other through OpenRouter). The service keeps nothing of it; the receipt holds only hashes.",
   };
 }
 

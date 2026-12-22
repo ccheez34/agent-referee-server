@@ -137,6 +137,24 @@ t("anything but the service's plain yes keeps the draft off the page", async () 
   }
 });
 
+t("before a question is sent, the page names the company whose model writes the draft, as the service gives it", async () => {
+  const google = open(env({ PREJUDGE_WRITERS: "google/gemini-3.7-flash" }));
+  await google.ready();
+  assert.equal(google.$("d-company").textContent, "Google, whose model writes the draft");
+  assert.deepEqual(google.sent, []);
+  const several = open(env({ PREJUDGE_WRITERS: "google/gemini-3.7-flash,claude-haiku-5-5,google/gemini-4-argon" }));
+  await several.ready();
+  assert.equal(several.$("d-company").textContent, "Google or Anthropic, whose model writes the draft");
+  // A service that names nobody, or nothing readable: the page's own words stay (the stand-in shows them as "").
+  for (const read_by of [undefined, null, "Google", [], [null, {}, { company: "" }, { company: 5 }]]) {
+    const p = open(env(), (path, _sent, a) => (path === "/reviewers" ? { ...a, prejudge: { ...a.prejudge, read_by } } : a));
+    await p.ready();
+    assert.equal(p.$("d-box").hidden, false);
+    assert.equal(p.$("d-company").textContent, "", JSON.stringify(read_by));
+  }
+  assert.match(TRY_HTML, /it's sent to Agent Referee and on to <span id="d-company">the company whose model writes the draft<\/span>\. Leave out secrets and personal data\./);
+});
+
 t("a draft is shown whole, used only once it's ticked, and the review's receipt names it", async () => {
   const p = await drafted();
   assert.equal(p.$("d-box").hidden, false);
