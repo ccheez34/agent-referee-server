@@ -97,7 +97,7 @@
     // (the MCP's pool: "restart"). Raising a total keeps the pool's name, so what was already spent stays spent.
     // A pool doesn't reset: a refill is a new group name.
     // E2 is the runs of one experiment: each run ends with one review-3x3 ($0.60), so its pool, exp2-runs, holds $15 in
-    // all: 22 planned runs and room for three repeats. Nothing else spends from it, and it can't touch the other pools.
+    // all: 22 planned runs and room for three repeats. Nothing else spends from it, and a call under this name can't touch the other pools.
     "TEAM_GROUPS": "S1-run1=S1:25.00;T3-run1=T3:25.00;T4-run1=T4:25.00;T5-run1=T5:25.00;core-decisions=1.0,2.0,3.0,4.0,5.0,6.0:490.00;S1Test-run1=S1Test:1.00;S1TestPool-run1=S1TestPool:0.30;restart-1.0=1.0-r:15.00;restart-2.0=2.0-r:15.00;restart-3.0=3.0-r:15.00;restart-4.0=4.0-r:15.00;restart-5.0=5.0-r:15.00;restart-6.0=6.0-r:15.00;exp2-runs=E2:15.00",
     // Free sealed reviews (the operator pays): 3 single + 1 review-3 per address per UTC day, all inside one
     // daily budget counted at list price ($3.00 = at most 60 single or 15 review-3 a day). "0" turns them off.
