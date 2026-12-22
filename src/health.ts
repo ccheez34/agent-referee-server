@@ -34,15 +34,16 @@ const MAX_UNJUDGED = 500;
 /** Past the cap, entries already refunded go first, oldest first; one still to refund goes only when nothing else can. */
 export const capUnjudged = (list: UnjudgedEntry[], max = MAX_UNJUDGED) => {
   let over = list.length - max;
-  return list.filter((e) => !(e.refunded && over-- > 0)).slice(-max);
+  return list.filter((e) => !(e?.refunded && over-- > 0)).slice(-max);
 };
 /** When a wallet's record may go: never while the wallet is refused, barred or owes; else `keep` after its last entry
- * (it settled up, or the operator unblocked it), and not before its strikes stop counting. A record of another shape
- * than this service writes stays, and doesn't hold up the others. */
-export const recordDue = (r: WalletRecord, blocked: boolean, keep = KEEP_SETTLED_MS) =>
-  blocked || !Array.isArray(r?.history) || !Array.isArray(r.strikes) || r.permanent || r.owed_micro > 0
-    ? Infinity
-    : Math.max((r.history.at(-1)?.at ?? 0) + keep, ...r.strikes.map((t) => t + STRIKE_WINDOW_MS));
+ * (it settled up, or the operator unblocked it), and not before its strikes stop counting. A record that doesn't say all
+ * of that in the form this service writes stays, for a person to look at, and doesn't hold up the others. */
+export const recordDue = (r: WalletRecord, blocked: boolean, keep = KEEP_SETTLED_MS) => {
+  const last = Array.isArray(r?.history) ? r.history.at(-1)?.at : undefined;
+  const settled = !blocked && r?.permanent === false && r.owed_micro === 0 && Array.isArray(r.strikes) && r.strikes.every(Number.isFinite);
+  return settled && Number.isFinite(last) ? Math.max(last! + keep, ...r.strikes.map((t) => t + STRIKE_WINDOW_MS)) : Infinity;
+};
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 export class Health {
@@ -66,19 +67,24 @@ export class Health {
     if (gone.length) await st.put("wallet_records", recs);
     const list = (await st.get<UnjudgedEntry[]>("unjudged")) ?? [];
     // An entry marked refunded gets its date here, right after the marking (or now, if it was marked before dates were kept).
-    const undated = list.filter((e) => e.refunded && e.refunded_at === undefined);
+    const undated = list.filter((e) => e?.refunded && e.refunded_at === undefined);
     for (const e of undated) e.refunded_at = now;
-    const left = list.filter((e) => !e.refunded || e.refunded_at! + KEEP_SETTLED_MS > now);
+    // As with the records: an entry whose date can't be read stays, for a person to look at.
+    const dated = (e: UnjudgedEntry) => !!e?.refunded && Number.isFinite(e.refunded_at);
+    const left = list.filter((e) => !(dated(e) && e.refunded_at! + KEEP_SETTLED_MS <= now));
     if (undated.length || left.length < list.length) await st.put("unjudged", left);
-    if (due.some(([, at]) => at > now && at < Infinity) || left.some((e) => e.refunded)) await st.setAlarm(now + DAY_MS);
+    if (due.some(([, at]) => at > now && at < Infinity) || left.some(dated)) await st.setAlarm(now + DAY_MS);
   }
 
+  /** The daily look. If it fails, the next one is a day away: left to the platform, a failing alarm is tried again a few
+   * times and then never. */
   async alarm() {
-    await this.sweep();
+    await this.tidy();
+    if (!this.swept) await this.state.storage.setAlarm(this.now() + DAY_MS);
   }
 
-  /** The clean-up beside a request: if it fails, the request goes on, and the next one tries again. The log says so
-   * once until it works again, with the kind of error only. */
+  /** The clean-up, beside a request or in the daily look: if it fails, the request goes on, and the next one tries again.
+   * The log says so with the kind of error only, once in each start of this object until it works again. */
   private async tidy() {
     this.swept = true;
     try {

@@ -141,7 +141,15 @@ test("a clean-up that fails never stands in the way of a request, and the next o
 
 test("a record of another shape stays, and the others are still cleaned up", async () => {
   const old = { owed_micro: 0, strikes: [], permanent: false, history: [{ at: T0 - 200 * DAY, what: "settled up", micro: 1, detail: "" }] };
-  const odd: Record<string, unknown> = { nothing: {}, empty: null, no_history: { ...old, history: undefined }, no_strikes: { ...old, strikes: undefined } };
+  const at = (at: unknown) => [{ ...old.history[0], at }];
+  const odd: Record<string, unknown> = {
+    nothing: {}, empty: null, no_history: { ...old, history: undefined }, no_strikes: { ...old, strikes: undefined },
+    history_without_entries: { ...old, history: [] }, last_entry_empty: { ...old, history: [...old.history, null] }, entry_without_time: { ...old, history: at(undefined) },
+    time_as_text: { ...old, history: at(String(T0 - 200 * DAY)) }, time_not_a_number: { ...old, history: at(NaN) }, time_null: { ...old, history: at(null) },
+    strike_empty: { ...old, strikes: [null] }, strike_as_text: { ...old, strikes: [String(T0 - 200 * DAY)] },
+    owes_unknown: { ...old, owed_micro: undefined }, owes_null: { ...old, owed_micro: null }, owes_text: { ...old, owed_micro: "50000" }, owes_less_than_nothing: { ...old, owed_micro: -1 },
+    barred_unknown: { ...old, permanent: undefined }, barred_null: { ...old, permanent: null },
+  };
   const s = store({ wallet_records: { ...odd, [A]: old } });
   await s.call("pause");
   assert.deepEqual(s.records(), Object.keys(odd));
@@ -149,6 +157,55 @@ test("a record of another shape stays, and the others are still cleaned up", asy
   s.start();
   await s.call("pause");
   assert.deepEqual(s.records(), Object.keys(odd), "kept for a person to look at, however long");
+});
+
+test("a refund entry of another shape stays too, and the others still go", async () => {
+  const done = (match_id: string, refunded_at: unknown) => ({ match_id, tier: "judge", reason: "", at: 1, payers: [], refunded: true, refunded_at });
+  const odd = [null, done("text", "2026-01-01T00:00:00Z"), done("empty", null)];
+  const s = store({ unjudged: [...odd, done("m1", T0 - 181 * DAY), done("m2", T0 - 179 * DAY)] });
+  await s.call("pause");
+  assert.deepEqual(s.data.get("unjudged"), [...odd, done("m2", T0 - 179 * DAY)]);
+  assert.equal(s.alarm, T0 + DAY);
+  await s.goTo(2);
+  assert.deepEqual(s.data.get("unjudged"), odd);
+  assert.equal(s.alarm, null, "nothing left with a date that can be read");
+  assert.deepEqual(capUnjudged([null, done("m3", 1), done("m4", 2)] as any, 2), [null, done("m4", 2)]);
+});
+
+test("a daily look that fails says so and looks again a day later, however often it fails", async () => {
+  const lines: string[] = [], real = console.error;
+  console.error = (l: string) => void lines.push(l);
+  try {
+    const s = store({ wallet_records: { [A]: { owed_micro: 0, strikes: [], permanent: false, history: [{ at: T0 - 200 * DAY, what: "settled up", micro: 1, detail: "" }] } } });
+    s.fail = "wallet_records";
+    s.alarm = T0 + DAY;
+    await s.goTo(20);
+    assert.equal(s.alarm, T0 + 21 * DAY);
+    assert.deepEqual([lines.length, new Set(lines).size], [20, 1], "one line a look, since each is a new start here");
+    s.fail = null;
+    await s.goTo(21);
+    assert.deepEqual([s.records(), s.alarm], [[], null]);
+  } finally { console.error = real; }
+});
+
+test("the clean-up waits for nothing but storage, so no other request can write between its look and its change", async () => {
+  // While a Durable Object awaits its storage, other requests wait too; any other wait would let one in.
+  const at = T0 - 200 * DAY, data = new Map<string, unknown>([["wallet_records", { [A]: { owed_micro: 0, strikes: [], permanent: false, history: [{ at, what: "settled up", micro: 1, detail: "" }] }, [B]: { owed_micro: 0, strikes: [], permanent: false, history: [{ at: T0, what: "settled up", micro: 1, detail: "" }] } }], ["unjudged", [{ match_id: "m1", refunded: true, refunded_at: at }]]]);
+  let let_in = false, waits = 0, ops = 0, timer: any;
+  const op = async <T>(f: () => T): Promise<T> => {
+    if (let_in && ops) waits++;
+    clearImmediate(timer);
+    const out = f();
+    ops++;
+    let_in = false;
+    timer = setImmediate(() => (let_in = true)); // runs only if something waits for more than storage
+    return out;
+  };
+  const storage = { get: (k: string) => op(() => structuredClone(data.get(k))), put: (k: string, v: unknown) => op(() => void data.set(k, structuredClone(v))), setAlarm: () => op(() => {}) };
+  const h = new Health({ storage } as any);
+  h.now = () => T0;
+  await h.alarm();
+  assert.deepEqual([Object.keys(data.get("wallet_records") as object), data.get("unjudged"), ops, waits], [[B], [], 6, 0]);
 });
 
 test("a failing clean-up says so in the log once, by the kind of error alone, and again only after it has worked", async () => {
