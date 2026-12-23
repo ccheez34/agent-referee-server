@@ -5,11 +5,13 @@ import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Ledger } from "../src/ledger.ts";
 import { MatchRoom } from "../src/match.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
-import { NOTICE_VERSION, consentCheck, listedCompanies, noticeText } from "../src/consent.ts";
+import { NOTICE_VERSION, SERVICE_KEEPING, consentCheck, listedCompanies, notice, noticeText } from "../src/consent.ts";
 import { createHash } from "node:crypto";
 import { allowedModels, companyOf, judgeAllowed } from "../src/judge.ts";
 import { readFile } from "node:fs/promises";
-import { canonicalJson } from "../src/review.ts";
+import { canonicalJson, reviewPayload } from "../src/review.ts";
+import { multiReviewPayload } from "../src/multipart.ts";
+import { advicePayload } from "../src/advice.ts";
 
 let app: any = null;
 try {
@@ -282,7 +284,79 @@ const NOTICE_FINGERPRINTS: Record<string, string> = {
   "2026-11-30.1": "ef6e91f0b7b272f917875954abc3934b807f167203023838a5abbc5b2e206a1d", // his own-work clause (withdrawn Nov 27)
   "2026-11-30.2": "bf2e6067baf216dce80d5fc1693856739c66c2a38bf63b82a00c075e306792c4", // own it or are allowed to send it (the team's suggestion)
   "2026-12-01.1": "37fb27f0a3a319f097fc6cd1cb3aae38bd0d1ec7a4b81d78d73267e59b42fa85", // xAI (Grok) added (his 15:56 Dec 1)
+  "2026-12-22.1": "b5d5bd43dab19aea85fc838a0007b9defcb3304fedefdd863e21cf508c998c81", // what the receipt holds: more than hashes
 };
+const mark = (s: string) => `mark-${s}`;
+const marksIn = (x: unknown) => [...new Set(JSON.stringify(x).match(/mark-[a-z-]+/g) ?? [])].sort();
+const HELD = ["mark-comment", "mark-criterion", "mark-piece-name", "mark-title"]; // every one of them is named in SERVICE_KEEPING
+
+test("the notice names every text of the caller's that a review's receipt really holds", async () => {
+  // A field that a receipt's builder reads and this test doesn't know answers with a mark, so it shows up below.
+  const watch = <T extends object>(o: T): T => new Proxy(o, { get: (x: any, k) => (k in x || typeof k === "symbol" ? x[k] : mark(`new-${k.toLowerCase()}`)) });
+  const input = { task: mark("task"), output: mark("output"), title: mark("title"), criteria: [{ name: mark("criterion"), weight: 1 }], preset: undefined, prejudge: undefined };
+  const votes = [{ reviewer: 1, model: "m", verdict: "pass", confidence: "high", issues: [mark("comment")], reasoning: mark("comment"), scores: { [mark("criterion")]: 5 } }];
+  const commitment = { models: ["m"], temperature: null, format_version: "f", prompt_sha256: "0", decision_rule: "single" };
+  const draft = { nothing_further: false, dropped: 0, suggestions: [{ title: mark("comment"), quote: mark("comment") }] };
+  const one = await reviewPayload({ tier: "review", input: watch(input), commitment, votes } as any);
+  const parts = await multiReviewPayload({ tier: "review-3x2", input: watch({ ...input, pieces: [watch({ name: mark("piece-name"), text: mark("piece-text") })] }), commitment: { ...commitment, decision_rule: "majority" }, votes } as any);
+  const advice = await advicePayload({ input: watch(input), models: ["m"], advice: [{ model: "m", draft }], id: "x" } as any);
+  assert.deepEqual(marksIn([one, parts, advice]), HELD, "a new field with the caller's words in it: name it in the notice");
+  for (const words of [/the reviewers' comments, which may quote your text/, /\btitle\b/, /\bcriteria\b/, /\bpiece names\b/, /sha256 hashes of the task and output/]) assert.match(SERVICE_KEEPING, words);
+  assert.doesNotMatch(SERVICE_KEEPING, /holds only/);
+  // "main service": the separate server for ChatGPT keeps a review's text for a while, so the sentence can't speak for all of Agent Referee.
+  assert.match(SERVICE_KEEPING, /^Agent Referee's main service keeps no copy of a review's text\./);
+});
+
+t("the same through the routes: no signed receipt holds the task, or the work but for a comment's quote", async () => {
+  const e = env({ MULTI_PART_ENABLED: "true", TEAM_MEMBER_DAILY_USD: "5", TEAM_DAILY_USD: "5" });
+  const one = { task: `${mark("task")} and more of it`, output: mark("output"), title: mark("title"), criteria: [{ name: mark("criterion"), weight: 1 }] };
+  const { criteria: _, ...plain } = one;
+  const parts = { ...one, output: undefined, pieces: [{ name: mark("piece-name"), text: mark("piece-text") }, { text: mark("piece-text") }] };
+  for (const [path, body, h, held] of [
+    ["/review", one, {}, ["mark-criterion", "mark-title"]],
+    ["/review-3", one, {}, ["mark-criterion", "mark-title"]],
+    ["/free/review", one, {}, ["mark-criterion", "mark-title"]],
+    ["/team/review", one, team, ["mark-criterion", "mark-title"]],
+    ["/review-3x2", parts, {}, ["mark-criterion", "mark-piece-name", "mark-title"]],
+    ["/team/review-3x2", parts, team, ["mark-criterion", "mark-piece-name", "mark-title"]],
+    ["/team/advice-3", plain, team, ["mark-title"]],
+  ] as const) {
+    const r = await call(e, path, body, h as any);
+    assert.equal(r.status, 200, `${path}: ${JSON.stringify(r.body).slice(0, 300)}`);
+    assert.ok(await verified(r.body.receipt), path);
+    // The stand-in reviewers quote nothing. The stand-in advisors do quote the work in their suggestions, as the notice says a
+    // comment may, so those are left out here: the rest of the receipt holds none of it.
+    const p = r.body.receipt.payload;
+    assert.deepEqual(marksIn(p.advice ? { ...p, advice: p.advice.map((a: any) => ({ ...a, suggestions: [] })) } : p), held, path);
+    // A field that isn't listed here is new: look whether its text can be the caller's, and if so, name it in the notice.
+    const both = "created_at network note task_sha256 tier title type", review = "criteria payer result review_id reviewers service votes";
+    const fields = path.includes("advice") ? "advice advice_id advisors format_version output_sha256" : path.includes("3x2") ? `${review} pieces pieces_sha256 receipt_format` : `${review} output_sha256`;
+    assert.deepEqual(Object.keys(p).filter((k) => k !== "funding").sort(), `${both} ${fields}`.split(" ").sort(), path);
+  }
+});
+
+t("the notice shows nothing that its version doesn't cover, and a judged match really goes after the days it says", async () => {
+  const shown = notice(["claude-sonnet-5-5", "google/gemini-3.7-flash"]);
+  const { version, read_by, models, ...sentences } = shown;
+  assert.deepEqual([version, read_by.map((x) => x.company), models], [NOTICE_VERSION, ["Anthropic", "Google"], ["claude-sonnet-5-5", "google/gemini-3.7-flash"]]);
+  for (const [k, v] of Object.entries(sentences)) assert.ok(noticeText().includes(JSON.stringify(v)), `${k} isn't in the text the version pins`);
+  const e = env(), alarms: number[] = [], stores: ReturnType<typeof mem>[] = [], rooms: MatchRoom[] = [];
+  e.MATCHES = ns(() => { const m = mem(); m.storage.setAlarm = async (at?: number) => void alarms.push(at!); stores.push(m); rooms.push(new MatchRoom(m as any, e)); return rooms.at(-1)!; });
+  const made = await call(e, "/matches", { tier: "judge-3", seats: ["a", "b"], rules: "Pick the shorter answer." });
+  assert.ok(made.status < 300, JSON.stringify(made.body).slice(0, 300));
+  const start = Date.now(), days = Math.round((alarms[0] - start) / 86_400_000);
+  assert.ok(SERVICE_KEEPING.includes(`A judged match's text is kept with the match for ${days} days, then deleted with it.`), `it goes after ${days} days`);
+  const kept = async () => (await stores[0].storage.list()).size;
+  const clock = Date.now;
+  try {
+    Date.now = () => start + 6 * 86_400_000;
+    await rooms[0].alarm();
+    assert.ok((await kept()) > 0, "a day early: still there");
+    Date.now = () => alarms[0] + 1;
+    await rooms[0].alarm();
+    assert.equal(await kept(), 0, "on its day: nothing of the match is left");
+  } finally { Date.now = clock; }
+});
 t("the notice's text can't change without a new NOTICE_VERSION", () => {
   const sha = createHash("sha256").update(noticeText()).digest("hex");
   assert.equal(NOTICE_FINGERPRINTS[V], sha, `notice text changed: bump NOTICE_VERSION and pin "${sha}" for the new version`);

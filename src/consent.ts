@@ -8,7 +8,7 @@
 import { companyOf } from "./judge.ts";
 
 /** Bump this whenever the companies, the keeping or the terms' wording change. */
-export const NOTICE_VERSION = "2026-12-01.1";
+export const NOTICE_VERSION = "2026-12-22.1";
 
 /** Each company the service can send text to, with where it's based (for the region-aware reader). */
 const COMPANIES: Record<string, { name: string; based: string }> = {
@@ -26,9 +26,12 @@ const COMPANIES: Record<string, { name: string; based: string }> = {
  * and wrangler.jsonc); a call whose panel has an unlisted one is refused (consentCheck), never sent under this notice. */
 export const listedCompanies = () => Object.keys(COMPANIES);
 
-/** What Agent Referee itself keeps (src/review.ts reviewPayload: hashes only; src/match.ts: delete_at, 7 days). */
+/** What Agent Referee's main service (this one) keeps, and what the receipt it hands back holds (src/review.ts reviewPayload and
+ * src/multipart.ts: hashes of the text, the votes as the reviewers wrote them, the title, criteria and piece names;
+ * src/match.ts: delete_at, 7 days). */
 export const SERVICE_KEEPING =
-  "Agent Referee keeps no copy of a review's text: its signed receipt holds only sha256 hashes of the task and output. " +
+  "Agent Referee's main service keeps no copy of a review's text. The signed receipt goes back to you: it holds sha256 hashes of the task and output, " +
+  "the reviewers' comments, which may quote your text, and your title, criteria and piece names. " +
   "A judged match's text is kept with the match for 7 days, then deleted with it.";
 export const COMPANY_KEEPING =
   "Each company named receives the text through its API (Anthropic directly, the others through OpenRouter) and handles it under its own API terms.";
