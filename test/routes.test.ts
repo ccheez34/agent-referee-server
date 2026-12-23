@@ -784,6 +784,40 @@ t("settling up: a blocked wallet pays exactly what it owes and can pay again; a 
   assert.equal(u.body.strikes, 0);
 });
 
+t("a blocked wallet whose record is damaged pays nothing, whatever it sends, and the operator can let it back in", async () => {
+  for (const lost of ["history", "strikes", "owed_micro", "permanent"]) {
+    const m = mem(), w = "0x" + "9".repeat(40), pay = { "x-payment": payHeader(w) };
+    const e = env({ PAYMENTS_ENABLED: "true", SETTLE_FAIL_PAUSE_AFTER: "10", HEALTH: ns(() => new Health(m as any)) });
+    const fail = fakeFacilitator("fail");
+    try {
+      await call(e, "/review", review, pay);
+      await settleWait();
+    } finally {
+      fail.restore();
+    }
+    const recs: any = await m.storage.get("wallet_records");
+    delete recs[w][lost];
+    await m.storage.put("wallet_records", recs);
+    const ok = fakeFacilitator("ok");
+    try {
+      const refused = await call(e, "/review", review, pay);
+      assert.equal(refused.status, 403, lost);
+      assert.match(refused.body.error, /Nothing was charged\. This wallet can't pay here anymore\. Contact /, lost);
+      const st = await call(e, `/settle-up?wallet=${w}`);
+      assert.deepEqual([st.status, st.body.blocked, st.body.owes, st.body.can_settle_up, st.body.permanent, "damaged" in st.body], [200, true, null, false, true, false], lost);
+      const p = await call(e, "/settle-up", { wallet: w }, pay);
+      assert.equal(p.status, 403, `${lost}: ${JSON.stringify(p.body)}`);
+      assert.match(p.body.error, /Nothing was charged\.$/, lost);
+      assert.deepEqual(ok.calls, { verify: 0, settle: 0 }, `${lost}: no payment was even looked at`);
+      const u = await call(e, "/admin/unblock", { wallet: w }, { authorization: `Bearer ${ADMIN}` });
+      assert.deepEqual([u.status, u.body.unblocked, u.body.damaged], [200, true, recs[w]], lost);
+      assert.notEqual((await call(e, "/review", review, pay)).status, 403, `${lost}: it can pay again`);
+    } finally {
+      ok.restore();
+    }
+  }
+});
+
 t("browsers may call the public API (CORS), never the admin or internal routes", async () => {
   const e = env();
   const pre = await app.fetch(new Request("https://x/review", { method: "OPTIONS", headers: { origin: "https://example.com", "access-control-request-headers": "x-payment" } }), e, ctx);

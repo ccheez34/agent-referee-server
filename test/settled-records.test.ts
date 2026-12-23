@@ -2,7 +2,7 @@
 // after it was marked refunded. What is still owed, barred or to refund has no end date.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Health, KEEP_SETTLED_MS, STRIKE_WINDOW_MS, capUnjudged, recordDue } from "../src/health.ts";
+import { Health, KEEP_SETTLED_MS, STRIKE_WINDOW_MS, capUnjudged, readRecord, recordDue } from "../src/health.ts";
 
 const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 5);
 const A = `0x${"a".repeat(40)}`, B = `0x${"b".repeat(40)}`;
@@ -157,6 +157,83 @@ test("a record of another shape stays, and the others are still cleaned up", asy
   s.start();
   await s.call("pause");
   assert.deepEqual(s.records(), Object.keys(odd), "kept for a person to look at, however long");
+});
+
+// A record that isn't whole: a part is missing or isn't what this service writes, or it's no record at all.
+const LAST = T0 - 10 * DAY;
+const WHOLE = { owed_micro: 70_000, strikes: [LAST], permanent: false, history: [{ at: LAST, what: "strike", micro: 70_000, detail: "" }] };
+const without = (k: string) => Object.fromEntries(Object.entries(WHOLE).filter(([f]) => f !== k));
+const DAMAGED: Record<string, unknown> = {
+  nothing: {}, text: "x", number: 5, yes: true, a_list: [WHOLE],
+  no_strikes: without("strikes"), strikes_undefined: { ...WHOLE, strikes: undefined }, strikes_text: { ...WHOLE, strikes: "1" }, strikes_empty_text: { ...WHOLE, strikes: "" }, strikes_object: { ...WHOLE, strikes: {} },
+  a_strike_null: { ...WHOLE, strikes: [LAST, null] }, a_strike_text: { ...WHOLE, strikes: [String(LAST)] },
+  no_history: without("history"), history_text: { ...WHOLE, history: "x" }, history_empty_text: { ...WHOLE, history: "" }, history_object: { ...WHOLE, history: {} },
+  an_entry_null: { ...WHOLE, history: [...WHOLE.history, null] }, an_entry_without_time: { ...WHOLE, history: [{ what: "strike" }] },
+  owes_missing: without("owed_micro"), owes_null: { ...WHOLE, owed_micro: null }, owes_text: { ...WHOLE, owed_micro: "70000" }, owes_not_a_number: { ...WHOLE, owed_micro: NaN }, owes_less_than_nothing: { ...WHOLE, owed_micro: -1 },
+  barred_missing: without("permanent"), barred_null: { ...WHOLE, permanent: null }, barred_text: { ...WHOLE, permanent: "no" },
+};
+
+test("a damaged record breaks no request: nobody settles up on it, a new failure is still counted, and the operator gets it back when unblocking", async () => {
+  for (const [form, raw] of Object.entries(DAMAGED)) {
+    const s = store({ blocked_wallets: [A, B], wallet_records: { [A]: raw, [B]: WHOLE } });
+    const r: any = typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    const strikes: number[] = Array.isArray(r.strikes) ? r.strikes.filter((t: unknown) => typeof t === "number") : [], owes = r.owed_micro > 0 && typeof r.owed_micro === "number" ? r.owed_micro : 0;
+    const entries = Array.isArray(r.history) ? r.history.filter((h: any) => h?.at) : [];
+    const kept = () => (s.data.get("wallet_records") as any)[A];
+    // Its standing: refused, the amount unknown, and only the operator can lift it. Asking changes nothing.
+    assert.deepEqual(await s.call(`wallet?wallet=${A}`), { wallet: A, blocked: true, owed_micro: null, strikes: strikes.length, permanent: true }, form);
+    // It can't settle up, and that changes nothing either.
+    const no = await s.h.fetch(new Request("https://health/settled-up", { method: "POST", body: JSON.stringify({ wallet: A }) }));
+    assert.equal(no.status, 409, form);
+    assert.deepEqual([s.data.get("blocked_wallets"), kept()], [[A, B], raw], form);
+    // Another payment fails: it's counted, on top of what can be read, and the damaged record goes along as it was found.
+    s.now += DAY;
+    assert.equal((await s.call("settle-failure", failed(A, true))).recent, 1, form);
+    const after = [...strikes, s.now];
+    assert.deepEqual(kept(), { owed_micro: owes + 50_000, strikes: after, permanent: after.length > 1, history: [...entries, { at: s.now, what: "strike", micro: 50_000, detail: "/review: refused" }], damaged: raw }, form);
+    await s.call("settle-failure", failed(A));
+    assert.deepEqual([kept().owed_micro, kept().damaged], [owes + 100_000, raw], `${form}: still the one that was found`);
+    assert.deepEqual(await s.call(`wallet?wallet=${A}`), { wallet: A, blocked: true, owed_micro: null, strikes: after.length, permanent: true }, form);
+    // The operator lifts it, and has the damaged record in the answer.
+    assert.deepEqual(await s.call("unblock", { wallet: A }), { unblocked: true, blocked: [B], strikes: after.length, damaged: JSON.parse(JSON.stringify(raw)) }, form);
+    assert.equal("damaged" in kept(), false, form);
+    assert.deepEqual(await s.call(`wallet?wallet=${A}`), { wallet: A, blocked: false, owed_micro: 0, strikes: after.length, permanent: false }, form);
+    // From there it's a record like any other: it goes 180 days later. The other wallet's was never touched.
+    await s.goTo(180);
+    assert.deepEqual(s.records(), [A, B], form);
+    await s.goTo(182);
+    assert.deepEqual([s.records(), (s.data.get("wallet_records") as any)[B]], [[B], WHOLE], form);
+  }
+});
+
+test("unblocking a damaged record at once works too, and a wallet that isn't refused isn't barred by one", async () => {
+  for (const [form, raw] of Object.entries(DAMAGED)) {
+    const s = store({ blocked_wallets: [A], wallet_records: { [A]: raw } });
+    const u = await s.call("unblock", { wallet: A, reset_strikes: true });
+    assert.deepEqual([u.unblocked, u.strikes, u.damaged], [true, 0, JSON.parse(JSON.stringify(raw))], form);
+    const free = store({ wallet_records: { [A]: raw } });
+    const w = await free.call(`wallet?wallet=${A}`);
+    assert.deepEqual([w.blocked, w.owed_micro, w.permanent], [false, null, false], form);
+  }
+  const barred = store({ blocked_wallets: [A], wallet_records: { [A]: { permanent: true } } });
+  await barred.call("settle-failure", failed(A));
+  assert.equal((barred.data.get("wallet_records") as any)[A].permanent, true, "a bar that can be read stays");
+});
+
+test("a record that is whole is used as it is, and one that carries a damaged one never goes by itself", async () => {
+  assert.equal(readRecord(WHOLE), WHOLE);
+  assert.deepEqual([readRecord(undefined), readRecord(null)], [undefined, undefined]);
+  const s = store({ blocked_wallets: [A], wallet_records: { [A]: WHOLE } });
+  assert.equal((await s.call("settle-failure", failed(A))).recent, 1);
+  assert.equal("damaged" in (s.data.get("wallet_records") as any)[A], false);
+  assert.deepEqual(Object.keys(await s.call("unblock", { wallet: A })).sort(), ["blocked", "strikes", "unblocked"]);
+  // Refused wallets are a list with an end, so one can drop off it before the operator has looked.
+  const waits = store({ wallet_records: { [A]: { owed_micro: 0, strikes: [], permanent: false, history: [{ at: T0 - 200 * DAY, what: "owed", micro: 0, detail: "" }], damaged: { owed_micro: "?" } } } });
+  await waits.call("pause");
+  await waits.goTo(1000);
+  waits.start();
+  await waits.call("pause");
+  assert.deepEqual(waits.records(), [A]);
 });
 
 test("a refund entry of another shape stays too, and the others still go", async () => {
