@@ -76,12 +76,15 @@ export type AdviceSuggestion = {
   why: string;
   suggestion: string;
   snippet?: string;
+  /** Set when the advisor's snippet was over its limits and was left out. The rest is the advisor's own text, as given. */
+  snippet_too_long?: true;
   how_to_check: string;
   confidence: "high" | "medium" | "low";
 };
 
-/** Why a suggestion was dropped: a fixed list, so receipts stay comparable. */
-export type AdviceDropReason = "over_five" | "not_an_object" | "missing_field" | "over_cap" | "bad_value" | "quote_not_found" | "snippet_too_long";
+/** Why a suggestion was dropped: a fixed list, so receipts stay comparable. (Receipts made before a too-long snippet was
+ * left out by itself may also say "snippet_too_long" here.) */
+export type AdviceDropReason = "over_five" | "not_an_object" | "missing_field" | "over_cap" | "bad_value" | "quote_not_found";
 
 export type AdviceDraft = {
   suggestions: AdviceSuggestion[];
@@ -125,8 +128,10 @@ const TEXT_FIELDS = [
 
 /** A model's advice, checked in code: the schema and its caps, the quote really in the work, the snippet within its
  * caps. A suggestion that fails is dropped and counted by reason, never edited: what's kept is the model's own text,
- * exactly as it gave it. An answer that isn't a JSON object with a suggestions list can't be used at all (the call
- * fails, as a review's unusable answer does). */
+ * exactly as it gave it. One thing is left out rather than dropped: a snippet over its caps goes, and its suggestion
+ * stays and says so (snippet_too_long), because the advice stands without its example and was lost with it before.
+ * An answer that isn't a JSON object with a suggestions list can't be used at all (the call fails, as a review's
+ * unusable answer does). */
 export function parseAdvice(text: string, output: string): AdviceDraft {
   const p = answerObject(text);
   if (!p || typeof p !== "object" || Array.isArray(p) || !Array.isArray(own(p, "suggestions"))) throw new Error("advisor returned no suggestions list");
@@ -151,11 +156,12 @@ export function parseAdvice(text: string, output: string): AdviceDraft {
     if (!work.includes(squash(fields.quote))) return drop("quote_not_found");
     const raw = own(s, "snippet");
     let snippet: string | undefined;
+    let tooLong = false;
     if (raw !== undefined && raw !== null && !(typeof raw === "string" && !raw.trim())) {
       if (typeof raw !== "string") return drop("bad_value");
       const size = snippetSize(raw);
-      if (size.chars > ADVICE_LIMITS.snippet || size.lines > ADVICE_LIMITS.snippetLines) return drop("snippet_too_long");
-      snippet = raw;
+      tooLong = size.chars > ADVICE_LIMITS.snippet || size.lines > ADVICE_LIMITS.snippetLines;
+      if (!tooLong) snippet = raw;
     }
     suggestions.push({
       title: fields.title,
@@ -165,6 +171,7 @@ export function parseAdvice(text: string, output: string): AdviceDraft {
       why: fields.why,
       suggestion: fields.suggestion,
       ...(snippet !== undefined ? { snippet } : {}),
+      ...(tooLong ? { snippet_too_long: true as const } : {}),
       how_to_check: fields.how_to_check,
       confidence,
     });
