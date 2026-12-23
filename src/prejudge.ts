@@ -168,7 +168,7 @@ export async function briefSha256(task: string, criteria?: Criterion[]): Promise
 /** The signed record of one pre-judge. allowance_ref is the free allowance's own reference for this use, so a paid
  * review carrying this receipt can give the use back once; it says nothing about the question. lists_sha256 records
  * what the customer was shown to read and confirm (the changes and please_confirm), by hash. */
-export async function prejudgePayload(o: { id: string; writer: string; writerReported?: string; question: string; draft: PrejudgeDraft; network?: string; now?: Date; allowanceRef?: string }) {
+export async function prejudgePayload(o: { id: string; writer: string; writerReported?: string; question: string; draft: PrejudgeDraft; network?: string; now?: Date; allowanceRef?: string; consentVersion?: string }) {
   return {
     type: "prejudge",
     service: "Agent Referee",
@@ -185,6 +185,7 @@ export async function prejudgePayload(o: { id: string; writer: string; writerRep
     brief_sha256: await briefSha256(o.draft.task, o.draft.criteria),
     lists_sha256: await listsSha256(o.draft.changes, o.draft.please_confirm),
     ...(o.allowanceRef ? { allowance_ref: o.allowanceRef } : {}),
+    ...(o.consentVersion ? { consent_version: o.consentVersion } : {}), // the notice version agreed to, while the consent step is on
     note: "A pre-judge: the brief this writer drafted from this question, both by SHA-256, and the changes and points to confirm it listed (lists_sha256). It judged nothing, and the service doesn't check that the brief is faithful to the question. To use it, send the brief's task and criteria unchanged as a review's task and criteria, with this whole receipt as prejudge; the review's receipt then records both hashes and the writer, and the writer can't sit on that review's panel.",
   };
 }
