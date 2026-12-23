@@ -8,7 +8,7 @@ import { JUDGE_LEASE_MS, MatchRoom, judgePanelFor } from "./match.ts";
 import { Ledger, ledgerShardName, shardLimit } from "./ledger.ts";
 import { SCOPE_NOTE, landingHtml, llmsTxt, wantsHtml } from "./landing.ts";
 import { newModelsProblems, priceCapProblems } from "./settings.ts";
-import { JUDGE_ADVISORY, JUDGE_FORMAT_VERSION_V2, JUDGE_HUMAN_REVIEW, decide, runOneJudge, votePick, type JudgeVote, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
+import { JUDGE_ADVISORY, JUDGE_FORMAT_VERSION_V2, JUDGE_HUMAN_REVIEW, decide, runOneJudge, votePick, type JudgeVote, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, sameModel, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
 import type { Env } from "./types.ts";
 import { payaiToken } from "./payai.ts";
 import { signReceipt } from "./receipt.ts";
@@ -2451,6 +2451,7 @@ async function handlePrejudge(c: any) {
   console.log(`prejudge ok in ${Date.now() - started}ms: ${writer}`);
   const payload = await prejudgePayload({ id: randomToken(12), writer, ...(vote.model_reported ? { writerReported: String(vote.model_reported) } : {}), question: v.value.question, draft, network: c.env.NETWORK, allowanceRef: token });
   const receipt = await signReceipt(payload, c.env.SIGNING_KEY, c.env.PUBLIC_KEY);
+  const sameAsWriter = allowedModels(c.env).filter((m) => m !== writer && sameModel(m, writer)); // other names its model answers to
   return c.json({
     prejudge_id: payload.prejudge_id,
     brief: { task: draft.task, ...(draft.criteria ? { criteria: draft.criteria } : {}) },
@@ -2463,7 +2464,7 @@ async function handlePrejudge(c: any) {
     brief_sha256: payload.brief_sha256,
     receipt,
     free: { used_today: q.used, per_day: q.limit, left_today: Math.max(0, q.limit - q.used) },
-    next: `Read the brief, the changes and what to confirm. If it says what you meant, send its task and criteria unchanged as your review's task and criteria, with this receipt as prejudge (POST /review, /review-3, /free/review or /free/review-3; the multi-part tiers don't take a brief). The writer, ${writer}, can't sit on that review's panel: if the default panel holds it, name a panel without it, or use "rotate". If the brief isn't what you meant, change your question and ask again, or send your review without a brief.`,
+    next: `Read the brief, the changes and what to confirm. If it says what you meant, send its task and criteria unchanged as your review's task and criteria, with this receipt as prejudge (POST /review, /review-3, /free/review or /free/review-3; the multi-part tiers don't take a brief). The writer, ${writer}, can't sit on that review's panel${sameAsWriter.length ? `, and neither can ${sameAsWriter.join(", ")}, which the same model answers` : ""}: if the default panel holds ${sameAsWriter.length ? "one of them" : "it"}, name a panel without it, or use "rotate". If the brief isn't what you meant, change your question and ask again, or send your review without a brief.`,
   });
 }
 
