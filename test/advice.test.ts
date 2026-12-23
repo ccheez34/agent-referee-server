@@ -64,7 +64,7 @@ test("what's kept is the model's own text, untrimmed, and spaces count toward a 
   assert.deepEqual(d.dropped_reasons, { over_cap: 1 });
 });
 
-test("a snippet: over 5 lines or 400 characters is dropped; Windows line ends and one final line end count as a reader sees them; blank means none", () => {
+test("a snippet over 5 lines or 400 characters is left out, and its suggestion stays and says so; Windows line ends and one final line end count as a reader sees them; blank means none", () => {
   const d = parseAdvice(
     JSON.stringify({
       suggestions: [
@@ -77,11 +77,38 @@ test("a snippet: over 5 lines or 400 characters is dropped; Windows line ends an
     }),
     WORK,
   );
-  assert.deepEqual(d.dropped_reasons, { snippet_too_long: 2 });
-  assert.equal(d.suggestions.length, 3);
-  assert.equal(d.suggestions[0].snippet, "a\nb\nc\nd\ne\n");
-  assert.ok(d.suggestions[1].snippet?.startsWith("a\r\n"));
-  assert.equal("snippet" in d.suggestions[2], false);
+  assert.deepEqual([d.suggestions.length, d.dropped, d.dropped_reasons], [5, 0, undefined]);
+  // The two that were too long: every other field as the advisor gave it, no snippet, and the mark.
+  for (const s of d.suggestions.slice(0, 2)) assert.deepEqual(s, { ...ok(), snippet_too_long: true });
+  assert.deepEqual(Object.keys(d.suggestions[0]), ["title", "priority", "location", "quote", "why", "suggestion", "snippet_too_long", "how_to_check", "confidence"]);
+  assert.equal(d.suggestions[2].snippet, "a\nb\nc\nd\ne\n");
+  assert.ok(d.suggestions[3].snippet?.startsWith("a\r\n"));
+  assert.equal("snippet" in d.suggestions[4], false);
+  for (const s of d.suggestions.slice(2)) assert.equal("snippet_too_long" in s, false, "a snippet that was kept, or never given, carries no mark");
+});
+
+test("a snippet exactly at its limits is kept; one over either limit goes, and so does one that is both; a snippet that isn't text still drops its suggestion", () => {
+  const at = [ok({ snippet: "y".repeat(ADVICE_LIMITS.snippet) }), ok({ snippet: Array.from({ length: ADVICE_LIMITS.snippetLines }, () => "x").join("\n") })];
+  const over = [ok({ snippet: "y".repeat(ADVICE_LIMITS.snippet + 1) }), ok({ snippet: Array.from({ length: ADVICE_LIMITS.snippetLines + 1 }, () => "x").join("\n") }), ok({ snippet: Array.from({ length: 40 }, () => "z".repeat(40)).join("\n") })];
+  const kept = parseAdvice(JSON.stringify({ suggestions: at }), WORK);
+  assert.deepEqual(kept.suggestions.map((s) => [s.snippet === undefined, s.snippet_too_long]), [[false, undefined], [false, undefined]]);
+  const gone = parseAdvice(JSON.stringify({ suggestions: over }), WORK);
+  assert.deepEqual(gone.suggestions.map((s) => [s.snippet, s.snippet_too_long]), [[undefined, true], [undefined, true], [undefined, true]]);
+  assert.equal(gone.dropped, 0);
+  assert.ok(!JSON.stringify(gone).includes("zzzz"), "nothing of a snippet that was left out stays in the answer");
+  // An advisor can't set the mark itself, and can't hide that its snippet went.
+  const own = parseAdvice(JSON.stringify({ suggestions: [ok({ snippet_too_long: true }), ok({ snippet: "y".repeat(401), snippet_too_long: false })] }), WORK);
+  assert.deepEqual(own.suggestions.map((s) => s.snippet_too_long), [undefined, true]);
+  const odd = parseAdvice(JSON.stringify({ suggestions: [ok({ snippet: ["a", "b"] }), ok({ snippet: 5 }), ok({ snippet: null })] }), WORK);
+  assert.deepEqual([odd.suggestions.length, odd.dropped_reasons], [1, { bad_value: 2 }]);
+});
+
+test("a suggestion that lost its snippet is signed into the receipt with its mark", async () => {
+  const draft = parseAdvice(JSON.stringify({ suggestions: [ok({ snippet: "y".repeat(401) }), ok({ snippet: "return a + b;" })] }), WORK);
+  const p = await advicePayload({ input: { task: "Write add(a, b).", output: WORK } as any, models: ["m"], advice: [{ model: "m", draft }], id: "x" });
+  assert.deepEqual(p.advice[0].suggestions.map((s: any) => [s.snippet, s.snippet_too_long]), [[undefined, true], ["return a + b;", undefined]]);
+  assert.deepEqual([p.advice[0].dropped, "dropped_reasons" in p.advice[0]], [0, false]);
+  assert.equal(p.format_version, "agent-referee-advice-v2", "the format's name stays: the mark is one more optional field");
 });
 
 test("confidence is checked, never coerced: only high, medium or low as given", () => {

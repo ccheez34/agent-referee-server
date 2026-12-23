@@ -12,8 +12,9 @@ const ALERT_REFRESH_MS = 10 * 60_000;
 // A recurrence after this long is a new episode: its first_at starts again (fresh read of 30802a6, #2), so /admin/stats'
 // "since" never reaches back to an alert that had lapsed.
 const ALERT_EPISODE_MS = 24 * 3_600_000;
-/** A wallet whose payment failed to settle after the work was delivered: what it owes, its strikes, and whether it's banned. */
-export type WalletRecord = { owed_micro: number; strikes: number[]; permanent: boolean; history: { at: number; what: string; micro: number; detail: string }[] };
+/** A wallet whose payment failed to settle after the work was delivered: what it owes, its strikes, and whether it's banned.
+ * `damaged` holds a record that couldn't be read whole, as it was found, until the operator unblocks the wallet. */
+export type WalletRecord = { owed_micro: number; strikes: number[]; permanent: boolean; history: { at: number; what: string; micro: number; detail: string }[]; damaged?: unknown };
 /** Two strikes within this window (180 days) ban a wallet for good. */
 export const STRIKE_WINDOW_MS = 180 * 86_400_000;
 /** How long a wallet's record stays after it settled up, and a refund-list entry after it was marked refunded. */
@@ -41,8 +42,20 @@ export const capUnjudged = (list: UnjudgedEntry[], max = MAX_UNJUDGED) => {
  * of that in the form this service writes stays, for a person to look at, and doesn't hold up the others. */
 export const recordDue = (r: WalletRecord, blocked: boolean, keep = KEEP_SETTLED_MS) => {
   const last = Array.isArray(r?.history) ? r.history.at(-1)?.at : undefined;
-  const settled = !blocked && r?.permanent === false && r.owed_micro === 0 && Array.isArray(r.strikes) && r.strikes.every(Number.isFinite);
+  const settled = !blocked && r?.permanent === false && r.owed_micro === 0 && r.damaged === undefined && Array.isArray(r.strikes) && r.strikes.every(Number.isFinite);
   return settled && Number.isFinite(last) ? Math.max(last! + keep, ...r.strikes.map((t) => t + STRIKE_WINDOW_MS)) : Infinity;
+};
+/** A wallet's record from what is on file, for the requests that read one. A record with a part missing, or not in the form
+ * this service writes, breaks no request: what can be read of it is used, and the record itself goes along as `damaged`.
+ * While it does, only the operator can let the wallet pay again: the lost part may be what it owes, or a strike. */
+export const readRecord = (raw: unknown): WalletRecord | undefined => {
+  if (raw === undefined || raw === null) return undefined;
+  const r: any = raw;
+  const strikes = Array.isArray(r.strikes) ? r.strikes.filter(Number.isFinite) : [];
+  const history = Array.isArray(r.history) ? r.history.filter((h: any) => Number.isFinite(h?.at)) : [];
+  const owes = Number.isFinite(r.owed_micro) && r.owed_micro >= 0;
+  const whole = owes && typeof r.permanent === "boolean" && Array.isArray(r.strikes) && strikes.length === r.strikes.length && Array.isArray(r.history) && history.length === r.history.length;
+  return whole ? r : { owed_micro: owes ? r.owed_micro : 0, strikes, permanent: r.permanent === true, history, damaged: raw };
 };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -141,7 +154,7 @@ export class Health {
         // What it owes (to settle up) and its strikes: a payment it caused to fail is a strike; a second strike within
         // STRIKE_WINDOW_MS is a permanent ban (only the operator can lift it). A facilitator-side failure owes, no strike.
         const recs = (await st.get<Record<string, WalletRecord>>("wallet_records")) ?? {};
-        const r: WalletRecord = recs[wallet] ?? { owed_micro: 0, strikes: [], permanent: false, history: [] };
+        const r: WalletRecord = readRecord(recs[wallet]) ?? { owed_micro: 0, strikes: [], permanent: false, history: [] };
         const micro = Number.isFinite(body?.micro) ? Math.max(0, Math.min(Math.floor(body.micro), 5_000_000)) : 0;
         r.owed_micro += micro;
         r.strikes = r.strikes.filter((t) => now - t < STRIKE_WINDOW_MS);
@@ -171,18 +184,20 @@ export class Health {
       // -> one wallet's standing: blocked, what it owes, strikes, permanent.
       const wallet = (new URL(req.url).searchParams.get("wallet") ?? "").toLowerCase();
       const blocked = ((await st.get<string[]>("blocked_wallets")) ?? []).includes(wallet);
-      const r = ((await st.get<Record<string, WalletRecord>>("wallet_records")) ?? {})[wallet];
+      const r = readRecord(((await st.get<Record<string, unknown>>("wallet_records")) ?? {})[wallet]);
       const now = this.now();
-      // A wallet blocked before records existed has no amount on file: only the operator can unblock it.
-      return json(200, { wallet, blocked, owed_micro: r?.owed_micro ?? null, strikes: r ? r.strikes.filter((t) => now - t < STRIKE_WINDOW_MS).length : 0, permanent: !!r?.permanent || (blocked && !r) });
+      // A wallet blocked before records existed has no amount on file, and a damaged record can't be trusted for one: only
+      // the operator can unblock it.
+      const unknown = !r || r.damaged !== undefined;
+      return json(200, { wallet, blocked, owed_micro: unknown ? null : r.owed_micro, strikes: r ? r.strikes.filter((t) => now - t < STRIKE_WINDOW_MS).length : 0, permanent: !!r?.permanent || (blocked && unknown) });
     }
     if (action === "unblock" || action === "settled-up") {
       // unblock: the operator looked (settled, refunded or written off), and may clear strikes too. settled-up: the
       // wallet paid what it owed through POST /settle-up; its strikes stay, and a permanent ban is never lifted here.
       const wallet = typeof body?.wallet === "string" ? body.wallet.toLowerCase() : "";
       const recs = (await st.get<Record<string, WalletRecord>>("wallet_records")) ?? {};
-      const r = recs[wallet];
-      if (action === "settled-up" && (!r || r.permanent)) return json(409, { error: "This wallet can't settle up: it's banned for good, or has no amount on file." });
+      const r = readRecord(recs[wallet]), damaged = r?.damaged;
+      if (action === "settled-up" && (!r || r.permanent || damaged !== undefined)) return json(409, { error: "This wallet can't settle up: it's banned for good, or has no amount on file." });
       const blocked = (await st.get<string[]>("blocked_wallets")) ?? [];
       const left = blocked.filter((w) => w !== wallet);
       await st.put("blocked_wallets", left);
@@ -192,12 +207,13 @@ export class Health {
         if (action === "unblock") {
           r.permanent = false;
           if (body?.reset_strikes === true) r.strikes = [];
+          delete r.damaged; // the operator has it now: it's in this answer
         }
         recs[wallet] = r;
         await st.put("wallet_records", recs);
         await this.tidy();
       }
-      return json(200, { unblocked: left.length < blocked.length, blocked: left, strikes: r?.strikes.length ?? 0 });
+      return json(200, { unblocked: left.length < blocked.length, blocked: left, strikes: r?.strikes.length ?? 0, ...(damaged === undefined ? {} : { damaged }) });
     }
     if (action === "unjudged") {
       const list = (await st.get<UnjudgedEntry[]>("unjudged")) ?? [];
@@ -398,7 +414,7 @@ export async function settledUp(env: Env, wallet: string) {
 }
 
 /** Let a blocked wallet pay again (admin). Clears this isolate's cache; others refresh within 30 s. */
-export async function unblockWallet(env: Env, wallet: string, resetStrikes = false): Promise<{ unblocked: boolean; blocked: string[]; strikes: number }> {
+export async function unblockWallet(env: Env, wallet: string, resetStrikes = false): Promise<{ unblocked: boolean; blocked: string[]; strikes: number; damaged?: unknown }> {
   const r = await healthCall(env, "unblock", { wallet, reset_strikes: resetStrikes });
   blockedCache = null;
   return r;
