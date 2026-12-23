@@ -284,7 +284,7 @@ const NOTICE_FINGERPRINTS: Record<string, string> = {
   "2026-11-30.1": "ef6e91f0b7b272f917875954abc3934b807f167203023838a5abbc5b2e206a1d", // his own-work clause (withdrawn Nov 27)
   "2026-11-30.2": "bf2e6067baf216dce80d5fc1693856739c66c2a38bf63b82a00c075e306792c4", // own it or are allowed to send it (the team's suggestion)
   "2026-12-01.1": "37fb27f0a3a319f097fc6cd1cb3aae38bd0d1ec7a4b81d78d73267e59b42fa85", // xAI (Grok) added (his 15:56 Dec 1)
-  "2026-12-22.1": "22224ef8d144635fe81b8ec6e6e7e046e374806e80a1b2ad0bf6d9cb1b86942d", // what the receipt holds: more than hashes
+  "2026-12-22.1": "b5d5bd43dab19aea85fc838a0007b9defcb3304fedefdd863e21cf508c998c81", // what the receipt holds: more than hashes
 };
 const mark = (s: string) => `mark-${s}`;
 const marksIn = (x: unknown) => [...new Set(JSON.stringify(x).match(/mark-[a-z-]+/g) ?? [])].sort();
@@ -303,6 +303,8 @@ test("the notice names every text of the caller's that a review's receipt really
   assert.deepEqual(marksIn([one, parts, advice]), HELD, "a new field with the caller's words in it: name it in the notice");
   for (const words of [/the reviewers' comments, which may quote your text/, /\btitle\b/, /\bcriteria\b/, /\bpiece names\b/, /sha256 hashes of the task and output/]) assert.match(SERVICE_KEEPING, words);
   assert.doesNotMatch(SERVICE_KEEPING, /holds only/);
+  // "main service": the separate server for ChatGPT keeps a review's text for a while, so the sentence can't speak for all of Agent Referee.
+  assert.match(SERVICE_KEEPING, /^Agent Referee's main service keeps no copy of a review's text\./);
 });
 
 t("the same through the routes: no signed receipt holds the task, or the work but for a comment's quote", async () => {

@@ -26,11 +26,11 @@ const COMPANIES: Record<string, { name: string; based: string }> = {
  * and wrangler.jsonc); a call whose panel has an unlisted one is refused (consentCheck), never sent under this notice. */
 export const listedCompanies = () => Object.keys(COMPANIES);
 
-/** What Agent Referee itself keeps, and what the receipt it hands back holds (src/review.ts reviewPayload and
+/** What Agent Referee's main service (this one) keeps, and what the receipt it hands back holds (src/review.ts reviewPayload and
  * src/multipart.ts: hashes of the text, the votes as the reviewers wrote them, the title, criteria and piece names;
  * src/match.ts: delete_at, 7 days). */
 export const SERVICE_KEEPING =
-  "Agent Referee keeps no copy of a review's text. The signed receipt goes back to you: it holds sha256 hashes of the task and output, " +
+  "Agent Referee's main service keeps no copy of a review's text. The signed receipt goes back to you: it holds sha256 hashes of the task and output, " +
   "the reviewers' comments, which may quote your text, and your title, criteria and piece names. " +
   "A judged match's text is kept with the match for 7 days, then deleted with it.";
 export const COMPANY_KEEPING =
