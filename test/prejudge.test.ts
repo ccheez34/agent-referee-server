@@ -2,6 +2,7 @@
 // brief from the customer's question, before anything is judged; a review that uses it records both hashes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { Gate } from "../src/gate.ts";
 import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Ledger } from "../src/ledger.ts";
@@ -306,6 +307,29 @@ t("a brief: the draft, its changes, what to confirm, and a receipt signed with b
   const info = (await call(e, "/reviewers")).body;
   assert.equal(info.prejudge.available, true);
   assert.deepEqual(info.prejudge.writers, ["claude-haiku-5-5"]);
+  assert.deepEqual(info.prejudge.read_by, [{ company: "Anthropic", based: "United States" }]);
+});
+
+t("the shipped settings, live and staging: Google's model writes the drafts, GET /reviewers names the company, and both free reviews can still seat a panel without it", async () => {
+  const src = await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  const blocks: Record<string, string>[] = [{}, {}]; // a setting's first value is the live one, its second staging's
+  for (const m of src.matchAll(/^\s*"([A-Z0-9_]+)":\s*"([^"]*)"/gm)) for (const b of blocks) if (!(m[1] in b)) { b[m[1]] = m[2]; break; }
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (const vars of blocks) {
+    assert.equal(vars.PREJUDGE_ENABLED, "false", "shipped off: switching it on is the owner's own step");
+    const cfg = prejudgeConfig({ ...vars, PREJUDGE_ENABLED: "true" });
+    assert.deepEqual([cfg.enabled, cfg.writers, cfg.unknownWriters], [true, ["google/gemini-3.7-flash"], []]);
+    const shown = (await call(env({ ...vars, ...ON }), "/reviewers")).body.prejudge;
+    assert.deepEqual(shown.read_by, [{ company: "Google", based: "United States", through: "OpenRouter" }]);
+    assert.match(shown.privacy, /named in read_by/);
+    assert.ok(!(await reviewCommitment("review", vars as any, undefined, undefined, 0, Date.now(), {}, cfg.writers)).models.includes(cfg.writers[0]));
+    for (let i = 0; i < 30; i++) {
+      const { models } = await reviewCommitment("review-3", vars as any, "rotate", rand, 0, Date.now(), {}, cfg.writers);
+      assert.equal(models.length, 3);
+      assert.ok(!models.includes(cfg.writers[0]), models.join(","));
+    }
+  }
 });
 
 t("bad input, a writer off the list, and a secret in the question are refused, and the allowance isn't used", async () => {

@@ -16,8 +16,11 @@ const ALERT_EPISODE_MS = 24 * 3_600_000;
 export type WalletRecord = { owed_micro: number; strikes: number[]; permanent: boolean; history: { at: number; what: string; micro: number; detail: string }[] };
 /** Two strikes within this window (180 days) ban a wallet for good. */
 export const STRIKE_WINDOW_MS = 180 * 86_400_000;
+/** How long a wallet's record stays after it settled up, and a refund-list entry after it was marked refunded. */
+export const KEEP_SETTLED_MS = 180 * 86_400_000;
+const DAY_MS = 86_400_000;
 export type Pause = { paid: boolean; reviews: boolean; auto?: string };
-export type UnjudgedEntry = { match_id: string; tier: string; reason: string; at: number; payers: { seat: string; wallet: string | null; payment_hash?: string }[]; refunded?: boolean };
+export type UnjudgedEntry = { match_id: string; tier: string; reason: string; at: number; payers: { seat: string; wallet: string | null; payment_hash?: string }[]; refunded?: boolean; refunded_at?: number };
 
 const MAX_EVENTS = 300;
 /** Alert entries are kept apart from MAX_EVENTS (one per kind and detail), so a flood of other events can't push an
@@ -28,16 +31,75 @@ const keepEvents = (events: HealthEvent[]) =>
     (a, b) => a.at - b.at,
   );
 const MAX_UNJUDGED = 500;
+/** Past the cap, entries already refunded go first, oldest first; one still to refund goes only when nothing else can. */
+export const capUnjudged = (list: UnjudgedEntry[], max = MAX_UNJUDGED) => {
+  let over = list.length - max;
+  return list.filter((e) => !(e?.refunded && over-- > 0)).slice(-max);
+};
+/** When a wallet's record may go: never while the wallet is refused, barred or owes; else `keep` after its last entry
+ * (it settled up, or the operator unblocked it), and not before its strikes stop counting. A record that doesn't say all
+ * of that in the form this service writes stays, for a person to look at, and doesn't hold up the others. */
+export const recordDue = (r: WalletRecord, blocked: boolean, keep = KEEP_SETTLED_MS) => {
+  const last = Array.isArray(r?.history) ? r.history.at(-1)?.at : undefined;
+  const settled = !blocked && r?.permanent === false && r.owed_micro === 0 && Array.isArray(r.strikes) && r.strikes.every(Number.isFinite);
+  return settled && Number.isFinite(last) ? Math.max(last! + keep, ...r.strikes.map((t) => t + STRIKE_WINDOW_MS)) : Infinity;
+};
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 export class Health {
   state: DOState;
   now: () => number = () => Date.now();
+  private swept = false;
+  private told = false;
   constructor(state: DOState, _env?: unknown) {
     this.state = state;
   }
 
+  /** Settled records don't stay: a wallet's goes KEEP_SETTLED_MS after it settled up, a refunded entry as long after it
+   * was marked. While one waits for its day, the alarm looks once a day. */
+  private async sweep() {
+    const st = this.state.storage, now = this.now();
+    const recs = (await st.get<Record<string, WalletRecord>>("wallet_records")) ?? {};
+    const blocked = (await st.get<string[]>("blocked_wallets")) ?? [];
+    const due = Object.entries(recs).map(([w, r]) => [w, recordDue(r, blocked.includes(w))] as const);
+    const gone = due.filter(([, at]) => at <= now);
+    for (const [w] of gone) delete recs[w];
+    if (gone.length) await st.put("wallet_records", recs);
+    const list = (await st.get<UnjudgedEntry[]>("unjudged")) ?? [];
+    // An entry marked refunded gets its date here, right after the marking (or now, if it was marked before dates were kept).
+    const undated = list.filter((e) => e?.refunded && e.refunded_at === undefined);
+    for (const e of undated) e.refunded_at = now;
+    // As with the records: an entry whose date can't be read stays, for a person to look at.
+    const dated = (e: UnjudgedEntry) => !!e?.refunded && Number.isFinite(e.refunded_at);
+    const left = list.filter((e) => !(dated(e) && e.refunded_at! + KEEP_SETTLED_MS <= now));
+    if (undated.length || left.length < list.length) await st.put("unjudged", left);
+    if (due.some(([, at]) => at > now && at < Infinity) || left.some(dated)) await st.setAlarm(now + DAY_MS);
+  }
+
+  /** The daily look. If it fails, the next one is a day away: left to the platform, a failing alarm is tried again a few
+   * times and then never. */
+  async alarm() {
+    await this.tidy();
+    if (!this.swept) await this.state.storage.setAlarm(this.now() + DAY_MS);
+  }
+
+  /** The clean-up, beside a request or in the daily look: if it fails, the request goes on, and the next one tries again.
+   * The log says so with the kind of error only, once in each start of this object until it works again. */
+  private async tidy() {
+    this.swept = true;
+    try {
+      await this.sweep();
+      this.told = false;
+    } catch (e) {
+      this.swept = false;
+      if (!this.told) console.error(JSON.stringify({ health_event: "clean_up_failed", detail: e instanceof Error ? e.name : "unknown" }));
+      this.told = true;
+    }
+  }
+
   async fetch(req: Request): Promise<Response> {
+    // Once per start of this object, so what was settled before this rule existed goes too.
+    if (!this.swept) await this.tidy();
     const action = new URL(req.url).pathname.replace(/^\//, "");
     const body: any = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     const st = this.state.storage;
@@ -133,6 +195,7 @@ export class Health {
         }
         recs[wallet] = r;
         await st.put("wallet_records", recs);
+        await this.tidy();
       }
       return json(200, { unblocked: left.length < blocked.length, blocked: left, strikes: r?.strikes.length ?? 0 });
     }
@@ -140,14 +203,15 @@ export class Health {
       const list = (await st.get<UnjudgedEntry[]>("unjudged")) ?? [];
       if (req.method === "POST") {
         if (body?.refunded_match_id) {
-          for (const e of list) if (e.match_id === body.refunded_match_id) e.refunded = true;
-        } else if (body?.entry?.match_id && !list.some((e) => e.match_id === body.entry.match_id)) {
+          for (const e of list) if (e?.match_id === body.refunded_match_id) e.refunded = true;
+        } else if (body?.entry?.match_id && !list.some((e) => e?.match_id === body.entry.match_id)) {
           list.push({ ...body.entry, at: this.now() });
         }
-        await st.put("unjudged", list.slice(-MAX_UNJUDGED));
+        await st.put("unjudged", capUnjudged(list));
+        if (body?.refunded_match_id) await this.tidy();
         return json(200, { ok: true });
       }
-      return json(200, list);
+      return json(200, list.filter((e) => e)); // an empty entry (never written here) is kept in the store, not handed out
     }
     return json(404, { error: "Unknown action." });
   }
