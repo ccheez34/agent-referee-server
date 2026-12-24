@@ -15,7 +15,7 @@ import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
 import { PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import type { PrejudgeUse } from "./prejudge.ts";
-import { PanelShortError, allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
+import { PanelShortError, allowedModels, optInModels, sameModel, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
 export const REVIEW_TIERS: ReviewTier[] = ["review", "review-3", "review-3-pro", "review-5"];
@@ -209,7 +209,8 @@ export async function reviewCommitment(
    * preset: the review uses a preset, so its prompt is the preset format (REVIEW_PRESET_FORMAT_VERSION). */
   caller: { team?: boolean; preset?: boolean } = {},
   /** Models that may not sit on this panel: a pre-judge's writer, for the review of the brief it wrote. A request
-   * naming one, or a default panel holding one, is refused before payment; "rotate" draws without them. */
+   * naming one, or a default panel holding one, is refused before payment; "rotate" draws without them. A name that
+   * the same model answers to (judge.ts ANSWERED_BY) is left out with it. */
   exclude: string[] = [],
 ): Promise<ReviewCommitment> {
   const rule = longReviewRule(env);
@@ -232,12 +233,20 @@ export async function reviewCommitment(
   const r5 = tier === "review-5" || tier === "review-3-pro" ? reviewModels(tier, env as any) : [];
   let drawPool = tier === "review-5" || tier === "review-3-pro" ? [...new Set([...pool, ...r5, ...optInModels(env)])].filter((m) => !(long && light(m))) : pool;
   const withWriter = drawPool; // the pool before the writer is left out, to tell whether leaving it out is why a draw fails
+  const out = (m: string) => exclude.some((w) => sameModel(m, w)); // the writer, under any name its model answers to
   if (exclude.length) {
-    drawPool = drawPool.filter((m) => !exclude.includes(m));
+    drawPool = drawPool.filter((m) => !out(m));
     const named = panel === "rotate" || panel === undefined ? reviewModels(tier, env as any) : (Array.isArray(panel) ? (panel as any[]).flat() : Object.values((panel as any).picks ?? {})).map(String);
-    const writer = [...new Set(named.filter((m) => exclude.includes(m)))];
-    if (writer.length && panel !== "rotate")
-      throw new Error(`${writer.join(", ")} wrote this brief (the pre-judge), so it can't review it: name a panel without ${writer.length > 1 ? "them" : "it"}, or send the review without prejudge.`);
+    const held = [...new Set(named.filter(out))];
+    if (held.length && panel !== "rotate") {
+      const writer = held.filter((m) => exclude.includes(m));
+      const other = held.filter((m) => !exclude.includes(m));
+      const why = [
+        ...(writer.length ? [`${writer.join(", ")} wrote this brief (the pre-judge), so it can't review it`] : []),
+        ...(other.length ? [`${other.join(", ")} ${other.length > 1 ? "are" : "is"} answered by the model that wrote this brief (${exclude.join(", ")}), so ${other.length > 1 ? "they" : "it"} can't review it${writer.length ? " either" : ""}`] : []),
+      ];
+      throw new Error(`${why.join("; ")}: name a panel without ${held.length > 1 ? "them" : "it"}, or send the review without prejudge.`);
+    }
   }
   // On review and review-3, review-5's own models that no other list holds (Claude Fable) may be named by a team-allowance
   // call only (his 22:41: "need more fable carbon n neon on review3"), until the price look prices them for everyone:
@@ -269,7 +278,8 @@ export async function reviewCommitment(
     } catch {
       throw e;
     }
-    throw new Error(`${String(e?.message ?? e)} (The brief's writer, ${exclude.join(", ")}, is left out of this panel: name reviewers without it, or send the review without prejudge.)`);
+    const also = withWriter.filter((m) => out(m) && !exclude.includes(m));
+    throw new Error(`${String(e?.message ?? e)} (The brief's writer, ${exclude.join(", ")}${also.length ? ` (and ${also.join(", ")}, answered by the same model)` : ""}, is left out of this panel: name reviewers without it, or send the review without prejudge.)`);
   }
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
   // gets the same answer. They're off for the public until NEW_MODELS_ENABLED; a team-allowance call may name one.
