@@ -49,3 +49,21 @@ jobs:
           fi
       - name: Type check
         run: npm run typecheck
+
+  # The same tests as if it were 40 days later, so that one that leans on today's date shows weeks before it fails.
+  later:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install
+        run: npm install --no-audit --no-fund
+      - name: Tests, 40 days later
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/test-later.mjs 40 2>&1 | tee /tmp/later.txt
+          echo "::notice::$(grep -E '^The tests as if|^(# |ℹ )(tests|pass|fail|skipped|cancelled) ' /tmp/later.txt | tr '\n' ' ')"
