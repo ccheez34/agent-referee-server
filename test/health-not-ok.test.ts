@@ -208,6 +208,7 @@ routeTest("the health store doesn't answer: the note waits in the service, and t
 
 test("two states that wait at once are both written", async () => {
   const s = store(), env: any = { HEALTH: s.binding };
+  s.h.now = () => T0 + HOUR;
   s.out = true;
   await quietly(async () => {
     await noteHealthAnswer(env, { at: T0, status: "degraded", reasons: ["health_store_unreachable"] });
@@ -215,30 +216,30 @@ test("two states that wait at once are both written", async () => {
     s.out = false;
     await noteHealthAnswer(env, { at: T0 + 2 * MINUTE, status: "ok", reasons: [] });
   });
-  s.h.now = () => T0 + HOUR;
   assert.deepEqual(await kept(s.h), [entry(T0, T0, "degraded", "health_store_unreachable"), entry(T0 + MINUTE, T0 + MINUTE, "down", "health_store_unreachable", "ledger_error")]);
 });
 
 test("a store that is back within seconds gets the note in the background, with no other call", async () => {
   const s = store(), env: any = { HEALTH: s.binding };
+  s.h.now = () => T0;
   s.failWrites = 3;
   await quietly(() => noteHealthAnswer(env, { at: T0, status: "down", reasons: ["ledger_error"] }));
   assert.equal(s.writes, 4);
-  s.h.now = () => T0;
   assert.deepEqual(await kept(s.h), [entry(T0, T0, "down", "ledger_error")]);
 });
 
 test("a write that arrived but whose answer was lost is sent again, and changes nothing", async () => {
   const s = store(), env: any = { HEALTH: s.binding };
+  s.h.now = () => T0;
   s.lateFailures = 2;
   await quietly(() => noteHealthAnswer(env, { at: T0, status: "down", reasons: ["ledger_error"] }));
   assert.equal(s.writes, 3);
-  s.h.now = () => T0;
   assert.deepEqual(await kept(s.h), [entry(T0, T0, "down", "ledger_error")]);
 });
 
 test("a write that never comes back loses nothing: the next answer brings both", async () => {
   const s = store(), env: any = { HEALTH: s.binding };
+  s.h.now = () => T0 + HOUR;
   s.hold = new Promise(() => {}); // the platform stopped the work while it waited for the store
   await quietly(async () => {
     void noteHealthAnswer(env, { at: T0, status: "down", reasons: ["ledger_error"] });
@@ -246,12 +247,12 @@ test("a write that never comes back loses nothing: the next answer brings both",
     s.hold = null;
     await noteHealthAnswer(env, { at: T0 + 20 * MINUTE, status: "ok", reasons: [] });
   });
-  s.h.now = () => T0 + HOUR;
   assert.deepEqual(await kept(s.h), [entry(T0, T0, "down", "ledger_error")]);
 });
 
 test("an answer that joins an entry while it is being written is written too, also when its own first try fails", async () => {
   const s = store(), env: any = { HEALTH: s.binding };
+  s.h.now = () => T0 + HOUR;
   let release = () => {};
   s.hold = new Promise((r) => (release = r));
   _setNotOkWaits([50, 50, 50]);
@@ -266,7 +267,6 @@ test("an answer that joins an entry while it is being written is written too, al
     await Promise.all([first, second]);
   }).finally(() => _setNotOkWaits([1, 1, 1]));
   assert.equal(s.writes, 3);
-  s.h.now = () => T0 + HOUR;
   assert.deepEqual(await kept(s.h), [entry(T0, T0 + MINUTE, "down", "ledger_error")]);
   const writes = s.writes;
   await noteHealthAnswer(env, { at: T0 + 2 * MINUTE, status: "ok", reasons: [] });
@@ -301,11 +301,11 @@ test("each answer that isn't ok leaves a line in the log, with or without a stor
 
 test("the same reasons in another order are the same state", async () => {
   const s = store(), env: any = { HEALTH: s.binding };
+  s.h.now = () => T0 + HOUR;
   await quietly(async () => {
     await noteHealthAnswer(env, { at: T0, status: "degraded", reasons: ["gate_unreachable:b", "gate_unreachable:a"] });
     await noteHealthAnswer(env, { at: T0 + MINUTE, status: "degraded", reasons: ["gate_unreachable:a", "gate_unreachable:b"] });
   });
-  s.h.now = () => T0 + HOUR;
   assert.deepEqual(await kept(s.h), [entry(T0, T0 + MINUTE, "degraded", "gate_unreachable:a", "gate_unreachable:b")]);
 });
 
