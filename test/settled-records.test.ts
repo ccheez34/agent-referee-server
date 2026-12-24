@@ -33,6 +33,8 @@ function store(seed: Record<string, unknown> = {}) {
   return Object.assign(w, { start, call, goTo, records: () => Object.keys((data.get("wallet_records") ?? {}) as object), refunds: () => ((data.get("unjudged") ?? []) as { match_id: string }[]).map((e) => e.match_id) });
 }
 const failed = (wallet: string, strike = false, micro = 50_000) => ({ wallet, detail: "/review: refused", micro, strike, pause_after: 99 });
+/** What POST /settle-up tells the store after a payment: the wallet, what it paid, and the payment's transaction. */
+const paid = (wallet: string, paid_micro = 50_000, n = 1) => ({ wallet, paid_micro, tx: "0x" + String(n).padStart(64, "0") });
 const entry = (match_id: string) => ({ entry: { match_id, tier: "judge", reason: "no verdict", payers: [] } });
 
 test("the time is 180 days, no shorter than the time two strikes count together", () => {
@@ -46,7 +48,7 @@ test("a wallet that settled up: its record stays 180 days and then goes by the a
   await s.call("settle-failure", failed(B));
   assert.equal(s.alarm, null, "nothing has an end date yet, so no alarm");
   await s.goTo(10);
-  await s.call("settled-up", { wallet: A });
+  await s.call("settled-up", paid(A));
   assert.equal(s.alarm, s.now + DAY, "the first look is a day away");
   await s.goTo(190 - 1 / DAY);
   assert.deepEqual(s.records(), [A, B], "one millisecond early: both there");
@@ -63,7 +65,7 @@ test("a wallet that settled up: its record stays 180 days and then goes by the a
 test("a barred wallet's record stays until the bar is lifted, and 180 days after that", async () => {
   const s = store();
   await s.call("settle-failure", failed(A, true));
-  await s.call("settled-up", { wallet: A });
+  await s.call("settled-up", paid(A));
   await s.goTo(179);
   await s.call("settle-failure", failed(A, true));
   assert.equal((await s.call(`wallet?wallet=${A}`)).permanent, true, "the clean-up hasn't forgotten the first strike");
@@ -132,7 +134,7 @@ test("a clean-up that fails never stands in the way of a request, and the next o
   assert.deepEqual(s.records(), []);
   await s.call("settle-failure", failed(B));
   s.fail = "unjudged"; // read last, by the clean-up alone
-  assert.equal((await s.call("settled-up", { wallet: B })).unblocked, true, "a wallet that paid is let back in");
+  assert.equal((await s.call("settled-up", paid(B))).unblocked, true, "a wallet that paid is let back in");
   assert.equal(s.alarm, null);
   s.fail = null;
   await s.call("pause");
@@ -182,9 +184,11 @@ test("a damaged record breaks no request: nobody settles up on it, a new failure
     const kept = () => (s.data.get("wallet_records") as any)[A];
     // Its standing: refused, the amount unknown, and only the operator can lift it. Asking changes nothing.
     assert.deepEqual(await s.call(`wallet?wallet=${A}`), { wallet: A, blocked: true, owed_micro: null, strikes: strikes.length, permanent: true }, form);
-    // It can't settle up, and that changes nothing either.
-    const no = await s.h.fetch(new Request("https://health/settled-up", { method: "POST", body: JSON.stringify({ wallet: A }) }));
-    assert.equal(no.status, 409, form);
+    // Nobody settles up on it: a payment that comes all the same changes neither the record nor the list of refused
+    // wallets, and is kept in a list of its own, for the operator.
+    const no = await s.call("settled-up", paid(A));
+    assert.deepEqual([no.unplaced, no.unblocked, no.owed_micro, no.permanent], [true, false, null, true], form);
+    assert.deepEqual((s.data.get("settle_up_unplaced") as any[]).map((p) => [p.wallet, p.micro, p.tx]), [[A, 50_000, paid(A).tx]], form);
     assert.deepEqual([s.data.get("blocked_wallets"), kept()], [[A, B], raw], form);
     // Another payment fails: it's counted, on top of what can be read, and the damaged record goes along as it was found.
     s.now += DAY;
@@ -303,7 +307,7 @@ test("a failing clean-up says so in the log once, by the kind of error alone, an
     await s.call("pause");
     await s.call("settle-failure", failed(A));
     s.fail = "unjudged";
-    await s.call("settled-up", { wallet: A });
+    await s.call("settled-up", paid(A));
     assert.equal(lines.length, 2);
   } finally { console.error = real; }
 });

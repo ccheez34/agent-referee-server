@@ -14,11 +14,22 @@ const ALERT_REFRESH_MS = 10 * 60_000;
 const ALERT_EPISODE_MS = 24 * 3_600_000;
 /** A wallet whose payment failed to settle after the work was delivered: what it owes, its strikes, and whether it's banned.
  * `damaged` holds a record that couldn't be read whole, as it was found, until the operator unblocks the wallet. */
-export type WalletRecord = { owed_micro: number; strikes: number[]; permanent: boolean; history: { at: number; what: string; micro: number; detail: string }[]; damaged?: unknown };
+export type WalletRecord = { owed_micro: number; strikes: number[]; permanent: boolean; history: { at: number; what: string; micro: number; detail: string }[]; damaged?: unknown; settling?: number };
 /** Two strikes within this window (180 days) ban a wallet for good. */
 export const STRIKE_WINDOW_MS = 180 * 86_400_000;
 /** How long a wallet's record stays after it settled up, and a refund-list entry after it was marked refunded. */
 export const KEEP_SETTLED_MS = 180 * 86_400_000;
+/** A settle-up's mark on a wallet's record stays fresh this long: the payment's own time limit (120 s) and a margin. While
+ * it is fresh, a second settle-up for the same wallet waits, so that one debt isn't paid twice. */
+export const SETTLE_MARK_MS = 150_000;
+/** The most one settle-up can pay ($1,000), in whole micro-USDC: far above any debt this service lets build up. */
+export const MAX_SETTLE_MICRO = 1_000_000_000;
+/** How the store knows a settle-up's payment: the transaction's hash; the name the route makes when a settlement names no
+ * transaction; or the made-up name of a settle-up with payments switched off (tests and staging). */
+export const SETTLE_TX_RE = /^(?:0x[0-9a-f]{64}|x402:[0-9a-f]{40}|off:[0-9]{1,16})$/;
+/** A settle-up payment that no record could take (none on file, or a damaged one), kept for the operator. */
+export type UnplacedPayment = { at: number; wallet: string; micro: number; tx: string };
+const MAX_UNPLACED = 200;
 const DAY_MS = 86_400_000;
 export type Pause = { paid: boolean; reviews: boolean; auto?: string };
 export type UnjudgedEntry = { match_id: string; tier: string; reason: string; at: number; payers: { seat: string; wallet: string | null; payment_hash?: string }[]; refunded?: boolean; refunded_at?: number };
@@ -77,6 +88,11 @@ export const readRecord = (raw: unknown): WalletRecord | undefined => {
   const whole = owes && typeof r.permanent === "boolean" && Array.isArray(r.strikes) && strikes.length === r.strikes.length && Array.isArray(r.history) && history.length === r.history.length;
   return whole ? r : { owed_micro: owes ? r.owed_micro : 0, strikes, permanent: r.permanent === true, history, damaged: raw };
 };
+/** Whether a record carries a fresh settle-up mark: set no longer than SETTLE_MARK_MS ago, and not in the future. */
+export const markFresh = (r: WalletRecord | undefined, now: number) =>
+  !!r && r.damaged === undefined && typeof r.settling === "number" && Number.isFinite(r.settling) && now >= r.settling && now - r.settling < SETTLE_MARK_MS;
+/** Requests that read a wallet's record and then write it. */
+const IN_TURN = new Set(["settle-failure", "settle-begin", "settle-end", "settled-up", "unblock"]);
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 export class Health {
@@ -84,6 +100,10 @@ export class Health {
   now: () => number = () => Date.now();
   private swept = false;
   private told = false;
+  /** Requests that read a wallet's record and then write it run one after another in this object, so two of them can never
+   * both act on one reading (a mark, a debt). Cloudflare already delivers a Durable Object's storage steps in turn; this
+   * keeps it true wherever the class runs, the tests included. */
+  private turn: Promise<unknown> = Promise.resolve();
   constructor(state: DOState, _env?: unknown) {
     this.state = state;
   }
@@ -130,10 +150,25 @@ export class Health {
     }
   }
 
+  /** One wallet's standing from its record: blocked, what it owes, strikes, permanent; `settling` while a settle-up is
+   * under way. A wallet blocked before records existed has no amount on file, and a damaged record can't be trusted for one:
+   * only the operator can unblock it. */
+  private standing(wallet: string, blocked: boolean, r: WalletRecord | undefined, now: number) {
+    const unknown = !r || r.damaged !== undefined;
+    return { wallet, blocked, owed_micro: unknown ? null : r.owed_micro, strikes: r ? r.strikes.filter((t) => now - t < STRIKE_WINDOW_MS).length : 0, permanent: !!r?.permanent || (blocked && unknown), ...(markFresh(r, now) ? { settling: true } : {}) };
+  }
+
   async fetch(req: Request): Promise<Response> {
+    const action = new URL(req.url).pathname.replace(/^\//, "");
+    if (!IN_TURN.has(action)) return this.answer(req, action);
+    const mine = this.turn.then(() => this.answer(req, action));
+    this.turn = mine.catch(() => undefined);
+    return mine;
+  }
+
+  private async answer(req: Request, action: string): Promise<Response> {
     // Once per start of this object, so what was settled before this rule existed goes too.
     if (!this.swept) await this.tidy();
-    const action = new URL(req.url).pathname.replace(/^\//, "");
     const body: any = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     const st = this.state.storage;
     if (action === "pause") {
@@ -201,34 +236,88 @@ export class Health {
     }
     if (action === "blocked") return json(200, (await st.get<string[]>("blocked_wallets")) ?? []);
     if (action === "wallet") {
-      // -> one wallet's standing: blocked, what it owes, strikes, permanent.
+      // -> one wallet's standing.
       const wallet = (new URL(req.url).searchParams.get("wallet") ?? "").toLowerCase();
       const blocked = ((await st.get<string[]>("blocked_wallets")) ?? []).includes(wallet);
       const r = readRecord(((await st.get<Record<string, unknown>>("wallet_records")) ?? {})[wallet]);
-      const now = this.now();
-      // A wallet blocked before records existed has no amount on file, and a damaged record can't be trusted for one: only
-      // the operator can unblock it.
-      const unknown = !r || r.damaged !== undefined;
-      return json(200, { wallet, blocked, owed_micro: unknown ? null : r.owed_micro, strikes: r ? r.strikes.filter((t) => now - t < STRIKE_WINDOW_MS).length : 0, permanent: !!r?.permanent || (blocked && unknown) });
+      return json(200, this.standing(wallet, blocked, r, this.now()));
     }
-    if (action === "unblock" || action === "settled-up") {
-      // unblock: the operator looked (settled, refunded or written off), and may clear strikes too. settled-up: the
-      // wallet paid what it owed through POST /settle-up; its strikes stay, and a permanent ban is never lifted here.
+    if (action === "settle-begin") {
+      // A settle-up that carries a payment marks the wallet's record first, in the same step that reads what it owes, so a
+      // second one for the same wallet waits and one debt isn't paid twice. -> the standing, and `go` with the mark's own
+      // time when this settle-up may take its payment.
+      const wallet = typeof body?.wallet === "string" ? body.wallet.toLowerCase() : "";
+      const recs = (await st.get<Record<string, WalletRecord>>("wallet_records")) ?? {};
+      const r = readRecord(recs[wallet]), now = this.now();
+      const s = this.standing(wallet, ((await st.get<string[]>("blocked_wallets")) ?? []).includes(wallet), r, now);
+      if (!r || !s.blocked || s.permanent || !s.owed_micro) return json(200, { ...s, go: false });
+      if (markFresh(r, now)) return json(200, { ...s, go: false, busy: true, retry_after_s: Math.ceil((r.settling! + SETTLE_MARK_MS - now) / 1000) });
+      r.settling = now;
+      recs[wallet] = r;
+      await st.put("wallet_records", recs);
+      return json(200, { ...s, settling: true, go: true, mark: now });
+    }
+    if (action === "settle-end") {
+      // The payment didn't go through: this settle-up's own mark comes off, and never another's.
+      const wallet = typeof body?.wallet === "string" ? body.wallet.toLowerCase() : "";
+      const recs = (await st.get<Record<string, WalletRecord>>("wallet_records")) ?? {};
+      const r = readRecord(recs[wallet]);
+      const mine = !!r && r.damaged === undefined && r.settling !== undefined && r.settling === body?.mark;
+      if (mine) {
+        delete r!.settling;
+        recs[wallet] = r!;
+        await st.put("wallet_records", recs);
+      }
+      return json(200, { ok: true, cleared: mine });
+    }
+    if (action === "settled-up") {
+      // The wallet paid through POST /settle-up: what was paid, and by which payment. The payment is written down whatever
+      // has happened to the wallet meanwhile, it comes off the debt, the same payment a second time changes nothing, and
+      // the wallet is let back in only when nothing is owed. Its strikes stay, and a permanent ban is never lifted here.
+      const wallet = typeof body?.wallet === "string" ? body.wallet.toLowerCase() : "";
+      const paid = body?.paid_micro, tx = typeof body?.tx === "string" ? body.tx : "";
+      if (!/^0x[0-9a-f]{40}$/.test(wallet) || !Number.isSafeInteger(paid) || paid <= 0 || paid > MAX_SETTLE_MICRO || !SETTLE_TX_RE.test(tx))
+        return json(400, { error: "settled-up takes { wallet, paid_micro, tx }: the wallet, what it paid in whole micro-USDC, and the payment's transaction." });
+      const now = this.now();
+      const recs = (await st.get<Record<string, WalletRecord>>("wallet_records")) ?? {};
+      const r = readRecord(recs[wallet]);
+      if (!r || r.damaged !== undefined) {
+        // No amount on file, or a record that can't be trusted for one: the payment is kept in a list of its own, for the
+        // operator. The route refuses such a wallet before any payment, so only a change in between gets here.
+        const list = (await st.get<UnplacedPayment[]>("settle_up_unplaced")) ?? [];
+        const repeat = list.some((p) => p?.wallet === wallet && p?.tx === tx);
+        if (!repeat) await st.put("settle_up_unplaced", [...list, { at: now, wallet, micro: paid, tx }].slice(-MAX_UNPLACED));
+        return json(200, { paid_micro: paid, owed_micro: null, unblocked: false, permanent: true, strikes: r ? r.strikes.length : 0, repeat, unplaced: true });
+      }
+      const repeat = r.history.some((h) => h.what === "settled up" && h.detail === tx);
+      if (!repeat) {
+        r.history = [...r.history, { at: now, what: "settled up", micro: paid, detail: tx }].slice(-20);
+        r.owed_micro = Math.max(0, r.owed_micro - paid);
+      }
+      if (r.settling !== undefined && r.settling === body?.mark) delete r.settling;
+      const blocked = (await st.get<string[]>("blocked_wallets")) ?? [];
+      const clear = r.owed_micro === 0 && !r.permanent;
+      if (clear && blocked.includes(wallet)) await st.put("blocked_wallets", blocked.filter((w) => w !== wallet));
+      recs[wallet] = r;
+      await st.put("wallet_records", recs);
+      await this.tidy();
+      return json(200, { paid_micro: paid, owed_micro: r.owed_micro, unblocked: clear, permanent: r.permanent, strikes: r.strikes.length, repeat, unplaced: false });
+    }
+    if (action === "unblock") {
+      // The operator looked (settled, refunded or written off), and may clear strikes too.
       const wallet = typeof body?.wallet === "string" ? body.wallet.toLowerCase() : "";
       const recs = (await st.get<Record<string, WalletRecord>>("wallet_records")) ?? {};
       const r = readRecord(recs[wallet]), damaged = r?.damaged;
-      if (action === "settled-up" && (!r || r.permanent || damaged !== undefined)) return json(409, { error: "This wallet can't settle up: it's banned for good, or has no amount on file." });
       const blocked = (await st.get<string[]>("blocked_wallets")) ?? [];
       const left = blocked.filter((w) => w !== wallet);
       await st.put("blocked_wallets", left);
       if (r) {
-        r.history = [...r.history, { at: this.now(), what: action === "unblock" ? "unblocked by the operator" : "settled up", micro: r.owed_micro, detail: "" }].slice(-20);
+        r.history = [...r.history, { at: this.now(), what: "unblocked by the operator", micro: r.owed_micro, detail: "" }].slice(-20);
         r.owed_micro = 0;
-        if (action === "unblock") {
-          r.permanent = false;
-          if (body?.reset_strikes === true) r.strikes = [];
-          delete r.damaged; // the operator has it now: it's in this answer
-        }
+        r.permanent = false;
+        if (body?.reset_strikes === true) r.strikes = [];
+        delete r.damaged; // the operator has it now: it's in this answer
+        delete r.settling;
         recs[wallet] = r;
         await st.put("wallet_records", recs);
         await this.tidy();
@@ -474,20 +563,45 @@ export async function adminOk(env: Env, header: string | undefined): Promise<boo
 }
 
 export const listBlocked = (env: Env): Promise<string[]> => healthCall(env, "blocked");
-export type WalletStanding = { wallet: string; blocked: boolean; owed_micro: number | null; strikes: number; permanent: boolean };
+export type WalletStanding = { wallet: string; blocked: boolean; owed_micro: number | null; strikes: number; permanent: boolean; settling?: boolean };
 export const walletStanding = (env: Env, wallet: string): Promise<WalletStanding> => healthCall(env, `wallet?wallet=${encodeURIComponent(wallet)}`);
-/** After a settle-up payment settled: unblock (strikes stay). Throws when the wallet can't settle up. */
-export async function settledUp(env: Env, wallet: string) {
-  const r = await healthCall(env, "settled-up", { wallet });
-  blockedCache = null;
-  return r;
+/** What the store answers when a settle-up that carries a payment asks to begin: the standing, and whether it may pay. */
+export type SettleBegin = WalletStanding & { go: boolean; busy?: boolean; retry_after_s?: number; mark?: number };
+export const settleBegin = (env: Env, wallet: string): Promise<SettleBegin> => healthCall(env, "settle-begin", { wallet });
+/** The payment didn't go through: this settle-up's mark comes off. Never throws: a mark that stays runs out by itself. */
+export const settleEnd = (env: Env, wallet: string, mark: number | undefined): Promise<unknown> =>
+  mark === undefined ? Promise.resolve(null) : healthCall(env, "settle-end", { wallet, mark }).catch(() => null);
+export type SettledUp = { paid_micro: number; owed_micro: number | null; unblocked: boolean; permanent: boolean; strikes: number; repeat: boolean; unplaced: boolean };
+/** How long to wait before asking the store again, right after a payment and then in the background. */
+let settleWaits = { now: [250, 750, 2000], later: [3000, 7000, 15000] };
+/** After a settle-up's payment went through: tell the store what was paid and by which payment. When the store doesn't
+ * answer it is asked again, after each of `waits`; the store knows the payment, so asking twice changes nothing. Never
+ * throws: null when the store never answered. */
+export async function settledUp(env: Env, wallet: string, paid_micro: number, tx: string, mark?: number, waits: number[] = settleWaits.now): Promise<SettledUp | null> {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await healthCall(env, "settled-up", { wallet, paid_micro, tx, ...(mark === undefined ? {} : { mark }) });
+      blockedCache = null;
+      return r;
+    } catch {
+      if (i >= waits.length) return null;
+      await new Promise((done) => setTimeout(done, waits[i]));
+    }
+  }
 }
+/** The same in the background, for a payment the store didn't take right away. */
+export const settledUpLater = (env: Env, wallet: string, paid_micro: number, tx: string, mark?: number) => settledUp(env, wallet, paid_micro, tx, mark, settleWaits.later);
 
 /** Let a blocked wallet pay again (admin). Clears this isolate's cache; others refresh within 30 s. */
 export async function unblockWallet(env: Env, wallet: string, resetStrikes = false): Promise<{ unblocked: boolean; blocked: string[]; strikes: number; damaged?: unknown }> {
   const r = await healthCall(env, "unblock", { wallet, reset_strikes: resetStrikes });
   blockedCache = null;
   return r;
+}
+
+/** Tests only: shorter waits between two tries. */
+export function _setSettleWaits(now: number[], later: number[]) {
+  settleWaits = { now, later };
 }
 
 /** Tests only. */
