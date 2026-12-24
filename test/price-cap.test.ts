@@ -16,10 +16,13 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FABLE = "claude-fable-5-2", GROK = "x-ai/grok-4.7", KIMI = "moonshotai/kimi-k3.1-pro", CARBON = "google/gemini-4-carbon";
 const ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol";
 type Cap = { prompt: number; completion: number } | null;
-/** Runs fn with some caps set (null: none), then puts the table back. */
+/** Runs fn with some caps set (null: none), then puts the tables back. The caps that change on a day are taken out for these
+ * models meanwhile: from that day on they win over the ones set here (the Flash models' do from Jan 1, 2027). */
 async function withCaps(set: Record<string, Cap>, fn: () => unknown) {
   const saved = Object.fromEntries(Object.keys(set).map((m) => [m, m in OPENROUTER_MAX_PRICE ? OPENROUTER_MAX_PRICE[m] : undefined]));
+  const dated = Object.keys(set).filter((m) => m in OPENROUTER_MAX_PRICE_FROM).map((m) => [m, OPENROUTER_MAX_PRICE_FROM[m]] as const);
   Object.assign(OPENROUTER_MAX_PRICE, set);
+  for (const [m] of dated) delete OPENROUTER_MAX_PRICE_FROM[m];
   try {
     await fn();
   } finally {
@@ -27,6 +30,7 @@ async function withCaps(set: Record<string, Cap>, fn: () => unknown) {
       if (v === undefined) delete OPENROUTER_MAX_PRICE[m];
       else OPENROUTER_MAX_PRICE[m] = v as Cap;
     }
+    for (const [m, rows] of dated) OPENROUTER_MAX_PRICE_FROM[m] = rows;
   }
 }
 /** Every "<company>/<model>" id the service's code and settings name. Two strings in the code have that shape but are
