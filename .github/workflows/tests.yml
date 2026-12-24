@@ -47,5 +47,7 @@ jobs:
           if grep -E 'route tests skipped|tests skipped \(dependencies not installed' /tmp/test.txt; then
             echo "::error::a test file skipped its route tests in CI"; exit 1
           fi
+      - name: Tests on Cloudflare's local runtime
+        run: npm run test:runtime
       - name: Type check
         run: npm run typecheck
