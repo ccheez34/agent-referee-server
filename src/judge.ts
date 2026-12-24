@@ -295,7 +295,8 @@ export const cryptoRandom = () => crypto.getRandomValues(new Uint32Array(1))[0] 
 export class PanelShortError extends Error {}
 
 /** The shape of a model id: letters, digits, dots, dashes and underscores, with at most one company part before a slash,
- * 100 characters at most. */
+ * 100 characters at most. A request can't reach that length: its panel's own check (panelShapeError) turns down a name of
+ * more than 80 characters first, without repeating it. */
 export const MODEL_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}(?:\/[A-Za-z0-9][A-Za-z0-9._:-]{0,58})?$/;
 /** The most names a refusal lists. */
 const MAX_NAMED = 10;
