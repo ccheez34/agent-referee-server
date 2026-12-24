@@ -10,7 +10,7 @@
 // "Characters" everywhere means UTF-16 code units, the way JavaScript's .length counts.
 
 import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validateCriteria, TITLE_BREAK_RE, TITLE_ONE_LINE } from "./logic.ts";
-import { allowedModels, choosePanel, companyOf, priceCapChecked, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
+import { namesForRefusal, allowedModels, choosePanel, companyOf, priceCapChecked, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import { CLAUDE_REVIEWER_SETTINGS, EFFORT_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, reviewModels, type ReviewCommitment, type ReviewEffort, type ReviewVote, type ReviewerHow } from "./review.ts";
@@ -357,7 +357,7 @@ export function pickMultiPanel(env: MultiEnv, panel: PanelRequest | undefined, r
   const notEligible = (ms: string[]) => [...new Set(ms.filter((m) => !eligible.includes(m)))];
   const threeCompanies = (ms: string[]) => ms.length === MULTI_SIZE && new Set(ms.map(companyOf)).size === MULTI_SIZE;
   const notEligibleMsg = (bad: string[]) =>
-    `Not eligible for ${tiers}: ${bad.join(", ")}. These tiers use only ${eligible.join(", ")}: light models and models the operator has taken off these tiers are refused, opt-in models only work once the operator has made them eligible, and new models aren't taken on these tiers until their live cost test. ${who === "review" ? "GET /reviewers" : "GET /judge"} lists them.`;
+    `Not eligible for ${tiers}: ${namesForRefusal(bad)}. These tiers use only ${eligible.join(", ")}: light models and models the operator has taken off these tiers are refused, opt-in models only work once the operator has made them eligible, and new models aren't taken on these tiers until their live cost test. ${who === "review" ? "GET /reviewers" : "GET /judge"} lists them.`;
   const companyMsg = `A multi-part ${who === "review" ? "review" : "judge panel"} needs three models from three different AI companies (for example ${who === "review" ? "one Anthropic, one OpenAI, one Google" : "one OpenAI, one Google, one Mistral"}).`;
   if (panel === undefined || panel === "rotate") return choosePanel("rotate", MULTI_SIZE, drawable, rand);
   if (Array.isArray(panel) && (panel as unknown[]).every((x) => typeof x === "string")) {
