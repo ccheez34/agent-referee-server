@@ -1760,6 +1760,13 @@ async function teamJudgeGuard(c: any, next: any) {
   if (secret) return secret;
   const drawn = await judgePanelFor(c.env, tier, v.value.panel);
   if (!drawn.ok) return err(drawn.status, `${drawn.error} Nothing was used.`);
+  // The consent step, before the allowance and any judge's call (consent.ts): the rules and every position go to the
+  // judges. The notice names the drawn panel and every model the request named, so a set drawn at the next call is
+  // covered too.
+  const drawnModels: string[] = (drawn.judge.panel ?? [{ model: drawn.judge.model }]).map((p: { model: string }) => p.model);
+  const consent = consentCheck(c, body, [...new Set([...drawnModels, ...namedModels(v.value.panel)])], "Nothing was used.");
+  if (consent) return consent;
+  c.set("consent", consentTag(c, body));
   // Both seats' price, as two paying agents would pay to join.
   const cost_micro = 2 * priceMicro(prices(c.env)[tier]);
   c.set("review", { tier, cost_micro });
@@ -1840,6 +1847,7 @@ async function handleTeamJudge(c: any) {
     created_at: new Date().toISOString(),
     network: c.env.NETWORK ?? "",
     funding: "team",
+    ...(consentRecorded(c) ? { consent_version: consentRecorded(c) } : {}), // set by teamJudgeGuard while the consent step is on
     ...(input.title ? { title: input.title } : {}),
     seats: input.seats,
     rules_sha256: await sha256Hex(input.rules),
@@ -2334,6 +2342,11 @@ async function handlePrejudge(c: any) {
   }
   const writer = w.writer;
   if (missingReviewKey(c.env, [writer])) return err(503, "The pre-judge is temporarily unavailable. Your pre-judge wasn't used.");
+  // The consent step, before the allowance and the writer's call (consent.ts): the question goes to the writer's
+  // company. With no writer named, one is drawn again at the next call, so the notice names every writer's.
+  const consent = consentCheck(c, body, v.value.writer !== undefined ? [writer] : cfg.writers, "Your pre-judge wasn't used.");
+  if (consent) return consent;
+  c.set("consent", consentTag(c, body));
   const region = regionCheck(c, [writer], "Your pre-judge wasn't used.", true);
   if (region) return region;
   const secret = await screenIntake(c, { question: v.value.question }, "Your pre-judge wasn't used.", body?.allow_secrets === true);
@@ -2460,7 +2473,7 @@ async function handlePrejudge(c: any) {
   const draft: PrejudgeDraft = { task: vote.task, ...(vote.criteria ? { criteria: vote.criteria } : {}), changes: vote.changes, please_confirm: vote.please_confirm };
   stat(c, "prejudge_ok");
   console.log(`prejudge ok in ${Date.now() - started}ms: ${writer}`);
-  const payload = await prejudgePayload({ id: randomToken(12), writer, ...(vote.model_reported ? { writerReported: String(vote.model_reported) } : {}), question: v.value.question, draft, network: c.env.NETWORK, allowanceRef: token });
+  const payload = await prejudgePayload({ id: randomToken(12), writer, ...(vote.model_reported ? { writerReported: String(vote.model_reported) } : {}), question: v.value.question, draft, network: c.env.NETWORK, allowanceRef: token, consentVersion: consentRecorded(c) });
   const receipt = await signReceipt(payload, c.env.SIGNING_KEY, c.env.PUBLIC_KEY);
   return c.json({
     prejudge_id: payload.prejudge_id,

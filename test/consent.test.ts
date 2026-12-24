@@ -398,3 +398,114 @@ t("an invited guest's version is recorded beside the host's", async () => {
   assert.equal(m.joined.a.consent_version, V);
   assert.equal(m.joined.b.consent_version, V);
 });
+
+// ---------- the pre-judge and the team's judging route ask too ----------
+const question = "Write a function that adds two whole numbers and returns their sum, with one test that shows it works.";
+const PJ = { ...ON, PREJUDGE_ENABLED: "true" };
+const judged = {
+  seats: ["alpha", "beta"],
+  rules: "The position whose code adds two integers and returns the sum wins. If both or neither do, mistrial.",
+  submissions: { alpha: "function add(a, b) { return a + b; }", beta: "function add(a, b) { return a - b; }" },
+};
+
+t("the pre-judge asks too: 428 with the notice, before its allowance, a slot or its writer is touched", async () => {
+  const e = env(PJ);
+  // One more than the three a day: had a notice counted as a use, the fourth would be a 429.
+  for (let i = 0; i < 4; i++) {
+    const r = await call(e, "/prejudge", { question });
+    isNotice(r, `the pre-judge, call ${i + 1}`);
+    assert.match(r.body.message, /Your pre-judge wasn't used\.$/);
+    assert.deepEqual(r.body.notice.models, ["claude-haiku-5-5"]);
+  }
+  assert.equal(e.GATES.objs.size, 0, "no writer slot was asked for");
+  const old = await call(e, "/prejudge", { question, consent: "2026-01-01.1" });
+  isNotice(old, "an old version");
+  assert.match(old.body.message, /notice has changed/);
+  const viaBody = await call(e, "/prejudge", { question, consent: V });
+  assert.equal(viaBody.status, 200, JSON.stringify(viaBody.body));
+  assert.equal(viaBody.body.free.used_today, 1, "the five notices used none of the day's pre-judges");
+  assert.equal(viaBody.body.receipt.payload.type, "prejudge");
+  assert.equal(viaBody.body.receipt.payload.consent_version, V);
+  assert.ok(await verified(viaBody.body.receipt), "the signature covers consent_version");
+  const viaHeader = await call(e, "/prejudge", { question }, { "x-consent": V });
+  assert.equal(viaHeader.status, 200, JSON.stringify(viaHeader.body));
+  assert.equal(viaHeader.body.free.used_today, 2);
+  assert.equal(viaHeader.body.receipt.payload.consent_version, V);
+});
+
+t("the pre-judge's notice names every writer's company when none is named, and only the named writer's otherwise", async () => {
+  const writers = ["claude-haiku-5-5", "google/gemini-3.7-flash"];
+  const e = env({ ...PJ, PREJUDGE_WRITERS: writers.join(",") });
+  const drawn = await call(e, "/prejudge", { question });
+  isNotice(drawn, "no writer named");
+  assert.deepEqual(drawn.body.notice.models, writers);
+  assert.deepEqual(drawn.body.notice.read_by, notice(writers).read_by);
+  assert.equal(drawn.body.notice.read_by.length, 2, "two companies");
+  for (const w of writers) {
+    const named = await call(e, "/prejudge", { question, writer: w });
+    isNotice(named, `writer ${w}`);
+    assert.deepEqual(named.body.notice.models, [w]);
+    assert.deepEqual(named.body.notice.read_by, notice([w]).read_by);
+    assert.equal(named.body.notice.read_by.length, 1, "one company");
+  }
+});
+
+t("a pre-judge that is switched off, or a question it refuses, is answered as before: the notice comes only when a writer would be called", async () => {
+  assert.equal((await call(env(ON), "/prejudge", { question })).status, 503, "the pre-judge is off");
+  const e = env(PJ);
+  assert.equal((await call(e, "/prejudge", { question: "short" })).status, 400);
+  assert.equal((await call(e, "/prejudge", { question, writer: "made-up-model" })).status, 400);
+});
+
+t("the team's judging route asks too, on each tier: 428 before the allowance or a judge is touched", async () => {
+  const e = env(ON);
+  const before = (await call(e, "/team/allowance", undefined, team)).body.team;
+  for (const tier of ["judge", "judge-2", "judge-3"]) {
+    const r = await call(e, `/team/${tier}`, judged, team);
+    isNotice(r, tier);
+    assert.match(r.body.message, /Nothing was used\.$/);
+  }
+  assert.deepEqual((await call(e, "/team/allowance", undefined, team)).body.team, before, "the allowance is untouched");
+  assert.equal(e.GATES.objs.size, 0, "no judge slot was asked for");
+  const old = await call(e, "/team/judge-3", { ...judged, consent: "2026-01-01.1" }, team);
+  isNotice(old, "an old version");
+  assert.match(old.body.message, /notice has changed/);
+  const viaBody = await call(e, "/team/judge-3", { ...judged, consent: V }, team);
+  assert.equal(viaBody.status, 200, JSON.stringify(viaBody.body));
+  assert.equal(viaBody.body.receipt.payload.type, "team-judgement");
+  assert.equal(viaBody.body.receipt.payload.consent_version, V);
+  assert.ok(await verified(viaBody.body.receipt), "the signature covers consent_version");
+  const viaHeader = await call(e, "/team/judge", judged, { ...team, "x-consent": V });
+  assert.equal(viaHeader.status, 200, JSON.stringify(viaHeader.body));
+  assert.equal(viaHeader.body.receipt.payload.consent_version, V);
+  assert.notDeepEqual((await call(e, "/team/allowance", undefined, team)).body.team, before, "the two judged calls came from the allowance");
+});
+
+t("the team judge's notice names the panel asked for, and with agreed sets every model of every set", async () => {
+  const e = env(ON);
+  // Two sets of three companies' models from the judges' own pool, differing in at least one model.
+  const byCompany = new Map<string, string[]>();
+  for (const m of judgeAllowed(e)) byCompany.set(companyOf(m), [...(byCompany.get(companyOf(m)) ?? []), m]);
+  const three = [...byCompany.values()].filter((ms) => listedCompanies().includes(companyOf(ms[0]))).slice(0, 3);
+  assert.equal(three.length, 3, "the pool has three companies");
+  const setA = three.map((ms) => ms[0]);
+  const setB = three.map((ms) => ms.at(-1)!);
+  assert.notDeepEqual(setA, setB, "a company with two models gives a second set");
+  const exact = await call(e, "/team/judge-3", { ...judged, panel: setA }, team);
+  isNotice(exact, "an exact panel");
+  assert.deepEqual([...exact.body.notice.models].sort(), [...setA].sort());
+  const sets = await call(e, "/team/judge-3", { ...judged, panel: [setA, setB] }, team);
+  isNotice(sets, "two agreed sets");
+  assert.deepEqual([...sets.body.notice.models].sort(), [...new Set([...setA, ...setB])].sort(), "whichever set is drawn next, its companies were named");
+});
+
+t("with the step off, the pre-judge and the team's judging route are unchanged, and a tag that is sent anyway isn't signed", async () => {
+  const e = env({ PREJUDGE_ENABLED: "true", TEAM_MEMBER_DAILY_USD: "5", TEAM_DAILY_USD: "5" });
+  const pj = await call(e, "/prejudge", { question, consent: V });
+  assert.equal(pj.status, 200, JSON.stringify(pj.body));
+  assert.ok(!("consent_version" in pj.body.receipt.payload));
+  const tj = await call(e, "/team/judge-3", { ...judged, consent: V }, team);
+  assert.equal(tj.status, 200, JSON.stringify(tj.body));
+  assert.ok(!("consent_version" in tj.body.receipt.payload));
+  assert.ok(await verified(tj.body.receipt));
+});
