@@ -14,13 +14,17 @@
       { "name": "LEDGER", "class_name": "Ledger" },
       // Admission gates (one per AI provider pool) and the health/pause object. See src/gate.ts and src/health.ts.
       { "name": "GATES", "class_name": "Gate" },
-      { "name": "HEALTH", "class_name": "Health" }
+      { "name": "HEALTH", "class_name": "Health" },
+      // Reviews that answer later, one object each. See src/jobs.ts.
+      { "name": "JOBS", "class_name": "ReviewJob" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["MatchRoom"] },
     { "tag": "v2", "new_sqlite_classes": ["Ledger"] },
-    { "tag": "v3", "new_sqlite_classes": ["Gate", "Health"] }
+    { "tag": "v3", "new_sqlite_classes": ["Gate", "Health"] },
+    // Once a deploy has brought this class, the service can't be rolled back to a version from before it.
+    { "tag": "v4", "new_sqlite_classes": ["ReviewJob"] }
   ],
 
   "vars": {
@@ -126,7 +130,8 @@
           { "name": "MATCHES", "class_name": "MatchRoom" },
           { "name": "LEDGER", "class_name": "Ledger" },
           { "name": "GATES", "class_name": "Gate" },
-          { "name": "HEALTH", "class_name": "Health" }
+          { "name": "HEALTH", "class_name": "Health" },
+          { "name": "JOBS", "class_name": "ReviewJob" }
         ]
       },
       "vars": {

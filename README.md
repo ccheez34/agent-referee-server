@@ -30,11 +30,12 @@ What you still take on the operator's word is listed in the client README under 
 | `src/cutoffs.ts` | Notes on AI answers cut off at the token limit, so a model's limit can be raised |
 | `src/regions.ts` | Region rules: which countries each AI company's models may be used from, checked before payment |
 | `src/fakeai.ts` | Fake AI answers for free load tests on a staging copy (never active with real money) |
+| `src/jobs.ts` | Team reviews that answer later: one Durable Object per job, started with `Prefer: respond-async`, read at `GET /team/jobs/<job_id>` |
 | `src/receipt.ts` | Ed25519 signing over canonical JSON |
 | `src/payai.ts` | Auth tokens for the PayAI facilitator |
 | `src/landing.ts` | The human-readable home page and `/llms.txt` |
 | `web/try.html`, `src/try-page.ts` | The browser page at `/try` (free review, with a task drafted from the visitor's question while the pre-judge is on, demo tie-break, receipt check). `test/try-page.test.ts` runs the page's own script against the routes. Edit `web/try.html`, then run `node scripts/sync-try-page.mjs` to rebuild `src/try-page.ts` and the script hash its Content-Security-Policy allows |
-| `test/` | The test suite (`npm test`) |
+| `test/` | The test suite (`npm test`), and in `test/runtime/` the tests that need Cloudflare's local runtime (`npm run test:runtime`) |
 
 ## Run it locally
 
@@ -103,6 +104,7 @@ You'll need a [Cloudflare](https://dash.cloudflare.com/sign-up) account (the Wor
 - **Pause without the token:** `npx wrangler secret put PAID_PAUSED` (all paid routes) or `REVIEWS_PAUSED` (reviews only), value `true`; delete the secret to resume.
 - **Monitoring:** `GET /health` answers `"status":"ok"`, `"paused"`, `"degraded"` (with `reasons`) or `"down"`. A keyword monitor on `"status":"ok"` catches all of them.
 - **Staging:** `npx wrangler deploy --env staging` makes `agent-referee-staging` with its own storage, no payments and fake AI answers (`FAKE_AI_DELAY_MS`, `FAKE_AI_MIX`). Staging also reads `x-test-country` (e.g. `HK`, `UA-43`) to test the region rules. Give it its own secrets, including a new signing key pair.
+- **Team reviews that answer later (`src/jobs.ts`):** a call to a team route with the header `Prefer: respond-async` gets `202` with a `job_id` at once, and `GET /team/jobs/<job_id>` gives the answer when it's there. One rule for both: `202` means that it still runs, anything else is the answer that the call itself would have got. With an `Idempotency-Key` (new for each request) a start that is sent again finds the same job, so it never runs or costs twice. The work under review is never written to storage; the answer is kept for 7 days. If the service restarts half way, the job ends as failed and isn't run again. **Before you deploy:** the version that first brings this class (`ReviewJob`) can't be rolled back to one from before it, and a deploy can cut off a job that still runs after about 5 minutes.
 
 Your instance signs with **your** key, so its receipts are yours, not the official service's. Clients that pin the official key won't accept them, which is the point: a receipt names exactly who stands behind it. Please don't present a self-hosted copy as the official Agent Referee.
 
