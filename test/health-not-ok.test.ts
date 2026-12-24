@@ -164,6 +164,28 @@ routeTest("everyone sees the ten newest, with a legal alert as \"other\"; the op
   assert.equal((await ask(copy(s), T0, "/admin/stats")).code, 401);
 });
 
+routeTest("the home page's status line knows every answer that /health gives", async () => {
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+  const home = await (await app.fetch(new Request("https://x/", { headers: { accept: "text/html" } }), copy(store()), ctx)).text();
+  const script = home.slice(home.lastIndexOf("<script>") + "<script>".length, home.lastIndexOf("</script>")).trim();
+  /** Runs the page's own script on an answer, and gives what the visitor sees. */
+  const shown = async (answer: () => Promise<Response>) => {
+    const dot = { style: { background: "" } }, status = { textContent: "" };
+    await new Function("fetch", "document", `return ${script}`)(async (path: string) => (assert.equal(path, "/health"), answer()), { getElementById: (id: string) => (id === "dot" ? dot : status) });
+    return [status.textContent, dot.style.background];
+  };
+  const see = async (extra: Record<string, unknown>) => {
+    const { body } = await ask(copy(store(), extra), T0);
+    return shown(async () => Response.json(body));
+  };
+  const words: Record<string, string[]> = { down: ["Service is down", "var(--bad)"], degraded: ["Up, with problems", "var(--warn)"], paused: ["Paused for now", "var(--warn)"] };
+  for (const [what, bad, , status] of CASES) assert.deepEqual(await see(bad), words[status], what);
+  assert.deepEqual(await see({}), ["Service is up", "var(--ok)"]);
+  assert.deepEqual(await see({ USDC_PAUSED: "true" }), ["Service is up; paid use is paused for now", "var(--ok)"]);
+  assert.deepEqual(await shown(async () => Response.json({ status: "new" })), ["Status unknown", "var(--muted)"]);
+  assert.equal((await shown(async () => new Response("<html>", { status: 502 })))[0], "Status unavailable");
+});
+
 // ---------- the store itself is out ----------
 
 routeTest("the health store doesn't answer: the note waits in the service, and the next /health writes it with its own time", async () => {
