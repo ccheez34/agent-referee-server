@@ -170,8 +170,9 @@ r.result.winner; r.check.ok; // the winner, and true if the receipt checks out</
 <script>
   fetch("/health").then(function (r) { return r.json(); }).then(function (h) {
     var s = h.status, dot = document.getElementById("dot"), el = document.getElementById("status");
-    var label = { operational: "All systems operational", degraded: "Partly degraded: some tiers unavailable", down: "Down" }[s] || "Unknown";
-    var color = { operational: "var(--ok)", degraded: "var(--warn)", down: "var(--bad)" }[s] || "var(--muted)";
+    var label = { ok: "Service is up", paused: "Paused for now", degraded: "Up, with problems", down: "Service is down" }[s] || "Status unknown";
+    var color = { ok: "var(--ok)", paused: "var(--warn)", degraded: "var(--warn)", down: "var(--bad)" }[s] || "var(--muted)";
+    if (s === "ok" && h.checks && h.checks.payments === "paused") label += "; paid use is paused for now";
     el.textContent = label; dot.style.background = color;
   }).catch(function () { document.getElementById("status").textContent = "Status unavailable"; });
 </script>
