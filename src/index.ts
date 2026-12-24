@@ -22,6 +22,7 @@ import { Health, type SettleBegin, type WalletStanding, adminOk, evaluateHealth,
 import { acquireSlots, gateStats, gatesOn, poolsOfProvider, quickBusy, resetPools, type SlotLease } from "./gateclient.ts";
 import { classifyPaidResponse, plausiblePayment, priceMicro, reviewBudget, reviewLimitRefusal } from "./paywatch.ts";
 import { fakeAiConfig } from "./fakeai.ts";
+import { adminNotOk, notOkEntries, noteHealthAnswer, publicNotOk } from "./health.ts";
 import type { AccountProblem } from "./providers.ts";
 import { PREJUDGE_BUDGET_MS, PREJUDGE_CALL_TIMEOUT_MS, checkPrejudge, chooseWriter, prejudgeConfig, prejudgeHow, prejudgeInfo, prejudgePayload, validatePrejudge, type PrejudgeDraft } from "./prejudge.ts";
 import { ADVICE_NOTE, ADVICE_TIER, adviceHow, advicePayload } from "./advice.ts";
@@ -1059,6 +1060,7 @@ app.get("/health", async (c) => {
   const pools = gatesOn(env) ? [...new Set([...poolsOfProvider(env, "anthropic"), "openrouter"])] : [];
   const gates = pools.length ? await gateStats(env, pools) : {};
   let storeError = false;
+  const notOk = notOkEntries(env).catch(() => null); // what it was before: never a reason of its own
   const events = await healthEvents(env).catch(() => ((storeError = !!env.HEALTH), []));
   const unjudged = await listUnjudged(env).catch(() => []);
   const verdict = evaluateHealth({ gates, events, ledger: records, unjudgedOpen: unjudged.filter((u) => !u.refunded).length, regionProblems: regionRulesProblems(env as any), regionWarnings: regionRulesWarnings(env as any), storeError });
@@ -1091,8 +1093,14 @@ app.get("/health", async (c) => {
         Object.entries(gates).map(([p, g]: [string, any]) => [p, g?.error ? "unreachable" : g?.tripped ? "capped" : g?.full ? "full" : g?.throttled_until ? "throttled" : "ok"]),
       ),
     },
+    // When this page wasn't "ok" in the last 7 days, so that an outside monitor's alert can be matched to a cause. null:
+    // that can't be read right now. No entry ever holds "status":"ok", the words that monitors look for.
+    not_ok_last_7_days: await notOk.then((list) => list && publicNotOk(list)).catch(() => null),
     time: new Date().toISOString(),
   };
+  // Noted with what the page shows outside its reasons too, so that every status has at least one.
+  const besides = [...(signing ? [] : ["signing_key_missing"]), ...(settingsProblems.length ? ["settings_problem"] : []), ...(paused ? ["paid_paused"] : []), ...(reviewsPaused ? ["reviews_paused"] : [])];
+  void inBackground(c, noteHealthAnswer(env, { at: Date.now(), status, reasons: [...body.reasons, ...besides] }));
   healthCaches.set(env, { at: Date.now(), body, status: ok ? 200 : 503 });
   return c.json(body, ok ? 200 : 503);
 });
@@ -1262,14 +1270,16 @@ app.get("/admin/stats", async (c) => {
   const events = await healthEvents(c.env).catch(() => ((healthStoreError = true), []));
   const legal = [...legalDetail(events, regionRulesProblems(c.env as any)), ...(healthStoreError ? [{ code: "health_store_unreachable", from: "error" as const }] : [])];
   const regionDetail = regionRulesWarnings(c.env as any);
-  if (!c.env.LEDGER) return c.json({ error: "Stats need the ledger.", legal_now: legal, region_settings_detail: regionDetail }, 503);
+  // When /health wasn't "ok" in the last 7 days, in full. Shown when the stats fail too; null: the store can't be read.
+  const notOk = await notOkEntries(c.env).then(adminNotOk).catch(() => null);
+  if (!c.env.LEDGER) return c.json({ error: "Stats need the ledger.", legal_now: legal, region_settings_detail: regionDetail, health_not_ok_last_7_days: notOk }, 503);
   let s: any;
   try {
     s = await ledgerJson(c.env, undefined, "stats", {});
     if (!Array.isArray(s?.days) || !s.days.length) throw new Error("unexpected answer");
   } catch (e: any) {
     console.error(`admin stats: ${String(e?.message ?? e).slice(0, 200)}`);
-    return c.json({ error: "Stats can't be read right now; try again in a minute.", legal_now: legal, region_settings_detail: regionDetail }, 503);
+    return c.json({ error: "Stats can't be read right now; try again in a minute.", legal_now: legal, region_settings_detail: regionDetail, health_not_ok_last_7_days: notOk }, 503);
   }
   const usd = (micro: unknown) => (Number.isFinite(micro) ? Math.round((micro as number) / 10_000) / 100 : 0);
   const pub = freeReviewConfig(c.env);
@@ -1305,6 +1315,7 @@ app.get("/admin/stats", async (c) => {
     // F10: the legal list's detail, which /health shows the public only as "alert", and the region lists' warnings.
     legal_now: legal,
     region_settings_detail: regionDetail,
+    health_not_ok_last_7_days: notOk,
     free_budget_today: {
       public: { spent_usd: usd(s.free_spent_micro?.public), budget_usd: usd(pub.budgetMicro) },
       ext: { spent_usd: usd(s.free_spent_micro?.ext), budget_usd: usd(ext.budgetMicro), note: "free reviews from the hosted MCP server (ChatGPT)" },
