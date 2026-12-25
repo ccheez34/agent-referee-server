@@ -114,6 +114,18 @@ export function canonicalJson(v: unknown): string {
 // ---------- validation ----------
 
 export const LABEL_RE = /^[A-Za-z0-9_-]{1,32}$/;
+/** The most field names a refusal lists. */
+const MAX_FIELDS = 5;
+/** What a refusal says of a body's unknown fields. It repeats a name only when the name is shaped like a label; anything
+ * else is counted and never quoted, so text sent as a field's name doesn't come back in an error, however long it is. */
+export function fieldsForRefusal(bad: string[]): string {
+  const names = bad.filter((k) => LABEL_RE.test(k)), others = bad.length - names.length;
+  return [
+    ...names.slice(0, MAX_FIELDS),
+    ...(names.length > MAX_FIELDS ? [`${names.length - MAX_FIELDS} more`] : []),
+    ...(others ? [`${others} whose ${others === 1 ? "name isn't" : "names aren't"} shaped like a field's`] : []),
+  ].join(", ");
+}
 export const KEY_RE = /^[A-Za-z0-9._:-]{3,128}$/;
 export const WALLET_RE = /^0x[0-9a-fA-F]{40}$/;
 export const LIMITS = {
@@ -212,7 +224,9 @@ export function validateCreate(body: any): { ok: true; value: CreateInput } | { 
           error:
             tier === "draw"
               ? `In a draw only the paid "${MEDIATOR}" seat can be locked to a wallet (party seats are free to join).`
-              : `seat_wallets has unknown seat "${seat}".`,
+              : LABEL_RE.test(seat)
+                ? `seat_wallets has unknown seat "${seat}".`
+                : "seat_wallets has an unknown seat, and its name isn't shaped like one (letters, digits, _ or -, max 32 chars).",
         };
       if (typeof addr !== "string" || !WALLET_RE.test(addr)) return { ok: false, error: `seat_wallets.${seat} must be a 0x wallet address.` };
       locks[seat] = addr.toLowerCase();

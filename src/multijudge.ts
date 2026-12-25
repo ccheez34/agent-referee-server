@@ -10,7 +10,7 @@
 //
 // "Characters" means UTF-16 code units (JavaScript .length).
 
-import { canonicalJson, sha256Hex, MULTI_JUDGE_PIECES, type MultiJudgeTier, type Criterion } from "./logic.ts";
+import { canonicalJson, fieldsForRefusal, sha256Hex, MULTI_JUDGE_PIECES, type MultiJudgeTier, type Criterion } from "./logic.ts";
 import { JUDGE_TEMPERATURE, panelOrder, type JudgeCommitment, type JudgeHow, type PanelRequest } from "./judge.ts";
 import { boundaryToken, multiMaxTokens, pickMultiPanel, type MultiEnv } from "./multipart.ts";
 
@@ -66,7 +66,7 @@ export function validateMultiSubmit(body: any, tier: MultiJudgeTier): { ok: true
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: shape };
   if ("position" in body) return { ok: false, error: `${tier} takes your side as "pieces", not "position". ${shape}` };
   const extraTop = Object.keys(body).filter((k) => !["seat", "seat_token", "pieces", "allow_secrets"].includes(k)); // allow_secrets: screen.ts
-  if (extraTop.length) return { ok: false, error: `Unknown field${extraTop.length > 1 ? "s" : ""}: ${extraTop.slice(0, 5).join(", ")}. ${shape}` };
+  if (extraTop.length) return { ok: false, error: `Unknown field${extraTop.length > 1 ? "s" : ""}: ${fieldsForRefusal(extraTop)}. ${shape}` };
   const pieces = body?.pieces;
   if (!Array.isArray(pieces) || pieces.length !== n)
     return { ok: false, error: `pieces must be exactly ${n} items on ${tier}${Array.isArray(pieces) ? ` (got ${pieces.length})` : ""}. ${shape}` };
@@ -77,7 +77,7 @@ export function validateMultiSubmit(body: any, tier: MultiJudgeTier): { ok: true
     if (!p || typeof p !== "object" || Array.isArray(p)) return { ok: false, error: `${which} must be an object {text}. ${shape}` };
     const extra = Object.keys(p).filter((k) => k !== "text");
     if (extra.length)
-      return { ok: false, error: `${which} has ${extra.includes("name") ? "a name, which these tiers don't accept (a name could show the judges who wrote what)" : `unknown field${extra.length > 1 ? "s" : ""}: ${extra.slice(0, 5).join(", ")}`}. Each piece is {text}.` };
+      return { ok: false, error: `${which} has ${extra.includes("name") ? "a name, which these tiers don't accept (a name could show the judges who wrote what)" : `unknown field${extra.length > 1 ? "s" : ""}: ${fieldsForRefusal(extra)}`}. Each piece is {text}.` };
     if (typeof p.text !== "string" || !p.text.trim() || p.text.length > MULTI_JUDGE_LIMITS.maxPiece)
       return { ok: false, error: typeof p.text === "string" && p.text.length && p.text.length <= MULTI_JUDGE_LIMITS.maxPiece ? `${which}: text can't be only spaces or line breaks.` : `${which}: text must be 1 to ${MULTI_JUDGE_LIMITS.maxPiece} characters (it has ${typeof p.text === "string" ? p.text.length : "none"}).` };
     texts.push(p.text);
