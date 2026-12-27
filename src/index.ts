@@ -27,6 +27,7 @@ import type { AccountProblem } from "./providers.ts";
 import { PREJUDGE_BUDGET_MS, PREJUDGE_CALL_TIMEOUT_MS, checkPrejudge, chooseWriter, prejudgeConfig, prejudgeHow, prejudgeInfo, prejudgePayload, validatePrejudge, type PrejudgeDraft } from "./prejudge.ts";
 import { ADVICE_NOTE, ADVICE_TIER, adviceHow, advicePayload } from "./advice.ts";
 import { recordCutOff } from "./cutoffs.ts";
+import { JOB_ID_RE, JOB_KEY_RE, JobObject, jobNotFound, type JobRequest, type JobStart } from "./jobs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
   MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM_PRESET, MULTI_MESSAGE_FORMAT_PRESET, multiPresetPromptSha, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
@@ -43,6 +44,21 @@ import { NOTICE_VERSION, consentCheck, consentRecorded, consentRequired, consent
 export { MatchRoom, Ledger, Gate, Health };
 
 const app = new Hono<{ Bindings: Env }>();
+
+/** A review that answers later (jobs.ts): its object runs the call through this same app, as the member who started it. */
+export class ReviewJob extends JobObject {
+  constructor(state: any, env: Env) {
+    super(state, async (r: JobRequest) => {
+      const later: Promise<unknown>[] = [];
+      const headers = { ...r.headers, "content-type": "application/json", "x-team-token": env.TEAM_TOKEN ?? "", "x-team-member": r.member };
+      const req = new Request(r.url, { method: "POST", headers, body: r.body, ...(r.cf ? { cf: r.cf } : {}) } as RequestInit);
+      const res = await app.fetch(req, env, { waitUntil: (p: Promise<unknown>) => void later.push(p), passThroughOnException() {} } as any);
+      const answer = await res.text();
+      await Promise.allSettled(later); // counts and notes that would go on after the answer
+      return new Response(answer, { status: res.status });
+    });
+  }
+}
 
 // Browsers (a web app on any site) may call the public API: no cookies or credentials are used, so any origin is fine.
 // The payment header goes in and the settlement header comes out. Admin and internal routes get no CORS headers, so a
@@ -837,20 +853,23 @@ app.use("/review-3-pro", paidRoute);
 app.use("/review-5", paidRoute);
 app.use("/review-3x2", paidRoute);
 app.use("/review-3x3", paidRoute);
-// The owner's team allowance (see "team allowance" below): the same checks, no paywall.
-app.use("/team/review", teamAuth, reviewGuard, teamBudget);
-app.use("/team/review-3", teamAuth, reviewGuard, teamBudget);
-app.use("/team/review-3-pro", teamAuth, reviewGuard, teamBudget);
-app.use("/team/review-5", teamAuth, reviewGuard, teamBudget);
-app.use("/team/review-3x2", teamAuth, multiGuard, teamBudget);
-app.use("/team/review-3x3", teamAuth, multiGuard, teamBudget);
-app.use("/team/review-5x3", teamAuth, multiGuard, teamBudget);
-app.use("/team/review-5x3-max", teamAuth, multiGuard, teamBudget);
-app.use("/team/advice-3", teamAuth, adviceGuard, teamBudget);
+// The owner's team allowance (see "team allowance" below): the same checks, no paywall. A call that prefers a later answer
+// becomes a job before any check (teamJob), and the job sends it through here again as an ordinary call.
+app.use("/team/review", teamAuth, teamJob, reviewGuard, teamBudget);
+app.use("/team/review-3", teamAuth, teamJob, reviewGuard, teamBudget);
+app.use("/team/review-3-pro", teamAuth, teamJob, reviewGuard, teamBudget);
+app.use("/team/review-5", teamAuth, teamJob, reviewGuard, teamBudget);
+app.use("/team/review-3x2", teamAuth, teamJob, multiGuard, teamBudget);
+app.use("/team/review-3x3", teamAuth, teamJob, multiGuard, teamBudget);
+app.use("/team/review-5x3", teamAuth, teamJob, multiGuard, teamBudget);
+app.use("/team/review-5x3-max", teamAuth, teamJob, multiGuard, teamBudget);
+app.use("/team/advice-3", teamAuth, teamJob, adviceGuard, teamBudget);
 // The team's judging route (judge, judge-2, judge-3): one call, both sides from one caller, the allowance pays both seats.
-app.use("/team/judge", teamAuth, teamJudgeGuard, teamBudget);
-app.use("/team/judge-2", teamAuth, teamJudgeGuard, teamBudget);
-app.use("/team/judge-3", teamAuth, teamJudgeGuard, teamBudget);
+app.use("/team/judge", teamAuth, teamJob, teamJudgeGuard, teamBudget);
+app.use("/team/judge-2", teamAuth, teamJob, teamJudgeGuard, teamBudget);
+app.use("/team/judge-3", teamAuth, teamJob, teamJudgeGuard, teamBudget);
+/** The routes above, for GET /team/allowance: a client can see there which routes answer later. */
+const TEAM_JOB_ROUTES = ["review", "review-3", "review-3-pro", "review-5", "review-3x2", "review-3x3", "review-5x3", "review-5x3-max", "advice-3", "judge", "judge-2", "judge-3"].map((t) => `/team/${t}`);
 
 function room(env: Env, id: string) {
   return env.MATCHES.get(env.MATCHES.idFromName(id));
@@ -1924,7 +1943,7 @@ app.get("/team/allowance", teamAuth, async (c: any) => {
   } catch (e: any) {
     return err(503, "The team allowance can't be read right now; try again in a minute.");
   }
-  return c.json({ team: teamView(cfg, team.member, q.member_spent_micro, q.team_spent_micro, q.group_spent_micro), prices: { ...reviewPrices(c.env), ...multiPrices(c.env), "review-5x3": multi5Price(c.env, "review-5x3"), "review-5x3-max": multi5Price(c.env, "review-5x3-max") } });
+  return c.json({ team: teamView(cfg, team.member, q.member_spent_micro, q.team_spent_micro, q.group_spent_micro), prices: { ...reviewPrices(c.env), ...multiPrices(c.env), "review-5x3": multi5Price(c.env, "review-5x3"), "review-5x3-max": multi5Price(c.env, "review-5x3-max") }, ...(c.env.JOBS ? { answer_later: { routes: TEAM_JOB_ROUTES, start: "the header Prefer: respond-async, and Idempotency-Key with 8 to 64 letters, digits, _ and -, new for each request", poll: "GET /team/jobs/<job_id>: 202 while it runs, else the answer" } } : {}) });
 });
 
 // ---------- team allowance (the owner's own AI sessions; the operator pays, within daily budgets) ----------
@@ -2012,7 +2031,7 @@ const routePath = (c: any): string => String(c.req.path).replace(/^\/team(?=\/)/
 async function teamAuth(c: any, next: any) {
   if (!c.env.TEAM_TOKEN) return err(404, "Not found. GET / for how to use this service.");
   // Reviews are POST only and the allowance is GET only, so nothing is reserved for a request that can't be served.
-  const want = routePath(c) === "/team/allowance" || c.req.path === "/team/allowance" ? "GET" : "POST";
+  const want = routePath(c) === "/team/allowance" || c.req.path === "/team/allowance" || c.req.path.startsWith("/team/jobs/") ? "GET" : "POST";
   if (c.req.method !== want) return err(405, `Use ${want}.`);
   // The token may arrive as x-team-token, or as "Authorization: Bearer <token>" (the default shape of a cloud
   // environment's network secret). The answer says which arrived, never the value.
@@ -2029,6 +2048,59 @@ async function teamAuth(c: any, next: any) {
   c.set("team", { member } as TeamCaller);
   return next();
 }
+
+/** What a job's call takes along from the one that started it: the consent, and staging's test headers. */
+const JOB_HEADERS = ["x-consent", "cf-ipcountry", "x-test-country", "x-test-fake-delay", "x-test-fake-mix"];
+
+const wantsLater = (c: any) => String(c.req.header("prefer") ?? "").split(",").some((p) => p.split(";")[0].trim().toLowerCase() === "respond-async");
+
+/** "Prefer: respond-async" (RFC 7240) makes a team call a job (jobs.ts): the answer is 202 with the job's id, or the answer
+ * itself when it's there within a moment. With an Idempotency-Key the same call sent again finds the same job. Asked for in
+ * a header, and not in the body, because each route reads its body once, within its own size limit. */
+async function teamJob(c: any, next: any) {
+  const key = c.req.header("idempotency-key") as string | undefined;
+  // A caller that sends a key counts on it: where it can't be honored the call is refused, and nothing runs.
+  if (!wantsLater(c)) return key === undefined ? next() : err(400, "An Idempotency-Key works only together with Prefer: respond-async. Nothing was used.");
+  if (key !== undefined && !JOB_KEY_RE.test(key)) return err(400, "Idempotency-Key must be 8 to 64 characters: letters, digits, _ and -. Nothing was used.");
+  if (!c.env.JOBS) return key === undefined ? next() : err(503, "This service can't answer later, so it can't honor an Idempotency-Key. Nothing was used.");
+  const body: any = await readJsonCapped(c.req.raw, MULTI_LIMITS.maxBodyBytes);
+  if (body === TOO_BIG) return err(413, `The request body is over ${MULTI_LIMITS.maxBodyBytes / 1024} KB. Nothing was used.`);
+  if (!body || typeof body !== "object") return err(400, "Send the request as JSON. Nothing was used.");
+  const member = (c.get("team") as TeamCaller).member;
+  const headers = Object.fromEntries(JOB_HEADERS.map((h) => [h, c.req.header(h)]).filter(([, v]) => v !== undefined));
+  const cf = c.req.raw.cf ? { country: c.req.raw.cf.country, regionCode: c.req.raw.cf.regionCode } : undefined;
+  let start: JobStart;
+  try {
+    const request_sha256 = await sha256Hex(canonicalJson({ path: c.req.path, body, consent: headers["x-consent"] }));
+    start = { request: { member, url: c.req.url, body: JSON.stringify(body), headers, cf }, request_sha256 };
+  } catch {
+    return err(400, "The request is nested too deeply to be read. Nothing was used.");
+  }
+  try {
+    const id = key === undefined ? c.env.JOBS.newUniqueId() : c.env.JOBS.idFromName(JSON.stringify([member, key]));
+    return await c.env.JOBS.get(id).fetch("https://job/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(start) });
+  } catch (e: any) {
+    console.error(`job start failed: ${String(e?.name ?? "error").slice(0, 40)}`);
+    return err(503, key === undefined
+      ? "The job may or may not have started, and without an Idempotency-Key it can't be found again. GET /team/allowance shows whether it was counted."
+      : "The job may or may not have started. Send the same call again with the same Idempotency-Key: it finds the job, or starts it, and never makes a second one.");
+  }
+}
+
+app.get("/team/jobs/:id", teamAuth, async (c: any) => {
+  const id = c.req.param("id");
+  let stub: any;
+  try {
+    if (c.env.JOBS && JOB_ID_RE.test(id)) stub = c.env.JOBS.get(c.env.JOBS.idFromString(id));
+  } catch {} // Cloudflare didn't make this id for this class: no object wakes
+  if (!stub) return jobNotFound();
+  try {
+    return await stub.fetch(`https://job/read?member=${encodeURIComponent((c.get("team") as TeamCaller).member)}`);
+  } catch (e: any) {
+    console.error(`job read failed: ${String(e?.name ?? "error").slice(0, 40)}`);
+    return err(503, "The job can't be read right now. It isn't stopped by that: look again in a few seconds.");
+  }
+});
 
 /** After the review guard (input checked, panel drawn, slots taken) and before the review runs: reserve the price in
  * the member's and the team's budgets. A failed or refused review gives it back. The response carries what's left. */

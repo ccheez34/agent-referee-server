@@ -3,6 +3,7 @@ export interface Env {
   LEDGER?: DurableObjectNamespace; // agent records, and (in 16 shards) the daily per-caller counters
   GATES?: DurableObjectNamespace; // admission gates, one per AI provider pool (gate.ts)
   HEALTH?: DurableObjectNamespace; // pause switches, rare failure events, the unjudged-refund list (health.ts)
+  JOBS?: DurableObjectNamespace; // reviews that answer later, one object each (jobs.ts)
 
   // vars (wrangler.jsonc)
   PAY_TO: string; // your receiving wallet address (0x...) on the chosen network
