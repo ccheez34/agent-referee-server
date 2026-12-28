@@ -15,8 +15,9 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
+  REVIEW_LIMITS, longReviewRule, REVIEW_VERDICTS, reviewFormat, formatSha256, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars,
 } from "./review.ts";
+import { AGREEMENT_TEXT, marksInfo, reviewMarksOn } from "./marks.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
 import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
 import { acquireSlots, gateStats, gatesOn, poolsOfProvider, quickBusy, resetPools, type SlotLease } from "./gateclient.ts";
@@ -29,7 +30,7 @@ import { ADVICE_NOTE, ADVICE_TIER, adviceHow, advicePayload } from "./advice.ts"
 import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
-  MULTI_FORMAT_VERSION, MULTI_PRESET_FORMAT_VERSION, MULTI_SYSTEM_PRESET, MULTI_MESSAGE_FORMAT_PRESET, multiPresetPromptSha, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_MESSAGE_FORMAT, MULTI_PIECES, MULTI_RECEIPT_FORMAT, MULTI_SYSTEM,
+  multiFormat, MULTI_LIMITS, MULTI_MAX_ISSUES, MULTI_PIECES, MULTI_RECEIPT_FORMAT,
   MultiClosedError, TOO_BIG, boundaryToken, multiCommitment, multi5Commitment, multi5MaxEffort, multiTiming, isMulti5Tier, MULTI5_PIECES, MULTI5_DEFAULT_PRICES, type Multi5Tier, multiExcluded, multiMaxTokens, multiModels, MULTI_DEFAULT_PRICES, multiReviewPayload, multiReviewerHow, readJsonCapped, validateMultiReview, type MultiTier, MULTI_PRICE_BANDS, multiPriceBand, premiumSeats, MULTI_TIERS, type MultiPriceBand,
 } from "./multipart.ts";
 import { leaderboardInfo, usualEffort } from "./leaderboard.ts";
@@ -241,6 +242,7 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
   // x402.org is testnet-only. For real money set FACILITATOR_URL to a mainnet facilitator (see README).
   const facilitator = facilitatorConfig(env);
   const rp = reviewPrices(env);
+  const marked = reviewMarksOn(env) ? ", each marked must_fix or small (issue_marks)" : "";
   const reviewRoute = (price: string, description: string, discoverable = true, extraFields: Record<string, { type: string; required: boolean; description: string }> = {}) => ({
     price,
     network,
@@ -260,8 +262,8 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
         },
       },
       outputSchema: {
-        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess (review-3 can also be split), plus the tally" },
-        votes: { type: "array", description: "Each reviewer's verdict, issues found, reasoning and scores" },
+        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess (review-3 can also be split), plus the tally and how far the reviewers agreed" },
+        votes: { type: "array", description: `Each reviewer's verdict, issues found${marked}, reasoning and scores` },
         receipt: { type: "object", description: "Ed25519-signed receipt with hashes of the task and output" },
       },
       discoverable,
@@ -285,8 +287,8 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
         },
       },
       outputSchema: {
-        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess | split, plus the tally" },
-        votes: { type: "array", description: "Each reviewer's verdict, issues found (each starting [piece N] or [all]), reasoning and scores" },
+        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess | split, plus the tally and how far the reviewers agreed" },
+        votes: { type: "array", description: `Each reviewer's verdict, issues found (each starting [piece N] or [all])${marked}, reasoning and scores` },
         receipt: { type: "object", description: "Ed25519-signed receipt (receipt_format review-multi-v1) with hashes of the task and each piece" },
       },
       // Not listed in discovery catalogs until the tiers are open to everyone.
@@ -1399,6 +1401,7 @@ function runReviewers(c: any, commitment: any, input: any, lease: SlotLease, bud
         onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)),
         onAccountProblem: (who, problem) => void inBackground(c, recordAccountProblem(c.env, who, problem)),
         onCall: calls ? (call) => void calls.push(call) : undefined,
+        marks: !!commitment.counting_rule, // asked as committed, so the receipt's fingerprint is the prompt that ran
         ...(how ? { how } : {}),
       }),
     ),
@@ -1497,7 +1500,7 @@ async function handleReview(c: any, tier: ReviewTier) {
     review_id: payload.review_id,
     tier,
     result: payload.result,
-    votes,
+    votes: payload.votes,
     receipt,
     ...(calls ? { calls } : {}),
     note: "Save the receipt with the task and output: anyone holding all three can check the signature and that task_sha256 and output_sha256 match (sha256 of the exact UTF-8 text, no normalization). The service keeps no copy of the review; the receipt you hold is the only record. It is not a guarantee the output is correct.",
@@ -1656,7 +1659,7 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
         commitment.models.map((m: string, i: number) =>
           runOneReviewer(keys, m, i + 1, input, timing.callTimeoutMs, {
             budgetMs,
-            how: multiReviewerHow(m, input, token, c.env, tier),
+            how: multiReviewerHow(m, input, token, c.env, tier, !!commitment.counting_rule),
             observe: (o) => lease.observe(i, o),
             onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)),
             onAccountProblem: (who, problem) => void inBackground(c, recordAccountProblem(c.env, who, problem)),
@@ -2301,7 +2304,7 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
     review_id: payload.review_id,
     tier,
     result: payload.result,
-    votes,
+    votes: payload.votes,
     receipt,
     free: { used_today: q.used, per_day: q.limit, left_today: Math.max(0, q.limit - q.used) },
     note: "A free review (the receipt says funding: free). Save the receipt with the task and output: anyone holding all three can check the signature and that task_sha256 and output_sha256 match. The service keeps no copy of the review; the receipt you hold is the only record. It is not a guarantee the output is correct.",
@@ -2521,6 +2524,7 @@ app.get("/consent", (c) => c.json({ required: consentRequired(c.env), ...notice(
 
 app.get("/reviewers", async (c) => {
   const rp = reviewPrices(c.env);
+  const prompt = reviewFormat({ marks: reviewMarksOn(c.env) });
   return c.json({
     tiers: {
       review: { price: rp.review, effort: reviewEffortInfo(c.env), ...(await reviewCommitment("review", c.env)) },
@@ -2533,7 +2537,7 @@ app.get("/reviewers", async (c) => {
     },
     how: `POST /review or /review-3${review5Open(c.env) ? " or /review-5" : ""} (x402 paid, one agent) with {task, output, title?, criteria?, panel?, preset?, effort? (POST /review only: tiers.review.effort)}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
     free: freeReviewInfo(c.env),
-    presets: await presetsInfo(),
+    presets: await presetsInfo(c.env),
     // Only once it's switched on, so the page stays as it was until then (judge-no-claude.test.ts R5's snapshot).
     ...(prejudgeConfig(c.env).enabled && freeReviewConfig(c.env).budgetMicro ? { prejudge: prejudgeInfo(c.env, true) } : {}),
     verdicts: REVIEW_VERDICTS,
@@ -2555,14 +2559,16 @@ app.get("/reviewers", async (c) => {
     timeouts: "Each reviewer call is limited to 100 seconds (the slower thinking models: Claude Fable, GPT-6 Astra, Gemini 4 Carbon, Grok 4.7, Qwen 3.8 Max, Kimi K3.1 Pro and K3, Mistral Large 4 and DeepSeek V4 Pro get one call of 235 seconds). If an AI provider is busy or returns an error, the call waits a few seconds and is tried again (up to 4 tries; a call that hangs or gives an unusable answer gets 2), and all tries end within about 240 seconds (no new try starts with less than 15 seconds left), so every review finishes or fails inside the 300-second payment authorization. Reviews usually take seconds; set your HTTP client timeout to at least 300 seconds so you never cut off a review you've paid for.",
     failed_review_limit: "Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour. If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.",
     if_your_connection_drops: "If your connection drops after a review completed and you were charged, email hello@agentreferee.ai with the transaction hash and the review will be re-run free. (A review that never completes is never charged.)",
+    how_far_they_agreed: AGREEMENT_TEXT,
+    ...(reviewMarksOn(c.env) ? { problem_marks: marksInfo() } : {}),
     split: "split means no verdict got a majority (review-3, review-3-pro and review-5 only): the panel disagreed. If you need a single answer, treat it like cannot_assess and read each vote's issues. Re-running is a fresh sample, not a fix.",
     decoding: "Model weights and sampling are controlled by each AI provider and are not pinned. Everything the service controls (the prompt, the decision rule, the panel's models and structure) is pinned and recorded in the receipt.",
     limits_criteria: "Up to 8 criteria, names up to 60 characters, whole-number weights 1-100. Title up to 200 characters.",
     limits: REVIEW_LIMITS,
     long_inputs: { ...longReviewRule(c.env), rule: "When task + output is longer than max_chars_for_light_models, \"rotate\" leaves the light models out, and a request naming one is refused before payment.", slow_opt_in_models: "Opt-in models are never drawn at random on review and review-3 (review-5's \"rotate\" may draw one). On long inputs (about 11,000 characters, Oct 28), DeepSeek V4 Pro, Qwen 3.8 Max and Mistral Large 4 often ran out of answer room or passed the 100-second limit, so the review failed (uncharged). Name them for long inputs only if you accept that; Kimi K3 kept up." },
     fingerprint_formula: "sha256_hex(format_version + \"\\n\" + system_prompt + \"\\n\" + message_format)",
-    system_prompt: REVIEW_SYSTEM,
-    message_format: REVIEW_MESSAGE_FORMAT,
+    system_prompt: prompt.system_prompt,
+    message_format: prompt.message_format,
     privacy: "The task and output are sent to the AI companies running the reviewers (Anthropic; Google and OpenAI through OpenRouter for review-3). The receipt holds only their SHA-256 hashes, but reviewers' issues and reasoning may quote the output. Nothing is stored by the service.",
     multi_part: await multiPartInfo(c.env),
     // Part C of his B+C (his 07:30 Dec 2 pick "A"): each reviewer's row on a public board, linked, no scores copied,
@@ -2572,10 +2578,11 @@ app.get("/reviewers", async (c) => {
 });
 
 /** What GET /reviewers says about the review presets (presets.ts). */
-async function presetsInfo() {
+async function presetsInfo(env: Env) {
+  const prompt = reviewFormat({ preset: true, marks: reviewMarksOn(env) });
   return {
     how: 'Send "preset": "<name>" with your own task and output. The reviewers get the preset\'s focus (review points the service wrote, in their own block after the task), its criteria when you send none, and on review-3 its suggested panel when you name none; your own criteria and panel always win. Free reviews take the focus and criteria but keep the tier\'s default panel. The price is the tier\'s. The multi-part tiers (review-3x2, review-3x3) take a preset too: its focus and criteria, with the tier\'s own panel (their prompt is under multi_part.preset_prompt).',
-    receipt: 'The receipt\'s "preset" holds name, version, sha256 (of the canonical JSON of that preset\'s "definition" below, exactly as listed: keys sorted, no spaces), criteria_from ("preset" or "request") and panel_from ("preset", "request" or "tier default"). A review with a preset uses format_version ' + REVIEW_PRESET_FORMAT_VERSION + ": the system prompt and message format below, under preset_prompt.",
+    receipt: 'The receipt\'s "preset" holds name, version, sha256 (of the canonical JSON of that preset\'s "definition" below, exactly as listed: keys sorted, no spaces), criteria_from ("preset" or "request") and panel_from ("preset", "request" or "tier default"). A review with a preset uses format_version ' + prompt.format_version + ": the system prompt and message format below, under preset_prompt.",
     // Each definition is listed untouched, so hashing it gives its sha256; what the service derives from it sits beside it.
     list: await Promise.all(
       REVIEW_PRESETS.map(async (p) => ({
@@ -2586,10 +2593,10 @@ async function presetsInfo() {
       })),
     ),
     preset_prompt: {
-      format_version: REVIEW_PRESET_FORMAT_VERSION,
-      prompt_sha256: await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`),
-      system_prompt: REVIEW_SYSTEM_PRESET,
-      message_format: REVIEW_MESSAGE_FORMAT_PRESET,
+      format_version: prompt.format_version,
+      prompt_sha256: await formatSha256(prompt),
+      system_prompt: prompt.system_prompt,
+      message_format: prompt.message_format,
     },
   };
 }
@@ -2598,7 +2605,8 @@ async function presetsInfo() {
 async function multiPartInfo(env: Env) {
   const mp = multiPrices(env);
   const m = multiModels(env);
-  const prompt = { format_version: MULTI_FORMAT_VERSION, system_prompt: MULTI_SYSTEM, message_format: MULTI_MESSAGE_FORMAT };
+  const prompt = multiFormat({ marks: reviewMarksOn(env) });
+  const presetPrompt = multiFormat({ preset: true, marks: reviewMarksOn(env) });
   return {
     status: !multiOnForAll(env) ? "not open yet" : m.missing.length || m.poolCompanies < 3 ? "closed (fewer than three companies have an eligible model)" : "on",
     tiers: {
@@ -2622,8 +2630,8 @@ async function multiPartInfo(env: Env) {
     timeouts: "Each reviewer call is limited to 120 seconds (or the reviewer's remaining time less 5 seconds). A second try starts only with at least 60 seconds left. Each reviewer has 240 seconds in all, and the three run in parallel, inside the 300-second payment authorization.",
     issues: 'Each issue starts with "[piece N]" or "[all]" (a hint, not checked). The service keeps the first 10 (2 pieces) or 15 (3 pieces) issues of each vote; issues_dropped in each signed vote says how many it left out. An issue over 300 characters, or reasoning over 2,000, is cut by the service and ends with \u2026 (U+2026).',
     receipt: `receipt_format "${MULTI_RECEIPT_FORMAT}": every review-3 field (task_sha256 included) except output_sha256, replaced by pieces [{index, name, sha256, chars}] and pieces_sha256 = sha256 of the canonical JSON of pieces. Older clients refuse these receipts.`,
-    preset_prompt: { format_version: MULTI_PRESET_FORMAT_VERSION, prompt_sha256: await multiPresetPromptSha(), system_prompt: MULTI_SYSTEM_PRESET, message_format: MULTI_MESSAGE_FORMAT_PRESET },
-    prompt_sha256: await sha256Hex(`${prompt.format_version}\n${prompt.system_prompt}\n${prompt.message_format}`),
+    preset_prompt: { format_version: presetPrompt.format_version, prompt_sha256: await formatSha256(presetPrompt), system_prompt: presetPrompt.system_prompt, message_format: presetPrompt.message_format },
+    prompt_sha256: await formatSha256(prompt),
     ...prompt,
   };
 }

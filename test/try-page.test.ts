@@ -364,3 +364,49 @@ t("a draft with Windows line ends still counts as the draft, and is sent exactly
   assert.ok(p.sent[1].body.prejudge);
   assert.match(p.text("r-out"), /Checks out against the TEST service's key/);
 });
+
+t("a review's one line stands under the verdict, each problem shows its mark, and a pass with a warning in it stands out", async () => {
+  const { reviewCommitment, reviewPayload } = await import("../src/review.ts");
+  const e = env({ REVIEW_MARKS_ENABLED: "true", FREE_REVIEW3_PER_DAY: "9" });
+  const commitment = await reviewCommitment("review-3", e);
+  const v = (i: number, verdict: string, must: string[], small: string[]) => ({ reviewer: i + 1, model: commitment.models[i], verdict, confidence: "high", issues: [...must, ...small], issue_marks: [...must.map(() => "must_fix"), ...small.map(() => "small")], reasoning: "r" }) as any;
+  const show = async (votes: any[], change = (p: any) => p) => {
+    const p = open(e, async (path: string, body: any, out: any) => (path === "/free/review-3" ? { ...out, receipt: await sign(change(await reviewPayload({ tier: "review-3", input: body, commitment, votes, id: "a".repeat(24), network: "base-sepolia", funding: "free" }))) } : out));
+    await p.ready();
+    p.$("r-tier").value = "review-3";
+    p.type("r-task", "Add two whole numbers and return their sum.");
+    p.type("r-output", WORK);
+    await p.click("r-go");
+    return p;
+  };
+  const warned = await show([v(0, "pass", [], []), v(1, "needs_changes", ["<b>It subtracts.</b>"], []), v(2, "pass", [], ["A name is vague."])]);
+  const html = warned.$("r-out").innerHTML;
+  assert.match(html, /class="verdict pass">pass<\/p>\s*<p class="warn">pass, 2 of 3 reviewers; 1 asked for changes; 1 must-fix note, 1 small note\. Not a clean pass: read what the others found first\.<\/p>/);
+  assert.ok(html.includes('<li><strong class="bad">Must fix:</strong> &lt;b&gt;It subtracts.&lt;/b&gt;</li>'), "the mark is the page's, the problem is text");
+  assert.ok(html.includes('<li><span class="muted">Small:</span> A name is vague.</li>'));
+  const clean = await show([v(0, "needs_changes", [], ["A name is vague."]), v(1, "pass", [], []), v(2, "pass", [], [])]);
+  assert.match(clean.$("r-out").innerHTML, /<p class="muted">pass, 3 of 3 reviewers; 1 small note; 1 asked for changes over small problems only, which counts as a pass\.<\/p>/);
+  assert.match(clean.text("r-out"), /\(it said needs changes, but small problems alone don't cost a pass\)/);
+  const raised = await show([v(0, "pass", ["It subtracts."], []), v(1, "pass", [], []), v(2, "pass", [], [])]);
+  assert.match(raised.text("r-out"), /\(it said pass, but a must-fix problem can't be in a pass\)/);
+  const markup = await show([v(0, "pass", [], []), v(1, "pass", [], []), v(2, "pass", [], [])], (p) => ((p.result.summary = "<i id=x>pass</i>"), p));
+  assert.ok(markup.$("r-out").innerHTML.includes('<p class="muted">&lt;i id=x&gt;pass&lt;/i&gt;</p>'), "the service's line is text too");
+  // Marks that don't fit their problems, or aren't ones the service gives, show nothing.
+  const odd = await show([v(0, "pass", [], ["x"]), v(1, "pass", [], ["y"]), v(2, "pass", [], ["z"])], (p) => (delete p.votes[0].issue_marks, (p.votes[1].issue_marks = ["constructor"]), (p.votes[2].issue_marks = ["small", "small"]), (p.votes[2].own_verdict = "<i>"), p));
+  const votes = /<div class="votes">[\s\S]*?<a class="small" download/.exec(odd.$("r-out").innerHTML)![0]; // not the raw receipt below them
+  assert.match(votes, /<li>x<\/li>[\s\S]*<li>y<\/li>[\s\S]*<li>z<\/li>/);
+  assert.doesNotMatch(votes, /Small:|Must fix:|constructor|function|it said/);
+  // The checker shows the same line, only for a receipt that holds.
+  const p = open(e);
+  await p.ready();
+  const good = await sign(await reviewPayload({ tier: "review-3", input: { task: "Add two whole numbers.", output: WORK }, commitment, votes: [v(0, "pass", [], []), v(1, "fail", ["It subtracts."], []), v(2, "pass", [], [])], id: "b".repeat(24), network: "base-sepolia" }));
+  p.$("c-receipt").value = JSON.stringify(good);
+  p.$("c-go").fire("click");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.match(p.$("c-out").innerHTML, /<p class="warn">pass, 2 of 3 reviewers; 1 said fail; 1 must-fix note\. Not a clean pass/);
+  p.$("c-receipt").value = JSON.stringify({ ...good, payload: { ...good.payload, result: { ...good.payload.result, summary: "pass, 3 of 3 reviewers." } } });
+  p.$("c-go").fire("click");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.match(p.$("c-out").innerHTML, /Unverified claim/);
+  assert.doesNotMatch(p.$("c-out").innerHTML, /3 of 3 reviewers/);
+});

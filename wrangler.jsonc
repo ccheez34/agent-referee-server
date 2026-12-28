@@ -79,6 +79,10 @@
     // notice version with 428 and the notice, before the paywall. Off until the clients, the MCP servers and the Action
     // send the tag (2.0's half) and the terms are published (ccheez34's); then set "true" and deploy.
     "CONSENT_REQUIRED": "false",
+    // Marks on a review's problems (src/marks.ts): "true" has each reviewer put every problem in one of two lists, must_fix
+    // or small, and counts a "needs_changes" over small problems only as a pass while no reviewer lists a must_fix. It
+    // changes the reviewers' prompt, so it's switched on by the owner, after its trial: set "true", then deploy.
+    "REVIEW_MARKS_ENABLED": "false",
     // Concurrent AI calls per provider pool (code defaults: Opus 6, Sonnet 12, Haiku 12, OpenRouter 20).
     // Live starts from what the launch-day stress test ran at once with no 429s: 20 reviews (Sonnet) and 10 review-3s
     // (10 Opus + 20 OpenRouter calls). The Phase 2b ramp checks Sonnet above that; lower a pool if it shows "throttled".
@@ -169,6 +173,7 @@
         "FREE_REVIEW3_PER_DAY": "1",
         "PREJUDGE_ENABLED": "false",
         "PREJUDGE_WRITERS": "google/gemini-3.7-flash",
+        "REVIEW_MARKS_ENABLED": "false",
         "EXT_FREE_DAILY_BUDGET_USD": "1.00",
         "EXT_FREE_REVIEWS_PER_DAY": "3",
         "EXT_FREE_REVIEW3_PER_DAY": "1"
