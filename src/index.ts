@@ -129,7 +129,7 @@ const REVIEW_3_PRO_NOT_OPEN = "review-3-pro isn't open yet: the service is testi
 const REVIEW_5_NOT_OPEN = "review-5 isn't open yet: the service is testing it first. Nothing was charged. POST /review-3 has three reviewers from three companies.";
 // Sealed review: one agent, one paid call, priced per review (not per seat).
 function reviewPrices(env: Env): Record<ReviewTier, string> {
-  // review-3-pro and review-5: his price sheet v3 (eba312e76372, Nov 28).
+  // The owner's price list of Nov 28, 2026.
   return { review: env.PRICE_REVIEW || "$0.05", "review-3": env.PRICE_REVIEW_3 || "$0.30", "review-3-pro": env.PRICE_REVIEW_3_PRO || "$0.75", "review-5": env.PRICE_REVIEW_5 || "$1.00" };
 }
 /** review-3 with one model priced above Opus (review.ts reviewPriceBand; his 17:16 Nov 28; sheet v3: $0.50). */

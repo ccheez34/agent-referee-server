@@ -273,9 +273,9 @@ export async function reviewCommitment(
   }
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
   // gets the same answer. They're off for the public until NEW_MODELS_ENABLED; a team-allowance call may name one.
-  // On review-5, its own five are its default by his decision (Astra and Carbon are new models), so naming one is taken as
-  // the default is: no open-switch or price check for those (found by the review-3 of Nov 28, part A). The same goes for
-  // review-3-pro's three and review-3's own (Sol and Neon are new models). Other new models are checked as on every tier.
+  // The new models on a tier's own default panel are the exception: the owner put them there after their trials (Astra and
+  // Carbon on review-5 and review-3-pro, Sol and Neon on review-3), so naming one is taken as the default is, with no
+  // open-switch or price check. Other new models are checked as on every tier.
   const own = tier === "review" ? [] : reviewModels(tier, env as any);
   const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !own.includes(m)))];
   if (news.length && !newModelsOpen(env) && caller.team !== true) throw new Error(newModelsNotOpen(news));
@@ -548,9 +548,8 @@ export const REVIEWER_MAX_TOKENS = 8000;
  * At the speed measured (94 to 98 tokens a second) those take up to 170 seconds, so a call may take 180. That leaves a
  * minute of REVIEWER_BUDGET_MS for a second try, enough for an answer of the usual length (about 3,300 tokens).
  *
- * Claude Fable 5.2 (his 09:15 Nov 29: "C now, then A")
- * thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran out of room on
- * 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a 200-second call: at
+ * Claude Fable 5.2 thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran
+ * out of room on 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a 200-second call: at
  * the speed measured (about 107 tokens a second) 16,000 tokens take about 150 seconds, past the usual 100. One such try
  * fits in REVIEWER_BUDGET_MS. Models not listed keep their defaults (no effort sent, REVIEWER_MAX_TOKENS, 100 s).
  * The multi-part tiers pass their own settings ("how") and don't use these. */

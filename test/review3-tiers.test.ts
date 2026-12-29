@@ -10,6 +10,7 @@ import { Gate } from "../src/gate.ts";
 import { Ledger } from "../src/ledger.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
 import { DEFAULT_REVIEW_3_MODELS, DEFAULT_REVIEW_3_PRO_MODELS, isStrongerModel, reviewCommitment, reviewModels, reviewPriceBand } from "../src/review.ts";
+import { MODEL_PRICES } from "../src/prices.ts";
 import { newModelsProblems } from "../src/settings.ts";
 
 let app: any = null;
@@ -34,6 +35,11 @@ test("stronger models: priced above Opus's on input or output, on the day; Carbo
   for (const m of [FABLE, ASTRA]) assert.ok(isStrongerModel(m, NOV_28), m);
   for (const m of [OPUS, SOL, NEON, CARBON, LUNA, FLASH, DEEPSEEK, MISTRAL, "nobody/unpriced"]) assert.equal(isStrongerModel(m, NOV_28), false, m);
   assert.equal(isStrongerModel(CARBON, DEC_1), false, "Carbon at $4 / $20 equals Opus");
+  // Whoever names review-3's default panel pays what the default costs, never the plus price: none of the three is a
+  // stronger model on any day the price table knows.
+  const days = [...new Set(Object.values(MODEL_PRICES).flatMap((rows) => rows.flatMap((r) => [r.from, ...(r.until ? [r.until] : [])])))];
+  assert.ok(days.length > 5, String(days.length));
+  for (const day of days) for (const m of DEFAULT_REVIEW_3_MODELS.split(",")) assert.equal(isStrongerModel(m, Date.parse(`${day}T12:00:00Z`)), false, `${m} on ${day}`);
 });
 
 test("review-3's band: plus with one stronger model, standard without; two in one panel or one set refused; other tiers standard", async () => {
