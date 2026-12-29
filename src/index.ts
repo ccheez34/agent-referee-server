@@ -19,7 +19,7 @@ import {
 } from "./review.ts";
 import { AGREEMENT_TEXT } from "./agreement.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
-import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
+import { Health, type WalletStanding, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, SETTLE_MARK_MS, settleBegin, settleEnd, settledUp, settledUpLater, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
 import { acquireSlots, gateStats, gatesOn, poolsOfProvider, quickBusy, resetPools, type SlotLease } from "./gateclient.ts";
 import { classifyPaidResponse, plausiblePayment, priceMicro, reviewBudget, reviewLimitRefusal } from "./paywatch.ts";
 import { fakeAiConfig } from "./fakeai.ts";
@@ -396,6 +396,24 @@ function whereOf(c: any) {
   return whereFrom(c.req.raw, (n) => c.req.header(n));
 }
 
+/** How long a payment is still good for, by its own "validBefore"; endless when that can't be read. */
+function paymentGoodForMs(header: string | undefined): number {
+  try {
+    const until = Number(JSON.parse(atob(header ?? ""))?.payload?.authorization?.validBefore);
+    return Number.isFinite(until) && until > 0 ? until * 1000 - Date.now() : Infinity;
+  } catch {
+    return Infinity;
+  }
+}
+/** The payment's own number, by which the coin's contract tells whether it was used, or null if it can't be read. */
+function paymentNonce(header: string | undefined): string | null {
+  try {
+    const n = JSON.parse(atob(header ?? ""))?.payload?.authorization?.nonce;
+    return typeof n === "string" && /^0x[0-9a-fA-F]{64}$/.test(n) ? n.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
 /** The amount (in micro-USDC) a payment header signs for, or 0 if it can't be read. */
 function paymentMicro(header: string | undefined): number {
   try {
@@ -1151,11 +1169,32 @@ app.get("/settle-up", async (c) => {
   if (!/^0x[0-9a-f]{40}$/.test(wallet)) return c.json({ how: "GET /settle-up?wallet=0x... shows a wallet's standing; POST /settle-up {\"wallet\":\"0x...\"} pays what a blocked wallet owes.", rules: BAN_RULES });
   if (!c.env.HEALTH) return err(503, "Not available here.");
   const s = await walletStanding(c.env, wallet);
-  return c.json({ ...s, owes: s.owed_micro ? usd(s.owed_micro) : null, can_settle_up: s.blocked && !s.permanent && !!s.owed_micro, rules: BAN_RULES });
+  return c.json({ ...s, owes: s.owed_micro ? usd(s.owed_micro) : null, can_settle_up: s.blocked && !s.permanent && !!s.owed_micro && !s.settling, rules: BAN_RULES });
 });
 
-// Pay what a blocked wallet owes (x402, priced at exactly that amount, paid from the blocked wallet itself). Once the
-// payment settles the wallet can pay again; its strike stays. A banned wallet can't settle up.
+/** The transaction a settlement names. Where it names none in the usual form, a name made from the payment header, which
+ * no two payments share (each signs a number of its own), so that the store can still tell one payment from another. */
+async function settlementTx(settlement: string, payment: string): Promise<string> {
+  let named = "";
+  try {
+    named = String(JSON.parse(atob(settlement))?.transaction ?? "").toLowerCase();
+  } catch {}
+  return /^0x[0-9a-f]{64}$/.test(named) ? named : `x402:${(await sha256Hex(payment)).slice(0, 40)}`;
+}
+
+/** USDC on the two networks this service takes payments on, as the payment library names it (a test holds the two equal). */
+const USDC_ON: Record<string, { address: `0x${string}`; decimals: number; eip712: { name: string; version: string } }> = {
+  base: { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", decimals: 6, eip712: { name: "USD Coin", version: "2" } },
+  "base-sepolia": { address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6, eip712: { name: "USDC", version: "2" } },
+};
+/** What a debt costs, for the paywall: its exact number of units. From a text like "$2.05" the payment library works out
+ * 2049999.9999999998 units, and no client can sign that. */
+const exactPrice = (network: string, micro: number) => (USDC_ON[network] ? { amount: String(micro), asset: USDC_ON[network] } : usd(micro));
+
+// Pay what a blocked wallet owes (x402, priced at exactly that amount, paid from the blocked wallet itself). The store is
+// told what was paid and by which payment, and takes that off the debt: the wallet can pay again once nothing is owed; its
+// strike stays. A banned wallet can't settle up. A payment that was taken is never answered as if nothing had been charged,
+// and one that may have been taken is answered as just that (502, settled: "unknown").
 app.post("/settle-up", async (c) => {
   // Settling up is a USDC payment too. Its x402 middleware is called inside this handler, further down, so this runs first.
   if (usdcPaused(c.env)) return usdcPausedRefusal();
@@ -1165,32 +1204,119 @@ app.post("/settle-up", async (c) => {
   if (!c.env.HEALTH) return err(503, "Not available here. Nothing was charged.");
   const sanctioned = regionCheck(c, [], "Nothing was charged.");
   if (sanctioned) return sanctioned;
-  const s = await walletStanding(c.env, wallet);
-  if (!s.blocked) return err(400, "This wallet isn't blocked; there's nothing to settle. Nothing was charged.");
-  if (s.permanent || !s.owed_micro) return err(403, "This wallet can't settle up: it's banned for good, or has no amount on file. Contact hello@agentreferee.ai with the wallet address. Nothing was charged.");
   const header = c.req.header("x-payment");
-  if (header && payerFromPaymentHeader(header) !== wallet) return err(400, "Pay from the blocked wallet itself. Nothing was charged.");
-  const done = async (extra: Record<string, unknown> = {}) => {
-    const r = await settledUp(c.env, wallet);
-    return { settled: true, wallet, paid: usd(s.owed_micro!), unblocked: true, strikes: r.strikes, warning: "One strike is on file: another payment that fails to settle within 180 days bans this wallet for good.", ...extra };
+  const off = c.env.PAYMENTS_ENABLED === "false";
+  const refused = (s: WalletStanding): Response | null => {
+    if (!s.blocked) return err(400, "This wallet isn't blocked; there's nothing to settle. Nothing was charged.");
+    if (s.permanent || !s.owed_micro) return err(403, "This wallet can't settle up: it's banned for good, or has no amount on file. Contact hello@agentreferee.ai with the wallet address. Nothing was charged.");
+    return null;
   };
-  if (c.env.PAYMENTS_ENABLED === "false") return c.json(await done());
+  const cant = () => err(503, "This settle-up can't begin right now. Nothing was charged; try again in a minute.");
+  const s = await walletStanding(c.env, wallet).catch(() => null);
+  if (!s) return cant();
+  const no = refused(s);
+  if (no) return no;
+  if (header && payerFromPaymentHeader(header) !== wallet) return err(400, "Pay from the blocked wallet itself. Nothing was charged.");
+  const owed = s.owed_micro as number, signed = paymentMicro(header);
+  // A payment marks the wallet's record in the step that reads what is owed, so a second settle-up for the same wallet
+  // waits and one debt isn't paid twice. The mark is set only once the payment service has checked the payment (below): a
+  // payment header only claims who sends it, and nobody may hold the mark for a wallet that isn't theirs.
+  let mark: number | undefined;
+  const begin = async (): Promise<Response | null> => {
+    // A mark whose answer got lost runs out by itself.
+    const b = await settleBegin(c.env, wallet).catch(() => null);
+    if (!b) return cant();
+    if (!b.go || b.mark === undefined) {
+      // Without a mark no payment goes on, whatever the store's reason.
+      if (!b.busy) return refused(b) ?? cant();
+      const wait = b.retry_after_s ?? 30;
+      return new Response(JSON.stringify({ error: `A settle-up for this wallet is under way. Try again in ${wait} seconds. Nothing was charged.` }), { status: 409, headers: { "content-type": "application/json", "retry-after": String(wait) } });
+    }
+    mark = b.mark;
+    if (off) return null;
+    // When the payment service loses its answer, a second payment has to wait until this one can't go through any more. The
+    // mark holds that long only for a payment that is good for no longer than the mark: ours are asked for with 120 seconds.
+    if (paymentGoodForMs(header) > SETTLE_MARK_MS) return err(400, "This payment is good for too long: sign one that is good for 120 seconds, as the price (POST /settle-up without a payment) says in maxTimeoutSeconds. Nothing was charged.");
+    if (signed > 0 && signed <= b.owed_micro!) return null;
+    return err(400, `This payment signs for ${usd(signed)}, and the wallet owes ${usd(b.owed_micro!)}. Ask for the price again (POST /settle-up without a payment) and pay exactly that. Nothing was charged.`);
+  };
+  const done = async (paid_micro: number, tx: string) => {
+    const r = await settledUp(c.env, wallet, paid_micro, tx, mark);
+    const base = { settled: true, wallet, paid: usd(paid_micro), transaction: tx };
+    if (!r) {
+      // The store never answered. The money is taken, so this is no error: the store is asked again in the background, and
+      // the answer says what to do if the wallet still reads as blocked.
+      console.error(JSON.stringify({ health_event: "settle_up_unrecorded", wallet, paid_micro, tx }));
+      await inBackground(
+        c,
+        settledUpLater(c.env, wallet, paid_micro, tx, mark).then((later) => {
+          if (!later) console.error(JSON.stringify({ health_event: "settle_up_lost", wallet, paid_micro, tx }));
+        }),
+      );
+      return { ...base, recorded: false, unblocked: false, note: `The payment went through, and writing it down failed on our side; it is being tried again. Look at GET /settle-up?wallet=${wallet} in a minute. If the wallet is still blocked then, don't pay again: write to hello@agentreferee.ai with this transaction.` };
+    }
+    if (r.unplaced) console.error(JSON.stringify({ health_event: "settle_up_unplaced", wallet, paid_micro, tx }));
+    const rest = { ...base, still_owes: r.owed_micro ? usd(r.owed_micro) : null, unblocked: r.unblocked, strikes: r.strikes };
+    if (r.unblocked) return { ...rest, warning: "One strike is on file: another payment that fails to settle within 180 days bans this wallet for good." };
+    if (r.permanent) return { ...rest, note: "The payment is on record, and this wallet can't pay here: another payment failed in the meantime and it is banned for good, or its record can't be read. Contact hello@agentreferee.ai with the wallet address and this transaction." };
+    return { ...rest, note: `The payment is on record. Another payment failed in the meantime, so the wallet still owes ${usd(r.owed_micro ?? 0)}: pay it the same way.` };
+  };
+  if (off) return (await begin()) ?? c.json(await done(owed, `off:${Date.now()}`));
   const mw = paymentMiddleware(
     c.env.PAY_TO as `0x${string}`,
-    { "/settle-up": { price: usd(s.owed_micro), network: (c.env.NETWORK || "base-sepolia") as any, config: { description: `Agent Referee: settle up ${usd(s.owed_micro)} owed by ${wallet}, so it can pay again.`, mimeType: "application/json", maxTimeoutSeconds: 120 } } },
+    { "/settle-up": { price: exactPrice(c.env.NETWORK || "base-sepolia", owed), network: (c.env.NETWORK || "base-sepolia") as any, config: { description: `Agent Referee: settle up ${usd(owed)} owed by ${wallet}, so it can pay again.`, mimeType: "application/json", maxTimeoutSeconds: 120 } } },
     facilitatorConfig(c.env) as any,
   ) as unknown as MiddlewareHandler;
-  const early = await mw(c, async () => {
-    c.res = new Response(JSON.stringify({ settling: true }), { status: 200, headers: { "content-type": "application/json" } });
-  });
-  if (early instanceof Response) return early; // the 402 challenge, or a refused payment: nothing charged
-  const settlement = c.res?.headers.get("x-payment-response");
-  if (c.res?.status !== 200 || !settlement) return c.res; // the settlement failed: nothing was charged, still blocked
-  // The paywall already set c.res (so Hono would ignore a returned Response): replace it outright.
-  const out = c.json(await done(), 200, { "x-payment-response": settlement });
-  c.res = undefined as any;
-  c.res = out;
-  return out;
+  // The payment service was asked to settle, and nobody can say whether it did, so the money may have been taken. The mark
+  // stays: it outlives the payment, and no second payment can follow until this one is either on the chain or void. The log
+  // names the payment by its nonce, which the coin's own contract answers for (authorizationState).
+  const unsure = (detail: string): Response => {
+    console.error(JSON.stringify({ health_event: "settle_up_unknown", wallet, paid_micro: signed, nonce: paymentNonce(header), detail: detail.slice(0, 120) }));
+    const out = c.json({ settled: "unknown", wallet, error: `The payment service didn't say whether your payment went through. Don't pay again yet. Look at your wallet in 3 minutes: if ${usd(signed)} has left it, write to hello@agentreferee.ai with the transaction; if not, pay again.` }, 502, { "retry-after": "180" });
+    c.res = undefined as any;
+    c.res = out;
+    return out;
+  };
+  let asked = false; // set once the payment service may be asked to settle: from there on money can move
+  const pay = async (): Promise<Response> => {
+    let early: unknown;
+    try {
+      early = await mw(c, async () => {
+        // The payment service has looked at the payment by now: it is signed by the wallet itself, and it pays the price.
+        const refusal = await begin();
+        asked = !refusal;
+        c.res = refusal ?? new Response(JSON.stringify({ settling: true }), { status: 200, headers: { "content-type": "application/json" } });
+      });
+    } catch (e: any) {
+      if (asked) return unsure(String(e?.message ?? e));
+      await settleEnd(c.env, wallet, mark);
+      throw e;
+    }
+    if (early instanceof Response) {
+      await settleEnd(c.env, wallet, mark);
+      return early; // the 402 challenge, or a refused payment: nothing charged
+    }
+    const settlement = c.res?.headers.get("x-payment-response");
+    if (c.res?.status !== 200 || !settlement) {
+      // Asked, and no word that it settled: only a refusal that names the payer's side is sure to have moved nothing.
+      const detail = asked ? String(((await c.res?.clone().json().catch(() => null)) as any)?.error ?? "") : "";
+      if (asked && classifyPaidResponse({ hadPayment: true, handlerRan: true, handlerStatus: 200, status: 402, errorText: detail }).kind !== "payer_problem") return unsure(detail);
+      await settleEnd(c.env, wallet, mark);
+      return c.res; // the settlement was refused: nothing was charged, still blocked
+    }
+    // The paywall already set c.res (so Hono would ignore a returned Response): replace it outright.
+    const out = c.json(await done(paymentMicro(header) || owed, await settlementTx(settlement, header ?? "")), 200, { "x-payment-response": settlement });
+    c.res = undefined as any;
+    c.res = out;
+    return out;
+  };
+  const work = pay();
+  // A payer may hang up while its payment is being settled, and the platform may then drop the request's work, unless it was
+  // handed over like this: the store would never hear of money that was taken.
+  try {
+    c.executionCtx.waitUntil(work.then(() => undefined, () => undefined));
+  } catch {}
+  return work;
 });
 
 // Wallets refused because a payment didn't settle after the work was delivered. GET lists them; POST {"wallet":"0x..."}
