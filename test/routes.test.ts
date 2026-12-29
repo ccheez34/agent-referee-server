@@ -216,7 +216,7 @@ t("health says ok, then degraded with the reason when a provider is capped, and 
 // ---------- the real x402 paywall (x402-hono) with a stand-in facilitator ----------
 
 const PAYEE = "0x0000000000000000000000000000000000000001";
-const payHeader = (from: string, value = "50000") =>
+const payHeader = (from: string, value = "50000", goodForS = 300) =>
   Buffer.from(
     JSON.stringify({
       x402Version: 1,
@@ -224,7 +224,7 @@ const payHeader = (from: string, value = "50000") =>
       network: "base-sepolia",
       payload: {
         signature: "0x" + "ab".repeat(65),
-        authorization: { from, to: PAYEE, value, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 300), nonce: "0x" + "1".repeat(64) },
+        authorization: { from, to: PAYEE, value, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + goodForS), nonce: "0x" + "1".repeat(64) },
       },
     }),
   ).toString("base64");
@@ -755,8 +755,12 @@ t("settling up: a blocked wallet pays exactly what it owes and can pay again; a 
     const challenge = await call(e, "/settle-up", { wallet: w });
     assert.equal(challenge.status, 402);
     assert.equal(challenge.body.accepts[0].maxAmountRequired, "50000");
-    assert.equal((await call(e, "/settle-up", { wallet: w }, { "x-payment": payHeader("0x" + "8".repeat(40)) })).status, 400, "another wallet can't pay it");
-    const paid = await call(e, "/settle-up", { wallet: w }, { "x-payment": payHeader(w) });
+    // Signed for exactly the seconds that the price asks for, as a client does.
+    const seconds = challenge.body.accepts[0].maxTimeoutSeconds;
+    const other = await call(e, "/settle-up", { wallet: w }, { "x-payment": payHeader("0x" + "8".repeat(40), "50000", seconds) });
+    assert.equal(other.status, 400, "another wallet can't pay it");
+    assert.doesNotMatch(other.body.error, /good for too long/, "and not because of its time");
+    const paid = await call(e, "/settle-up", { wallet: w }, { "x-payment": payHeader(w, "50000", seconds) });
     assert.equal(paid.status, 200, JSON.stringify(paid.body));
     assert.equal(paid.body.unblocked, true);
     assert.ok(paid.headers.get("x-payment-response"));
