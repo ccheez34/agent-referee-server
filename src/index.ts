@@ -1515,9 +1515,9 @@ app.post("/review-5", (c) => handleReview(c, "review-5"));
 
 /** The advice tier's price for the team allowance: its own, whatever review-3 costs. ADVICE_3_PRICE_USD sets another. */
 function adviceCostMicro(env: Env): number {
-  const set = String(env.ADVICE_3_PRICE_USD ?? "").trim();
-  const usd = set !== "" && Number.isFinite(Number(set)) && Number(set) > 0 ? Number(set) : DEFAULT_ADVICE_3_PRICE_USD;
-  return Math.round(usd * 1_000_000);
+  // Judged in the unit that's charged: a price that rounds to nothing is no price, never a free tier.
+  const set = Math.round(Number(String(env.ADVICE_3_PRICE_USD ?? "").trim()) * 1_000_000);
+  return Number.isSafeInteger(set) && set > 0 ? set : Math.round(DEFAULT_ADVICE_3_PRICE_USD * 1_000_000);
 }
 
 /** Before anything is used: advice takes a review's body except criteria (advice scores nothing) and a pre-judge's
