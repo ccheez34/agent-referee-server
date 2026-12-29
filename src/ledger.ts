@@ -4,6 +4,7 @@
 // Any agent can look up a counterparty's record before trusting it. A wallet can make its record private
 // by joining a paid match with "private_record": true (and public again with false).
 import type { DOState, Env } from "./types.ts";
+import { CUTOFF_PLACES } from "./cutoffs.ts";
 
 export const LEDGER_SHARDS = 16;
 
@@ -422,7 +423,7 @@ export class Ledger {
     if (action === "cutoff") {
       // body: a CutOff (cutoffs.ts) -> counts it for today ("oot_<model>") and keeps it in the last 100, newest last.
       const model = typeof body?.model === "string" && /^[\x20-\x7e]{1,120}$/.test(body.model) ? body.model : "";
-      const where = body?.where === "judge" ? "judge" : body?.where === "review" ? "review" : body?.where === "prejudge" ? "prejudge" : "";
+      const where = CUTOFF_PLACES.find((w) => w === body?.where);
       if (!model || !where) return json(400, { error: "Bad cut-off note." });
       const n = (x: unknown) => (Number.isFinite(x) ? Math.max(0, Math.floor(x as number)) : null);
       const day = nowIso.slice(0, 10);

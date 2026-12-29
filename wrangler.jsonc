@@ -78,6 +78,10 @@
     // multi-part seat until their own trials. Off: remove this line
     // (or any value but "true"), then deploy.
     "NEW_MODELS_ENABLED": "true",
+    // Labels (src/labels.ts): after a review's verdict, one more question sorts its problems into must_fix and small, with a
+    // short fix for each must_fix one. "team": the operator's own reviews; "all": every review by three or five reviewers.
+    // Anything else: none. Off until the owner switches it on.
+    "REVIEW_LABELS": "off",
     // The consent step (src/consent.ts; 4.0's 1250, 5.0's 1557): "true" answers a model-bound call without the current
     // notice version with 428 and the notice, before the paywall. Off until the clients, the MCP servers and the Action
     // send the tag (2.0's half) and the terms are published (ccheez34's); then set "true" and deploy.
@@ -172,6 +176,7 @@
         "FREE_REVIEW3_PER_DAY": "1",
         "PREJUDGE_ENABLED": "false",
         "PREJUDGE_WRITERS": "google/gemini-3.7-flash",
+        "REVIEW_LABELS": "off",
         "EXT_FREE_DAILY_BUDGET_USD": "1.00",
         "EXT_FREE_REVIEWS_PER_DAY": "3",
         "EXT_FREE_REVIEW3_PER_DAY": "1"
