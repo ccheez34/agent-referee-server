@@ -226,6 +226,21 @@ export function allowedModels(env: { MODEL_POOL?: string; OPT_IN_MODELS?: string
   return [...new Set([...modelPool(env), ...optInModels(env), ...newModels(env)])];
 }
 
+// ---------- one model behind two names ----------
+
+/**
+ * Names that a provider answers with another model listed here. Google: gemini-3.7-flash is deprecated since Oct 8,
+ * 2026, and API requests for it are answered by gemini-3.8-flash (Google's changelog of that day and its model page,
+ * read Dec 23, 2026). A call sent through OpenRouter reports the name it was asked for, so a receipt can't show which
+ * model answered. Used only where two names must not count as two models: a brief's writer and the panel that reviews
+ * the brief (review.ts). Every list, price and receipt keeps the name as it was asked.
+ */
+export const ANSWERED_BY: Record<string, string> = { "google/gemini-3.7-flash": "google/gemini-3.8-flash" };
+/** The model that answers to a name, as far as the service knows: the name itself unless ANSWERED_BY lists it. */
+export const answeredBy = (model: string): string => ANSWERED_BY[model] ?? model;
+/** Whether two names may be one model. */
+export const sameModel = (a: string, b: string): boolean => answeredBy(a) === answeredBy(b);
+
 // ---------- new models (PLAN revision 4 of the panels' new models, with 2.0's five points) ----------
 
 /**
