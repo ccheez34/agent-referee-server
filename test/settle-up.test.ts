@@ -515,3 +515,22 @@ t("payments that no record can take are all kept, each once: a second one of the
   assert.deepEqual(told, [false, false, false, true]);
   assert.deepEqual((w.m.d.get("settle_up_unplaced") as any[]).map((p) => [p.wallet, p.tx]), [[W, tx(1)], [W, tx(2)], [V, tx(1)]]);
 });
+
+t("a store that says neither yes nor why: no mark, so no payment goes on", async () => {
+  const w = await owing(), f = fakeFacilitator("ok"), real = w.h.fetch.bind(w.h);
+  try {
+    for (const odd of [{ go: false }, { go: true, mark: undefined }]) {
+      (w.h as any).fetch = async (r: Request) => {
+        const res = await real(r);
+        return new URL(r.url).pathname === "/settle-begin" ? new Response(JSON.stringify({ ...((await res.json()) as any), ...odd }), { status: 200 }) : res;
+      };
+      const p = await call(w.e, "/settle-up", { wallet: W }, pay);
+      assert.equal(p.status, 503, JSON.stringify(p.body));
+      assert.match(p.body.error, /Nothing was charged; try again in a minute\.$/);
+      (w.h as any).fetch = real;
+      w.m.d.set("wallet_records", { ...(w.m.d.get("wallet_records") as any), [W]: { ...w.record(), settling: undefined } });
+    }
+    assert.deepEqual([f.calls.settle, w.blocked(), w.record().owed_micro], [0, [W], 50_000]);
+    assert.equal((await call(w.e, "/settle-up", { wallet: W }, pay)).body.unblocked, true, "and with a store that answers it goes through");
+  } finally { f.restore(); (w.h as any).fetch = real; }
+});
