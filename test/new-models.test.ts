@@ -195,6 +195,11 @@ test("new models: each bad setting is a problem that names its entry", () => {
   for (const ok of [[OPUS, SOL, NEON], [SONNET, SOL, ARGON], [OPUS, LUNA, NEON]]) assert.equal(p({ REVIEW_3_MODELS: ok.join(",") }), "", ok.join(","));
   assert.equal(p({ REVIEW_3_MODELS: [OPUS, SOL, CARBON].join(",") }), "REVIEW_3_MODELS gives google/gemini-4-carbon, a new model (NEW_MODELS): a new model is never drawn and never a default. Change REVIEW_3_MODELS, or take google/gemini-4-carbon out of NEW_MODELS once its trials are done.");
   assert.match(p({ REVIEW_3_MODELS: [OPUS, ASTRA, NEON].join(",") }), /^REVIEW_3_MODELS gives openai\/gpt-6-astra, a new model [^|]*$/);
+  // ... spaces and a comma too many hide nothing, and spoil nothing
+  for (const key of ["REVIEW_3_MODELS", "ADVICE_3_MODELS"]) assert.match(p({ [key]: ` ${OPUS} , ${ASTRA},${ARGON} ,` }), new RegExp(`^${key} gives openai/gpt-6-astra, a new model [^|]*$`), key);
+  assert.equal(p({ REVIEW_3_MODELS: ` ${OPUS} , ${SOL}, ${NEON} ,` }), "");
+  // ... and in fourth place it's named beside the model too many, not hidden by it
+  assert.match(p({ REVIEW_3_MODELS: [OPUS, SOL, NEON, ASTRA].join(",") }), /^REVIEW_3_MODELS gives [^|]*: review-3 takes three models [^|]* \| REVIEW_3_MODELS gives openai\/gpt-6-astra, a new model [^|]*$/);
   for (const key of ["REVIEW_MODEL", "JUDGE_MODEL", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL", "MODEL_POOL"]) assert.match(p({ [key]: key === "MODEL_POOL" ? `${DEFAULT_MODEL_POOL},${SOL}` : SOL }), new RegExp(`${key} gives openai/gpt-6-sol, a new model`), `${key}: the exception is review-3's alone`);
   assert.match(p({ MODEL_POOL: [OPUS, LUNA, ARGON].join(","), NEW_MODELS: HAIKU }), /JUDGE_MODEL gives claude-haiku-5-5, a new model/);
   assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_3_PRO_MODELS", "REVIEW_5_MODELS", "ADVICE_3_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);

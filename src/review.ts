@@ -276,7 +276,7 @@ export async function reviewCommitment(
   // The new models on a tier's own default panel are the exception: the owner put them there after their trials (Astra and
   // Carbon on review-5 and review-3-pro, Sol and Neon on review-3), so naming one is taken as the default is, with no
   // open-switch or price check. Other new models are checked as on every tier.
-  const own = tier === "review" ? [] : reviewModels(tier, env as any);
+  const own = tier === "review" ? [] : reviewModels(tier, env);
   const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !own.includes(m)))];
   if (news.length && !newModelsOpen(env) && caller.team !== true) throw new Error(newModelsNotOpen(news));
   // And each is taken only while its price is at or under the dearest model this request could take: the pool, without
@@ -551,9 +551,10 @@ export const REVIEWER_MAX_TOKENS = 8000;
  * for again when less time is left than it took (runOneReviewer).
  *
  * Claude Fable 5.2 thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran
- * out of room on 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a 200-second call: at
- * the speed measured (about 107 tokens a second) 16,000 tokens take about 150 seconds, past the usual 100. One such try
- * fits in REVIEWER_BUDGET_MS. Models not listed keep their defaults (no effort sent, REVIEWER_MAX_TOKENS, 100 s).
+ * out of room on 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a longer
+ * call: at the speed measured (about 107 tokens a second) 16,000 tokens take about 150 seconds, past the usual 100. 200
+ * seconds here; REVIEWER_CALL_LIMIT_MS gives it 235 since Dec 9, and the longer one holds. One such try fits in
+ * REVIEWER_BUDGET_MS. Models not listed keep their defaults (no effort sent, REVIEWER_MAX_TOKENS, 100 s).
  * The multi-part tiers pass their own settings ("how") and don't use these. */
 export const CLAUDE_REVIEWER_SETTINGS: Readonly<Record<string, { effort?: "low" | "medium" | "high"; maxTokens: number; callTimeoutMs: number }>> = {
   "claude-opus-5-5": { maxTokens: 16_000, callTimeoutMs: 130_000 },
@@ -588,7 +589,8 @@ export async function runOneReviewer(
   const user = how?.user ?? buildReviewMessage(input.task, input.output, input.title, input.criteria, input.preset?.focus);
   const tuned = how ? undefined : CLAUDE_REVIEWER_SETTINGS[model];
   // The team's effort test (validateReview lets only POST /team/review carry it): one level for this reviewer, with that
-  // level's room and call limit, over the usual settings (Fable's included). The multi-part tiers ("how") never take it.
+  // level's room and call limit, over the usual settings (Fable's included). The multi-part tiers ("how") never take it;
+  // review-5x3-max names a level of its own (how.openRouterEffort), which also lengthens its calls to that level's limit.
   const effort = how ? how.openRouterEffort : input.effort;
   const effortSet = effort ? EFFORT_SETTINGS[effort] : undefined;
   const anthropicMaxTokens = how?.anthropicMaxTokens ?? effortSet?.maxTokens ?? tuned?.maxTokens ?? REVIEWER_MAX_TOKENS;

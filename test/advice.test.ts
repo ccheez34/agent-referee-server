@@ -258,7 +258,7 @@ routeTest("the advice tier has its own advisors and price: review-3's default pa
   assert.deepEqual(await ask({ ADVICE_3_MODELS: OTHER.join(","), ADVICE_3_PRICE_USD: "0.15" }), [OTHER, "$0.15"]);
   assert.deepEqual(await ask({ ADVICE_3_MODELS: ` ${OTHER.join(" , ")} ,` }), [OTHER, "$0.30"], "spaces around a name, and a comma too many, change nothing");
   assert.deepEqual(await ask({}, { panel: OTHER }), [OTHER, "$0.30"]);
-  for (const bad of ["", " ", "free", "-1", "0"]) assert.deepEqual(await ask({ ADVICE_3_PRICE_USD: bad }), [OWN, "$0.30"], `a price of ${JSON.stringify(bad)} is none`);
+  for (const bad of ["", " ", "free", "-1", "0", "0.0000001", "Infinity"]) assert.deepEqual(await ask({ ADVICE_3_PRICE_USD: bad }), [OWN, "$0.30"], `a price of ${JSON.stringify(bad)} is none`);
 });
 
 routeTest("advice refuses criteria and a pre-judge's brief before anything is used", async () => {
