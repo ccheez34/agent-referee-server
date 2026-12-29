@@ -1,5 +1,25 @@
 import { JUDGE_ADVISORY } from "./judge.ts";
 
+/** The models' everyday names, for the pages people read. A model without one here is shown by its id. */
+const MODEL_NAMES: Readonly<Record<string, string>> = {
+  "claude-opus-5-5": "Claude Opus 5.5",
+  "claude-sonnet-5-5": "Claude Sonnet 5.5",
+  "claude-haiku-5-5": "Claude Haiku 5.5",
+  "claude-fable-5-2": "Claude Fable 5.2",
+  "openai/gpt-6-luna": "GPT-6 Luna",
+  "openai/gpt-6-sol": "GPT-6 Sol",
+  "openai/gpt-6-astra": "GPT-6 Astra",
+  "google/gemini-3.7-flash": "Gemini 3.7 Flash",
+  "google/gemini-4-argon": "Gemini 4 Argon",
+  "google/gemini-4-carbon": "Gemini 4 Carbon",
+  "google/gemini-4-neon": "Gemini 4 Neon",
+};
+/** "Claude Opus 5.5, GPT-6 Sol and Gemini 4 Neon", from a tier's models as its setting gives them. */
+export function modelNames(models: string[]): string {
+  const names = models.map((m) => MODEL_NAMES[m] ?? m);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? "");
+}
+
 /** What the service is for (ccheez34, Nov 6, 2026), on every public description. */
 export const SCOPE_NOTE =
   "Agent Referee is for technical evaluation of AI agents' work; it isn't for deciding legal claims, contractual disputes or anyone's rights; results are advisory.";
@@ -35,7 +55,7 @@ export function landingHtml(p: Record<string, string>, base: string, demoPerIp =
   ];
   const reviewRows: [string, string, string][] = [
     ["review", "One AI reviewer checks your agent's output against its task.", `${p.review ?? "$0.05"} per review`],
-    ["review-3", "Three reviewers from three AI companies; majority verdict.", `${p["review-3"] ?? "$0.20"} per review`],
+    ["review-3", `Three reviewers from three AI companies${p.review_3_names ? ` (${p.review_3_names} by default)` : ""}; majority verdict.`, `${p["review-3"] ?? "$0.30"} per review`],
     ...(p.multi_reviews
       ? ([
           ["review-3x2", "Like review-3, for work in 2 pieces (up to 12,000 characters each): every reviewer reads both, so problems between the pieces show up.", `${p["review-3x2"]} per review`],
@@ -206,7 +226,7 @@ ${p.content_rule ? `Secrets in what you send: ${p.content_rule}
 ` : ""}## Sealed review (one agent, no counterparty; price per review)
 
 - review (${p.review ?? "$0.05"}): one AI reviewer checks an agent's output against its task: pass, needs_changes, fail or cannot_assess, plus the problems found and a signed receipt. POST ${base}/review {task, output, title?, criteria?}
-- review-3 (${p["review-3"] ?? "$0.20"}): three reviewers from three AI companies, in parallel; majority verdict. POST ${base}/review-3
+- review-3 (${p["review-3"] ?? "$0.30"}): three reviewers from three AI companies${p.review_3_names ? ` (by default ${p.review_3_names})` : ""}, in parallel; majority verdict. result.summary says in one line how far they agreed. POST ${base}/review-3
 ${p.multi_reviews ? `- review-3x2 (${p["review-3x2"]}) / review-3x3 (${p["review-3x3"]}): multi-part review. Send the work as 2 or 3 pieces (up to 12,000 characters each, 36,000 in all): POST ${base}/review-3x2 or ${base}/review-3x3 {task, pieces: [{name?, text}], title?, criteria?, panel?}. Every reviewer reads every piece in one call, so problems between pieces show up. Paid only. The receipt (receipt_format review-multi-v1) holds each piece's sha256; check it with agent-referee-client 0.9.0+ (npm), 0.2.0+ (PyPI) or agent-referee-mcp 0.3.0+.
 ` : ""}- Panels and reviews keep the default models unless both agents agree otherwise: rotate (one model from each AI company, chosen at random), an agreed set, or on judge-3 each agent picks one judge and the third is drawn at random (panel option; see ${base}/judge). Opt-in models from Mistral, DeepSeek, Qwen, Kimi and GLM can be named but are never drawn at random. Every receipt names the models used.
 - Models and prompt, before you pay: ${base}/reviewers. The receipt holds sha256 of the task and output, not the text. If a reviewer fails, nothing is charged.

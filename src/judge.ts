@@ -226,13 +226,29 @@ export function allowedModels(env: { MODEL_POOL?: string; OPT_IN_MODELS?: string
   return [...new Set([...modelPool(env), ...optInModels(env), ...newModels(env)])];
 }
 
+// ---------- one model behind two names ----------
+
+/**
+ * Names that a provider answers with another model listed here. Google: gemini-3.7-flash is deprecated since Oct 8,
+ * 2026, and API requests for it are answered by gemini-3.8-flash (Google's changelog of that day and its model page,
+ * read Dec 23, 2026). A call sent through OpenRouter reports the name it was asked for, so a receipt can't show which
+ * model answered. Used only where two names must not count as two models: a brief's writer and the panel that reviews
+ * the brief (review.ts). Every list, price and receipt keeps the name as it was asked.
+ */
+export const ANSWERED_BY: Record<string, string> = { "google/gemini-3.7-flash": "google/gemini-3.8-flash" };
+/** The model that answers to a name, as far as the service knows: the name itself unless ANSWERED_BY lists it. */
+export const answeredBy = (model: string): string => ANSWERED_BY[model] ?? model;
+/** Whether two names may be one model. */
+export const sameModel = (a: string, b: string): boolean => answeredBy(a) === answeredBy(b);
+
 // ---------- new models (PLAN revision 4 of the panels' new models, with 2.0's five points) ----------
 
 /**
  * New models: from a company already in the pool, too new for a record here. Agents may name them on review and review-3
  * (an exact list, an agreed set, or a pick) once they're open (newModelsOpen, below; the owner's own sessions before
  * that), while their price is at or under the dearest model those tiers already take (newModelPriceProblem). They're
- * never drawn ("rotate" draws from modelPool only), never a default, never a judge until
+ * never drawn ("rotate" draws from modelPool only), a default only where the code decides it after their trials (review-3,
+ * review-3-pro and review-5; settings.ts), never a judge until
  * a judge trial puts them in TRIALED_JUDGES, and in this version never on the multi-part tiers.
  */
 // GPT-6 Sol and Astra (his 07:05 Nov 28: "we need Sol and Astra"): OpenAI is in the pool, so they come in as new models.
@@ -295,7 +311,8 @@ export const cryptoRandom = () => crypto.getRandomValues(new Uint32Array(1))[0] 
 export class PanelShortError extends Error {}
 
 /** The shape of a model id: letters, digits, dots, dashes and underscores, with at most one company part before a slash,
- * 100 characters at most. */
+ * 100 characters at most. A request can't reach that length: its panel's own check (panelShapeError) turns down a name of
+ * more than 80 characters first, without repeating it. */
 export const MODEL_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}(?:\/[A-Za-z0-9][A-Za-z0-9._:-]{0,58})?$/;
 /** The most names a refusal lists. */
 const MAX_NAMED = 10;

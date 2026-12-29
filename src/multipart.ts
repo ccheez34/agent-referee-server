@@ -9,11 +9,12 @@
 //
 // "Characters" everywhere means UTF-16 code units, the way JavaScript's .length counts.
 
-import { LIMITS, canonicalJson, panelShapeError, randomToken, sha256Hex, validateCriteria, TITLE_BREAK_RE, TITLE_ONE_LINE } from "./logic.ts";
+import { LIMITS, canonicalJson, fieldsForRefusal, panelShapeError, randomToken, sha256Hex, validateCriteria, TITLE_BREAK_RE, TITLE_ONE_LINE } from "./logic.ts";
 import { namesForRefusal, allowedModels, choosePanel, companyOf, priceCapChecked, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import { CLAUDE_REVIEWER_SETTINGS, EFFORT_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, reviewModels, type ReviewCommitment, type ReviewEffort, type ReviewVote, type ReviewerHow } from "./review.ts";
+import { reviewAgreement, reviewSummary } from "./agreement.ts";
 
 export type MultiTier = "review-3x2" | "review-3x3";
 export const MULTI_TIERS: MultiTier[] = ["review-3x2", "review-3x3"];
@@ -436,7 +437,7 @@ export function validateMultiReview(body: any, tier: MultiTier): { ok: true; val
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: shape };
   if ("output" in body) return { ok: false, error: `${tier} takes the work as "pieces", not "output". ${shape}` };
   const extra = Object.keys(body).filter((k) => !TOP_KEYS.has(k));
-  if (extra.length) return { ok: false, error: `Unknown field${extra.length > 1 ? "s" : ""}: ${extra.slice(0, 5).join(", ")}. ${shape}` };
+  if (extra.length) return { ok: false, error: `Unknown field${extra.length > 1 ? "s" : ""}: ${fieldsForRefusal(extra)}. ${shape}` };
   const { task, pieces, title, criteria, panel, preset } = body;
   if (typeof task !== "string" || task.trim().length < 10 || task.length > REVIEW_LIMITS.maxTask)
     return { ok: false, error: `task must be what the agent was asked to do, 10 to ${REVIEW_LIMITS.maxTask} characters.` };
@@ -452,7 +453,7 @@ export function validateMultiReview(body: any, tier: MultiTier): { ok: true; val
     const which = `pieces[${i}] (piece ${i + 1})`;
     if (!p || typeof p !== "object" || Array.isArray(p)) return { ok: false, error: `${which} must be an object {name?, text}.` };
     const bad = Object.keys(p).filter((k) => k !== "name" && k !== "text");
-    if (bad.length) return { ok: false, error: `${which} has unknown field${bad.length > 1 ? "s" : ""}: ${bad.slice(0, 5).join(", ")}. Each piece is {name?, text}.` };
+    if (bad.length) return { ok: false, error: `${which} has unknown field${bad.length > 1 ? "s" : ""}: ${fieldsForRefusal(bad)}. Each piece is {name?, text}.` };
     if (typeof p.text !== "string" || !p.text.trim() || p.text.length > MULTI_LIMITS.maxPiece)
       return { ok: false, error: `${which}: text must be 1 to ${MULTI_LIMITS.maxPiece} characters (it has ${typeof p.text === "string" ? p.text.length : "none"}).` };
     if (p.name !== undefined) {
@@ -700,7 +701,13 @@ export async function multiReviewPayload(opts: {
     ...(opts.input.preset ? { preset: await presetRecord(opts.input.preset) } : {}),
     reviewers: opts.commitment,
     votes: opts.votes.map((v) => ({ ...v, issues_dropped: v.issues_dropped ?? 0 })),
-    result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
+    result: {
+      verdict: decision.verdict,
+      tally: decision.tally,
+      unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1,
+      agreement: reviewAgreement(decision.verdict, opts.votes),
+      summary: reviewSummary(decision.verdict, opts.votes),
+    },
     note:
       "A review records what these AI models said about this exact task and these exact pieces, all chosen by the agent that paid. Each reviewer read every piece in one call. It is not a guarantee the work is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict.",
   };

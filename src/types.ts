@@ -58,13 +58,14 @@ export interface Env {
   PRICE_JUDGE_2?: string; // per seat, 2-judge panel
   PRICE_JUDGE_3?: string; // per seat, 3-judge panel
   PRICE_REVIEW?: string; // sealed review, one reviewer (per review, default $0.05)
-  PRICE_REVIEW_3?: string; // sealed review, three reviewers (per review, default $0.20)
+  PRICE_REVIEW_3?: string; // sealed review, three reviewers (per review, default $0.30)
   PRICE_REVIEW_5?: string; // review-5's price (default "$1.00": his yes on price sheet v3, Nov 28)
   PRICE_REVIEW_3_PLUS?: string; // review-3 when the request names one model priced above Opus (default "$0.50", sheet v3)
   PRICE_REVIEW_MEDIUM?: string; // the single review at effort "medium" (default "$0.07", 5.0's proposal for his decision)
   PRICE_REVIEW_HIGH?: string; // the single review at effort "high" (default "$0.10", 5.0's proposal for his decision)
   PRICE_REVIEW_3_PRO?: string; // review-3-pro's price (default "$0.75", sheet v3)
-  ADVICE_3_PRICE_USD?: string; // the advice tier's price on the team allowance until the pilot sets one (default: review-3's price times 1.5)
+  ADVICE_3_PRICE_USD?: string; // the advice tier's price on the team allowance (default: advice.ts DEFAULT_ADVICE_3_PRICE_USD)
+  ADVICE_3_MODELS?: string; // the advice tier's three advisors when a call names none (default: advice.ts DEFAULT_ADVICE_3_MODELS)
   PRICE_REVIEW_3X2?: string; // multi-part review, 2 pieces (per review, default $0.60)
   PRICE_REVIEW_3X3?: string; // multi-part review, 3 pieces (per review, default $0.70)
   PRICE_REVIEW_5X3?: string; // review-5x3, 3 pieces read by review-5's five (default "$2.50", his 14:08 Dec 3)
@@ -77,7 +78,7 @@ export interface Env {
   MULTI_PART_EXCLUDE?: string; // default-pool models left out of the multi-part tiers (default "claude-opus-5-5"; "" leaves none out)
   MULTI_PART_MAX_TOKENS?: string; // "model=n,model=n": lower a model's max_tokens on the multi-part tiers (cost test, spec 4.3)
   OPT_IN_MODELS?: string; // models agents may name but that are never drawn at random (default: judge.ts DEFAULT_OPT_IN_MODELS; "" turns them off)
-  NEW_MODELS?: string; // new models from a company already in the pool: named on review and review-3 while priced at or under the dearest pool model; never drawn, never a default (default: judge.ts DEFAULT_NEW_MODELS; "" turns them off)
+  NEW_MODELS?: string; // new models from a company already in the pool: named on review and review-3 while priced at or under the dearest pool model; never drawn, a default only where the code decides it (review-3, review-3-pro, review-5) (default: judge.ts DEFAULT_NEW_MODELS; "" turns them off)
   CONSENT_REQUIRED?: string; // "true": model-bound calls need the current notice version (consent.ts); off until the clients send it
   NEW_MODELS_ENABLED?: string; // "true" opens the new models to every caller; until then only team-allowance calls may name one (new features ship switched off)
   TRIALED_JUDGES?: string; // new models that passed a judge trial, the only ones that may judge (default: none)

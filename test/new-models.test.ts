@@ -51,7 +51,7 @@ const NEW_COVERED = NEW.filter((m) => m !== ASTRA);
 /** A three-company review-3 panel naming m last: Opus, then Luna, or Argon where m is OpenAI's own (Sol, Astra). */
 const trio = (m: string) => [OPUS, m.startsWith("openai/") ? ARGON : LUNA, m];
 /** The judge settings wrangler.jsonc ships (as in judge-no-claude.test.ts). */
-const SHIPPED = { JUDGE_MODEL: FLASH, JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, FLASH].join(","), REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(",") };
+const SHIPPED = { JUDGE_MODEL: FLASH, JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, FLASH].join(","), REVIEW_3_MODELS: [OPUS, SOL, NEON].join(",") };
 
 /** New models open to every caller (the switch on), and a team-allowance caller (who may name one while it's off). */
 const OPEN = { NEW_MODELS_ENABLED: "true" };
@@ -94,7 +94,8 @@ test("new models: the default list is Carbon, Neon, Hydrogen and 3.8 Flash; NEW_
   for (const m of NEW) assert.ok(isNewModel({}, m), m);
   for (const m of [OPUS, LUNA, ARGON, FLASH, MISTRAL]) assert.ok(!isNewModel({}, m), m);
   // No default list holds a new model, and the shipped settings give no problem.
-  for (const list of [DEFAULT_MODEL_POOL, DEFAULT_OPT_IN_MODELS, DEFAULT_REVIEW_3_MODELS, DEFAULT_MULTI_PART_EXCLUDE]) for (const m of NEW) assert.ok(!list.split(",").includes(m), `${m} in a default list`);
+  for (const list of [DEFAULT_MODEL_POOL, DEFAULT_OPT_IN_MODELS, DEFAULT_MULTI_PART_EXCLUDE]) for (const m of NEW) assert.ok(!list.split(",").includes(m), `${m} in a default list`);
+  assert.deepEqual(DEFAULT_REVIEW_3_MODELS.split(",").filter((m) => NEW.includes(m)), [SOL, NEON], "review-3's default panel holds exactly the two decided after their trials");
   assert.deepEqual(newModelsProblems({}), []);
   assert.deepEqual(newModelsProblems(SHIPPED), []);
 });
@@ -135,13 +136,18 @@ test("new models ship switched off: until NEW_MODELS_ENABLED is exactly \"true\"
     assert.deepEqual((await reviewCommitment("review", env, [NEON], undefined, 0, NOV_24, TEAM_CALL)).models, [NEON]);
     // Requests that name none are as before, for everyone.
     assert.deepEqual((await reviewCommitment("review-3", env, [OPUS, LUNA, ARGON], undefined, 0, NOV_24)).models, [OPUS, LUNA, ARGON]);
-    assert.deepEqual((await reviewCommitment("review-3", env, undefined, undefined, 0, NOV_24)).models, [OPUS, LUNA, FLASH]);
+    // review-3's own default holds two new models: it's served to everyone, asked for or named, in full or in part.
+    assert.deepEqual((await reviewCommitment("review-3", env, undefined, undefined, 0, NOV_24)).models, [OPUS, SOL, NEON]);
+    assert.deepEqual((await reviewCommitment("review-3", env, [OPUS, SOL, NEON], undefined, 0, NOV_24)).models, [OPUS, SOL, NEON]);
+    assert.deepEqual((await reviewCommitment("review-3", env, [SONNET, LUNA, NEON], undefined, 0, NOV_24)).models, [SONNET, LUNA, NEON]);
+    await assert.rejects(reviewCommitment("review-3", env, [OPUS, SOL, CARBON], undefined, 0, NOV_24), /^Error: google\/gemini-4-carbon is a new model that isn't open yet/, "only the one that isn't on the default is named");
+    await assert.rejects(reviewCommitment("review", env, [SOL], undefined, 0, NOV_24), /openai\/gpt-6-sol is a new model that isn't open yet/, "review has its own default, Claude Sonnet alone");
     assert.equal((await reviewCommitment("review-3", env, "rotate", undefined, 0, NOV_24)).models.length, 3);
   }
   assert.equal(newModelsNotOpen([NEON]), "google/gemini-4-neon is a new model that isn't open yet: the service is trying it first. GET /reviewers lists new_models and says when they open.");
 });
 
-test("new models: never drawn (the draw's candidates are the pool alone, checked on the candidate list) and never a default", async () => {
+test("new models: never drawn (the draw's candidates are the pool alone, checked on the candidate list), and a default only on review-3, as decided", async () => {
   // "rotate" draws from modelPool, and the commitment records the candidates it drew from.
   for (const tier of ["review", "review-3"] as const) {
     const c = await reviewCommitment(tier, {}, "rotate", undefined, 0, NOV_24);
@@ -159,7 +165,8 @@ test("new models: never drawn (the draw's candidates are the pool alone, checked
   assert.deepEqual([...seen].sort(), [...modelPool({})].sort(), "every pool model can be drawn, and nothing else");
   // Defaults: the tiers' own models with no settings and with the shipped ones.
   for (const env of [{}, SHIPPED]) {
-    for (const m of [...reviewModels("review", env), ...reviewModels("review-3", env)]) assert.ok(!NEW.includes(m), `${m} is a review default`);
+    for (const m of reviewModels("review", env)) assert.ok(!NEW.includes(m), `${m} is a review default`);
+    assert.deepEqual(reviewModels("review-3", env), [OPUS, SOL, NEON], "review-3's default is the one exception, by the code's own list");
   }
   for (const tier of ["judge", "judge-2"] as const) for (const m of defaultJudgeModels({ ...SHIPPED }, tier)) assert.ok(!NEW.includes(m), `${m} is a ${tier} default`);
 });
@@ -179,13 +186,23 @@ test("new models: each bad setting is a problem that names its entry", () => {
   // no price row
   assert.match(p({ NEW_MODELS: "google/gemini-5-unpriced" }), /NEW_MODELS: google\/gemini-5-unpriced has no row in the price table/);
   // a default of any tier: each setting that picks default models, a list or a single model
-  for (const key of ["REVIEW_3_MODELS", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"])
+  for (const key of ["REVIEW_3_MODELS", "ADVICE_3_MODELS", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"])
     assert.match(p({ [key]: `${LUNA},${HYDROGEN}` }), new RegExp(`${key} gives google/gemini-4-hydrogen, a new model \\(NEW_MODELS\\)`), key);
   for (const key of ["REVIEW_MODEL", "JUDGE_MODEL"]) assert.match(p({ [key]: HYDROGEN }), new RegExp(`${key} gives google/gemini-4-hydrogen, a new model`), key);
   // ... and the code's own defaults count: a default reviewer or judge listed as new, with a pool that doesn't hold it
-  assert.match(p({ MODEL_POOL: [SONNET, LUNA, ARGON].join(","), NEW_MODELS: OPUS }), /REVIEW_3_MODELS gives claude-opus-5-5, a new model/);
+  assert.match(p({ MODEL_POOL: [OPUS, LUNA, ARGON].join(","), NEW_MODELS: SONNET }), /REVIEW_MODEL gives claude-sonnet-5-5, a new model/);
+  // review-3's default may hold the new models of the code's own default panel, in any mix, and no other new model
+  for (const ok of [[OPUS, SOL, NEON], [SONNET, SOL, ARGON], [OPUS, LUNA, NEON]]) assert.equal(p({ REVIEW_3_MODELS: ok.join(",") }), "", ok.join(","));
+  assert.equal(p({ REVIEW_3_MODELS: [OPUS, SOL, CARBON].join(",") }), "REVIEW_3_MODELS gives google/gemini-4-carbon, a new model (NEW_MODELS): a new model is never drawn and never a default. Change REVIEW_3_MODELS, or take google/gemini-4-carbon out of NEW_MODELS once its trials are done.");
+  assert.match(p({ REVIEW_3_MODELS: [OPUS, ASTRA, NEON].join(",") }), /^REVIEW_3_MODELS gives openai\/gpt-6-astra, a new model [^|]*$/);
+  // ... spaces and a comma too many hide nothing, and spoil nothing
+  for (const key of ["REVIEW_3_MODELS", "ADVICE_3_MODELS"]) assert.match(p({ [key]: ` ${OPUS} , ${ASTRA},${ARGON} ,` }), new RegExp(`^${key} gives openai/gpt-6-astra, a new model [^|]*$`), key);
+  assert.equal(p({ REVIEW_3_MODELS: ` ${OPUS} , ${SOL}, ${NEON} ,` }), "");
+  // ... and in fourth place it's named beside the model too many, not hidden by it
+  assert.match(p({ REVIEW_3_MODELS: [OPUS, SOL, NEON, ASTRA].join(",") }), /^REVIEW_3_MODELS gives [^|]*: review-3 takes three models [^|]* \| REVIEW_3_MODELS gives openai\/gpt-6-astra, a new model [^|]*$/);
+  for (const key of ["REVIEW_MODEL", "JUDGE_MODEL", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL", "MODEL_POOL"]) assert.match(p({ [key]: key === "MODEL_POOL" ? `${DEFAULT_MODEL_POOL},${SOL}` : SOL }), new RegExp(`${key} gives openai/gpt-6-sol, a new model`), `${key}: the exception is review-3's alone`);
   assert.match(p({ MODEL_POOL: [OPUS, LUNA, ARGON].join(","), NEW_MODELS: HAIKU }), /JUDGE_MODEL gives claude-haiku-5-5, a new model/);
-  assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_3_PRO_MODELS", "REVIEW_5_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);
+  assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_3_PRO_MODELS", "REVIEW_5_MODELS", "ADVICE_3_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);
   // review-5's panel may hold a new model (his decision of Nov 27: Carbon is in its default), but it needs five companies
   assert.equal(p({}), "", "the shipped defaults, review-5's Carbon included, are fine");
   assert.equal(p({ REVIEW_5_MODELS: `claude-fable-5-2,${LUNA},${HYDROGEN},deepseek/deepseek-v4-pro-0813,${MISTRAL}` }), "", "another new model in review-5's five is fine too");
@@ -444,8 +461,8 @@ routeTest("new models: the routes list them (GET /reviewers and GET /judge), eac
   const r = await (await app.fetch(new Request("https://x/reviewers"), env, ctx)).json();
   assert.deepEqual(r.new_models, NEW);
   assert.equal(r.new_models_open, false, "shipped switched off");
-  assert.match(r.new_models_note, /While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment \(on review-5, its own five are the exception/);
-  assert.match(r.new_models_note, /On review and review-3 they're never drawn by "rotate" and never a default \(review-5 has its own default and "rotate" pool, which tiers\["review-5"\] gives\); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers/);
+  assert.match(r.new_models_note, /While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment \(the ones on the default panel of review-3, review-3-pro or review-5 are the exception on that tier: naming one is taken as the default is\)/);
+  assert.match(r.new_models_note, /On review and review-3 they're never drawn by "rotate", and never a default except where the service decided it after its own trials \(tiers\["review-3"\]\.models gives review-3's default panel; review-5 has its own default and "rotate" pool, which tiers\["review-5"\] gives\); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers/);
   assert.equal((await (await app.fetch(new Request("https://x/reviewers"), { ...env, ...OPEN }, ctx)).json()).new_models_open, true);
   for (const m of NEW) assert.ok(!r.model_pool.includes(m) && !r.opt_in_models.includes(m), `${m} in another list`);
   assert.deepEqual(r.opt_in_models, optInModels({}), "opt_in_models keeps its form");

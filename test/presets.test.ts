@@ -178,7 +178,7 @@ function service(extra: Record<string, unknown> = {}) {
   _resetHealthCaches();
   const e: any = {
     ...keys,
-    REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(","),
+    REVIEW_3_MODELS: [OPUS, SOL, NEON].join(","),
     PAY_TO: "0x0000000000000000000000000000000000000001", NETWORK: "base-sepolia", PAYMENTS_ENABLED: "false", STAGING: "true",
     FAKE_AI: "true", FAKE_AI_DELAY_MS: "1-5", ANTHROPIC_API_KEY: "fake", OPENROUTER_API_KEY: "fake",
     FREE_REVIEW_DAILY_BUDGET_USD: "3.00",
@@ -210,7 +210,7 @@ routeTest("a review-3 with the code-review preset: its panel, criteria and promp
   assert.ok(r.body.votes.every((v: any) => typeof v.total === "number"));
   const pay = await req(service({ PAYMENTS_ENABLED: "true" }), "/review-3", { ...WORK, preset: "code-review" });
   assert.equal(pay.status, 402);
-  assert.match(JSON.stringify(pay.body), /"maxAmountRequired":"200000"/, "review-3's standard price");
+  assert.match(JSON.stringify(pay.body), /"maxAmountRequired":"300000"/, "review-3's standard price, $0.30");
   // no preset: v3, no preset field
   const plain = await req(e, "/review-3", WORK);
   assert.equal(plain.body.receipt.payload.reviewers.prompt_sha256, V5_PROMPT);
@@ -226,7 +226,7 @@ routeTest("own criteria and panel win; free reviews keep the default panel; the 
   assert.equal(own.body.receipt.payload.preset.criteria_from, "request");
   const free = await req(e, "/free/review-3", { ...WORK, preset: "code-review" });
   assert.equal(free.status, 200, JSON.stringify(free.body).slice(0, 300));
-  assert.deepEqual(free.body.receipt.payload.reviewers.models, [OPUS, LUNA, FLASH]);
+  assert.deepEqual(free.body.receipt.payload.reviewers.models, [OPUS, SOL, NEON]);
   assert.equal(free.body.receipt.payload.preset.panel_from, "tier default");
   assert.equal(free.body.receipt.payload.reviewers.format_version, REVIEW_PRESET_FORMAT_VERSION);
   const one = await req(e, "/review", { ...WORK, preset: "fact-check" });
@@ -283,7 +283,7 @@ routeTest("the evidence preset on one piece and on several: its criteria only wh
   assert.equal(one.status, 200, JSON.stringify(one.body).slice(0, 300));
   assert.deepEqual(one.body.receipt.payload.preset, { ...want, criteria_from: "preset" });
   assert.deepEqual(one.body.receipt.payload.criteria, findPreset("evidence")!.criteria);
-  assert.deepEqual(one.body.receipt.payload.reviewers.models, [OPUS, LUNA, FLASH], "review-3's default panel");
+  assert.deepEqual(one.body.receipt.payload.reviewers.models, [OPUS, SOL, NEON], "review-3's default panel");
   const own = await req(e, "/review-3", { task, output: log, preset: "evidence", criteria: [{ name: "crash fixed", weight: 1 }] });
   assert.equal(own.status, 200, JSON.stringify(own.body).slice(0, 300));
   assert.deepEqual(own.body.receipt.payload.criteria, [{ name: "crash fixed", weight: 1 }]);
