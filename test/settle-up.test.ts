@@ -485,3 +485,33 @@ t("the store fails between writing the payment down and letting the wallet in: t
   assert.deepEqual((await w.ask("settled-up", { wallet: W, paid_micro: 50_000, tx: tx(1) })).body, { paid_micro: 50_000, owed_micro: 0, unblocked: true, permanent: false, strikes: 1, repeat: true, unplaced: false });
   assert.deepEqual([w.blocked(), settledEntries(w.record())], [[], [[50_000, tx(1)]]]);
 });
+
+t("the mark outlives the payment it stands for, so no second payment can follow while the first may still go through", async () => {
+  const w = await owing(), asked = (await call(w.e, "/settle-up", { wallet: W })).body.accepts[0];
+  assert.ok(asked.maxTimeoutSeconds * 1000 < SETTLE_MARK_MS, `a payment is good for ${asked.maxTimeoutSeconds} s, the mark for ${SETTLE_MARK_MS / 1000} s`);
+});
+
+t("a record that comes late takes off its own settle-up's mark, never the next one's", async () => {
+  const w = await owing();
+  let now = 1_800_000_000_000;
+  w.h.now = () => now;
+  const first = (await w.ask("settle-begin", { wallet: W })).body.mark;
+  now += SETTLE_MARK_MS;
+  await w.ask("settle-failure", { wallet: W, micro: 50_000, strike: false, detail: "x", pause_after: 99 });
+  const second = (await w.ask("settle-begin", { wallet: W })).body.mark;
+  assert.equal((await w.ask("settled-up", { wallet: W, paid_micro: 50_000, tx: tx(1), mark: first })).body.owed_micro, 50_000);
+  assert.equal(w.record().settling, second, "the second settle-up is still under way");
+  assert.equal((await w.ask("settled-up", { wallet: W, paid_micro: 50_000, tx: tx(2), mark: second })).body.unblocked, true);
+  assert.equal(w.record().settling, undefined);
+});
+
+t("payments that no record can take are all kept, each once: a second one of the same wallet, and another wallet's", async () => {
+  const w = await owing(), V = "0x" + "4".repeat(40);
+  const recs: any = w.m.d.get("wallet_records");
+  recs[W].strikes = "?";
+  w.m.d.set("wallet_records", recs);
+  const told = [];
+  for (const [wallet, n] of [[W, 1], [W, 2], [V, 1], [W, 1]] as [string, number][]) told.push((await w.ask("settled-up", { wallet, paid_micro: 50_000, tx: tx(n) })).body.repeat);
+  assert.deepEqual(told, [false, false, false, true]);
+  assert.deepEqual((w.m.d.get("settle_up_unplaced") as any[]).map((p) => [p.wallet, p.tx]), [[W, tx(1)], [W, tx(2)], [V, tx(1)]]);
+});
