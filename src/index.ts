@@ -25,7 +25,7 @@ import { fakeAiConfig } from "./fakeai.ts";
 import { adminNotOk, notOkEntries, noteHealthAnswer, publicNotOk } from "./health.ts";
 import type { AccountProblem } from "./providers.ts";
 import { PREJUDGE_BUDGET_MS, PREJUDGE_CALL_TIMEOUT_MS, checkPrejudge, chooseWriter, prejudgeConfig, prejudgeHow, prejudgeInfo, prejudgePayload, validatePrejudge, type PrejudgeDraft } from "./prejudge.ts";
-import { ADVICE_NOTE, ADVICE_TIER, adviceHow, advicePayload } from "./advice.ts";
+import { ADVICE_NOTE, ADVICE_TIER, DEFAULT_ADVICE_3_PRICE_USD, adviceHow, adviceModels, advicePayload } from "./advice.ts";
 import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
@@ -556,7 +556,7 @@ const PREJUDGE_WITH_PRESET = "prejudge and preset can't be sent together: a pres
 
 async function reviewGuard(c: any, next: any) {
   const path = routePath(c);
-  // The advice tier (advice.ts) runs on review-3's guard: its panel, consent, screens and slots.
+  // The advice tier (advice.ts) runs on review-3's guard (consent, screens, slots), with its own three advisors by default.
   const tier: ReviewTier = path === "/review-5" ? "review-5" : path === "/review-3-pro" ? "review-3-pro" : path === "/review-3" || path === "/advice-3" ? "review-3" : "review";
   const team = c.get("team") as TeamCaller | undefined;
   const t0 = Date.now();
@@ -582,7 +582,7 @@ async function reviewGuard(c: any, next: any) {
   let band: "standard" | "plus" | "medium" | "high";
   try {
     // A team-allowance call may name a new model before they're open to everyone (review.ts, judge.ts newModelsOpen).
-    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { team: !!team, preset: !!v.value.preset }, v.value.prejudge ? [v.value.prejudge.writer] : []);
+    commitment = await reviewCommitment(tier, path === "/advice-3" ? { ...c.env, REVIEW_3_MODELS: adviceModels(c.env).join(",") } : c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { team: !!team, preset: !!v.value.preset }, v.value.prejudge ? [v.value.prejudge.writer] : []);
     band = tier === "review" ? effortBand(v.value.effort, usualEffort(commitment.models[0])) : reviewPriceBand(tier, v.value.panel);
   } catch (e: any) {
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);
@@ -1512,11 +1512,10 @@ app.post("/review-5", (c) => handleReview(c, "review-5"));
 
 // ---------- the advice tier (advice.ts; DESIGN-v0.3): the team's route first ----------
 
-/** The advice tier's price for the team allowance until the pilot sets it: review-3's price times 1.5 (advice answers
- * run longer than review answers). ADVICE_3_PRICE_USD overrides it. */
+/** The advice tier's price for the team allowance: its own, whatever review-3 costs. ADVICE_3_PRICE_USD sets another. */
 function adviceCostMicro(env: Env): number {
   const set = String(env.ADVICE_3_PRICE_USD ?? "").trim();
-  const usd = set !== "" && Number.isFinite(Number(set)) && Number(set) > 0 ? Number(set) : (priceMicro(reviewPrices(env)["review-3"]) * 1.5) / 1_000_000;
+  const usd = set !== "" && Number.isFinite(Number(set)) && Number(set) > 0 ? Number(set) : DEFAULT_ADVICE_3_PRICE_USD;
   return Math.round(usd * 1_000_000);
 }
 
@@ -1534,7 +1533,7 @@ async function adviceGuard(c: any, next: any) {
   });
 }
 
-/** Advice: each of review-3's three models gives up to 5 suggestions, checked in code (advice.ts parseAdvice) and signed
+/** Advice: each of three models gives up to 5 suggestions, checked in code (advice.ts parseAdvice) and signed
  * side by side with no verdict. As with a review, a model that gives no usable answer fails the call: nothing is used. */
 async function handleAdvice(c: any) {
   const g = c.get("review") as

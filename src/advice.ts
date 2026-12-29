@@ -18,6 +18,14 @@ export const ADVICE_FORMAT_VERSION = "agent-referee-advice-v2";
 export const ADVICE_TIER = "advice-3";
 export const ADVICE_NOTE = "Suggestions only: this receipt doesn't say the work passed or failed.";
 
+/** The tier's own three advisors when a call names none, and its price on the team allowance. Both stand apart from
+ * review-3's: these three were tried together on 20 works, so a new default panel or price there changes neither.
+ * ADVICE_3_MODELS and ADVICE_3_PRICE_USD set them (settings.ts checks the models before anything is served). */
+export const DEFAULT_ADVICE_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash";
+export const DEFAULT_ADVICE_3_PRICE_USD = 0.3;
+export const adviceModels = (env: { ADVICE_3_MODELS?: string }): string[] =>
+  (env.ADVICE_3_MODELS || DEFAULT_ADVICE_3_MODELS).split(",").map((x) => x.trim()).filter(Boolean);
+
 /** One suggestion's limits. No minimum count: a model that finds fewer than 3 things worth saying says so with
  * nothing_further rather than padding (asking for a fixed number of items makes models invent some). */
 export const ADVICE_LIMITS = {
