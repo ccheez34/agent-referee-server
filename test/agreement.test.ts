@@ -63,6 +63,26 @@ test("every panel of three there can be: the count is the votes', the warning st
   assert.deepEqual(reviewAgreement("pass", [vote(0, "pass"), vote(1, "pass"), missingVote(3, FLASH, "x", false)]).otherwise, [{ reviewer: 3, model: FLASH, verdict: "cannot_assess", answered: false }], "a missing reviewer listed no problem in the work");
 });
 
+test("a reviewer that gave no answer is never counted as one that couldn't judge the work: every panel of five with one silent", () => {
+  let n = 0;
+  const V = REVIEW_VERDICTS;
+  for (const a of V) for (const b of V) for (const c of V) for (const d of V) for (let silent = 0; silent < 5; silent++) {
+    const said: ReviewVerdict[] = [a, b, c, d];
+    const votes = [0, 1, 2, 3, 4].map((i) => (i === silent ? missingVote(i + 1, `co${i}/m`, new Error("reviewer timed out after 235s"), false) : vote(i, said[i < silent ? i : i - 1], [], `co${i}/m`)));
+    const { verdict } = decideReview("majority", votes.map((v) => v.verdict));
+    const g = reviewAgreement(verdict, votes), line = reviewSummary(verdict, votes);
+    assert.equal(g.agree, said.filter((v) => v === verdict).length, line);
+    assert.deepEqual(g.otherwise.filter((o) => o.answered === false).map((o) => o.reviewer), [silent + 1], line);
+    assert.equal(g.agree + g.otherwise.length, 5, line);
+    assert.match(line, /1 gave no answer/);
+    n++;
+  }
+  assert.equal(n, 1280);
+  const four = [vote(0, "cannot_assess"), vote(1, "cannot_assess"), vote(2, "cannot_assess"), vote(3, "cannot_assess", [], "co3/m"), missingVote(5, "co4/m", new Error("reviewer timed out after 235s"), false)];
+  assert.equal(say(four), "cannot_assess, 4 of 5 reviewers; 1 gave no answer.");
+  assert.match(AGREEMENT_TEXT, /any that gave no answer, which never counts as agreeing/);
+});
+
 test("a receipt with the line checks out with a client that has never heard of it, single and in pieces", async () => {
   const input = { task: "Add 2 and 2 and give only the number.", output: "4" };
   const commitment = await reviewCommitment("review-3", { REVIEW_3_MODELS: THREE.join(",") });

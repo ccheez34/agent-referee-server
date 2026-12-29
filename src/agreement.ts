@@ -5,19 +5,21 @@
 import type { ReviewVerdict, ReviewVote } from "./review.ts";
 
 export type ReviewAgreement = {
-  /** Votes with the result's verdict (0 on a split), of all the panel's entries. */
+  /** Reviewers that answered with the result's verdict (0 on a split), of all the panel's entries. */
   agree: number;
   of: number;
-  /** Every reviewer that saw it otherwise, with the first problem it listed. */
+  /** Every other reviewer: one that saw it otherwise, with the first problem it listed, and one that gave no answer. */
   otherwise: { reviewer: number; model: string; verdict: ReviewVerdict; answered?: false; first_problem?: string }[];
 };
 
 export function reviewAgreement(result: ReviewVerdict | "split", votes: ReviewVote[]): ReviewAgreement {
+  // A reviewer that gave no answer stands in the votes as cannot_assess; it isn't one that looked and couldn't judge.
+  const agrees = (v: ReviewVote) => v.verdict === result && v.answered !== false;
   return {
-    agree: votes.filter((v) => v.verdict === result).length,
+    agree: votes.filter(agrees).length,
     of: votes.length,
     otherwise: votes
-      .filter((v) => v.verdict !== result)
+      .filter((v) => !agrees(v))
       .map((v) => ({ reviewer: v.reviewer, model: v.model, verdict: v.verdict, ...(v.answered === false ? { answered: false as const } : v.issues.length ? { first_problem: v.issues[0] } : {}) })),
   };
 }
@@ -36,4 +38,4 @@ export function reviewSummary(result: ReviewVerdict | "split", votes: ReviewVote
 
 /** GET /reviewers: what stands beside the verdict. */
 export const AGREEMENT_TEXT =
-  "result.agreement says how many of the reviewers' votes are the result's (agree, of) and lists every reviewer that saw it otherwise, with the first problem it listed; result.summary says it in one line. Both are signed in the receipt and follow from its votes, so anyone can check them. When a pass isn't everyone's, read what the others found before you rely on it.";
+  "result.agreement says how many of the reviewers' votes are the result's (agree, of) and lists every reviewer that saw it otherwise, with the first problem it listed, and any that gave no answer, which never counts as agreeing; result.summary says it in one line. Both are signed in the receipt and follow from its votes, so anyone can check them. When a pass isn't everyone's, read what the others found before you rely on it.";
