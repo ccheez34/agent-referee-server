@@ -469,10 +469,14 @@ t("a payment that no record could take is named in the log, and goes after 180 d
     assert.deepEqual(lines.map((l) => JSON.parse(l)), [{ health_event: "settle_up_unplaced", wallet: W, paid_micro: 50_000, tx: tx(1) }]);
     const list = () => (w.m.d.get("settle_up_unplaced") ?? []) as unknown[];
     const now = Date.now(), days = (n: number) => { w.h.now = () => now + n * 86_400_000; return w.h.alarm(); };
+    let next: number | null = null; // the time of the store's next look; nothing else in it is due here
+    (w.m.storage as any).setAlarm = async (at: number) => { next = at; };
+    w.m.d.set("wallet_records", {});
     await days(179);
-    assert.equal(list().length, 1);
+    assert.deepEqual([list().length, next], [1, now + 180 * 86_400_000], "it stays, and the store looks again tomorrow");
+    next = null;
     await days(181);
-    assert.equal(list().length, 0);
+    assert.deepEqual([list().length, next], [0, null], "it is gone, and there's nothing left to look at");
   } finally { f.restore(); }
 });
 
