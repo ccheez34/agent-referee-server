@@ -396,6 +396,14 @@ function whereOf(c: any) {
 }
 
 /** The amount (in micro-USDC) a payment header signs for, or 0 if it can't be read. */
+function paymentNonce(header: string | undefined): string | null {
+  try {
+    const n = JSON.parse(atob(header ?? ""))?.payload?.authorization?.nonce;
+    return typeof n === "string" && /^0x[0-9a-fA-F]{64}$/.test(n) ? n.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
 function paymentMicro(header: string | undefined): number {
   try {
     const v = Number(JSON.parse(atob(header ?? ""))?.payload?.authorization?.value);
@@ -1225,6 +1233,7 @@ app.post("/settle-up", async (c) => {
       );
       return { ...base, recorded: false, unblocked: false, note: `The payment went through, and writing it down failed on our side; it is being tried again. Look at GET /settle-up?wallet=${wallet} in a minute. If the wallet is still blocked then, don't pay again: write to hello@agentreferee.ai with this transaction.` };
     }
+    if (r.unplaced) console.error(JSON.stringify({ health_event: "settle_up_unplaced", wallet, paid_micro, tx }));
     const rest = { ...base, still_owes: r.owed_micro ? usd(r.owed_micro) : null, unblocked: r.unblocked, strikes: r.strikes };
     if (r.unblocked) return { ...rest, warning: "One strike is on file: another payment that fails to settle within 180 days bans this wallet for good." };
     if (r.permanent) return { ...rest, note: "The payment is on record, and this wallet can't pay here: another payment failed in the meantime and it is banned for good, or its record can't be read. Contact hello@agentreferee.ai with the wallet address and this transaction." };
@@ -1236,6 +1245,7 @@ app.post("/settle-up", async (c) => {
     { "/settle-up": { price: exactPrice(c.env.NETWORK || "base-sepolia", owed), network: (c.env.NETWORK || "base-sepolia") as any, config: { description: `Agent Referee: settle up ${usd(owed)} owed by ${wallet}, so it can pay again.`, mimeType: "application/json", maxTimeoutSeconds: 120 } } },
     facilitatorConfig(c.env) as any,
   ) as unknown as MiddlewareHandler;
+  const pay = async (): Promise<Response> => {
   let early: unknown;
   try {
     early = await mw(c, async () => {
@@ -1252,14 +1262,33 @@ app.post("/settle-up", async (c) => {
   }
   const settlement = c.res?.headers.get("x-payment-response");
   if (c.res?.status !== 200 || !settlement) {
+    const detail = mark !== undefined && c.res?.status === 402 ? String(((await c.res.clone().json().catch(() => null)) as any)?.error ?? "") : null;
+    if (detail !== null && classifyPaidResponse({ hadPayment: true, handlerRan: true, handlerStatus: 200, status: 402, errorText: detail }).kind === "facilitator_problem") {
+      // The payment service failed while it was settling, so the money may have been taken. The mark stays: it outlives the
+      // payment's own 120 seconds, and no second payment can follow until this one is either on the chain or void. The log
+      // names the payment by its nonce, which the coin's own contract answers for (authorizationState).
+      console.error(JSON.stringify({ health_event: "settle_up_unknown", wallet, paid_micro: signed, nonce: paymentNonce(header), detail: detail.slice(0, 120) }));
+      const unsure = c.json({ settled: "unknown", wallet, error: `The payment service didn't say whether your payment went through. Don't pay again yet. Look at your wallet in 3 minutes: if ${usd(signed)} has left it, write to hello@agentreferee.ai with the transaction; if not, pay again.` }, 502, { "retry-after": "180" });
+      c.res = undefined as any;
+      c.res = unsure;
+      return unsure;
+    }
     await settleEnd(c.env, wallet, mark);
-    return c.res; // the settlement failed: nothing was charged, still blocked
+    return c.res; // the settlement was refused: nothing was charged, still blocked
   }
   // The paywall already set c.res (so Hono would ignore a returned Response): replace it outright.
   const out = c.json(await done(paymentMicro(header) || owed, await settlementTx(settlement, header ?? "")), 200, { "x-payment-response": settlement });
   c.res = undefined as any;
   c.res = out;
   return out;
+  };
+  const work = pay();
+  // A payer may hang up while its payment is being settled, and the platform may then drop the request's work, unless it was
+  // handed over like this: the store would never hear of money that was taken.
+  try {
+    c.executionCtx.waitUntil(work.then(() => undefined, () => undefined));
+  } catch {}
+  return work;
 });
 
 // Wallets refused because a payment didn't settle after the work was delivered. GET lists them; POST {"wallet":"0x..."}

@@ -126,7 +126,11 @@ export class Health {
     const dated = (e: UnjudgedEntry) => !!e?.refunded && Number.isFinite(e.refunded_at);
     const left = list.filter((e) => !(dated(e) && e.refunded_at! + KEEP_SETTLED_MS <= now));
     if (undated.length || left.length < list.length) await st.put("unjudged", left);
-    if (due.some(([, at]) => at > now && at < Infinity) || left.some(dated)) await st.setAlarm(now + DAY_MS);
+    // A payment that no record took goes when a settled record would. One whose date can't be read stays, for a person.
+    const loose = (await st.get<UnplacedPayment[]>("settle_up_unplaced")) ?? [];
+    const kept = loose.filter((p) => !(Number.isFinite(p?.at) && p.at + KEEP_SETTLED_MS <= now));
+    if (kept.length < loose.length) await st.put("settle_up_unplaced", kept);
+    if (due.some(([, at]) => at > now && at < Infinity) || left.some(dated) || kept.some((p) => Number.isFinite(p?.at))) await st.setAlarm(now + DAY_MS);
   }
 
   /** The daily look. If it fails, the next one is a day away: left to the platform, a failing alarm is tried again a few
@@ -295,11 +299,12 @@ export class Health {
         r.owed_micro = Math.max(0, r.owed_micro - paid);
       }
       if (r.settling !== undefined && r.settling === body?.mark) delete r.settling;
+      // Written down first, let in after: when the second step fails, the next try finds the payment and lets the wallet in.
+      recs[wallet] = r;
+      await st.put("wallet_records", recs);
       const blocked = (await st.get<string[]>("blocked_wallets")) ?? [];
       const clear = r.owed_micro === 0 && !r.permanent;
       if (clear && blocked.includes(wallet)) await st.put("blocked_wallets", blocked.filter((w) => w !== wallet));
-      recs[wallet] = r;
-      await st.put("wallet_records", recs);
       await this.tidy();
       return json(200, { paid_micro: paid, owed_micro: r.owed_micro, unblocked: clear, permanent: r.permanent, strikes: r.strikes.length, repeat, unplaced: false });
     }

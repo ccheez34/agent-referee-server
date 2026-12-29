@@ -292,7 +292,7 @@ test("the clean-up waits for nothing but storage, so no other request can write 
   const h = new Health({ storage } as any);
   h.now = () => T0;
   await h.alarm();
-  assert.deepEqual([Object.keys(data.get("wallet_records") as object), data.get("unjudged"), ops, waits], [[B], [], 6, 0]);
+  assert.deepEqual([Object.keys(data.get("wallet_records") as object), data.get("unjudged"), ops, waits], [[B], [], 7, 0]);
 });
 
 test("a failing clean-up says so in the log once, by the kind of error alone, and again only after it has worked", async () => {

@@ -405,3 +405,83 @@ t("every debt is asked for in whole units, in the payment library's own coin for
     }
   }
 });
+
+/** A payment service that loses its answer at the first settlement: the money is taken, and the caller never hears of it. */
+function loses(how: "drops" | "500") {
+  const orig = globalThis.fetch, taken: string[] = [];
+  globalThis.fetch = (async (u: any, init: any) => {
+    const url = String(u), payer = init?.body ? JSON.parse(init.body)?.paymentPayload?.payload?.authorization?.from : undefined;
+    if (url.endsWith("/verify")) return new Response(JSON.stringify({ isValid: true, payer }), { status: 200 });
+    if (!url.endsWith("/settle")) return orig(u, init);
+    taken.push(tx(taken.length + 1));
+    if (taken.length === 1 && how === "drops") throw new TypeError("fetch failed");
+    if (taken.length === 1) return new Response("{}", { status: 500 });
+    return new Response(JSON.stringify({ success: true, transaction: taken.at(-1), network: "base-sepolia", payer }), { status: 200 });
+  }) as any;
+  return { taken, restore: () => (globalThis.fetch = orig) };
+}
+
+t("the payment service loses its answer while it settles: the payer is told not to pay again yet, the mark stays, and the log names the payment", async () => {
+  for (const how of ["drops", "500"] as const) {
+    const w = await owing(), f = loses(how);
+    let now = Date.now();
+    w.h.now = () => now;
+    try {
+      const { out: p, lines } = await quiet(() => call(w.e, "/settle-up", { wallet: W }, pay));
+      assert.equal(p.status, 502, JSON.stringify(p.body));
+      assert.deepEqual([p.body.settled, p.headers.get("retry-after")], ["unknown", "180"]);
+      assert.match(p.body.error, /Don't pay again yet\. .* if \$0\.05 has left it, write to hello@agentreferee\.ai with the transaction; if not, pay again\.$/);
+      const log = lines.map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((l) => l.health_event);
+      assert.deepEqual(log.map((l) => [l.health_event, l.wallet, l.paid_micro, l.nonce]), [["settle_up_unknown", W, 50_000, "0x" + "1".repeat(64)]]);
+      const second = await call(w.e, "/settle-up", { wallet: W }, { "x-payment": payHeader(W, "50000", 2) });
+      assert.deepEqual([second.status, f.taken.length], [409, 1], "no second payment while the first may still go through");
+      assert.deepEqual([w.blocked(), w.record().owed_micro], [[W], 50_000]);
+      now += SETTLE_MARK_MS;
+      assert.equal((await call(w.e, "/settle-up", { wallet: W }, { "x-payment": payHeader(W, "50000", 3) })).status, 200, "and after its time the wallet can pay");
+    } finally { f.restore(); }
+  }
+});
+
+t("the payer hangs up while its payment is being settled: the work was handed to the platform, so the store still hears of it", async () => {
+  const w = await owing(), f = fakeFacilitator("ok"), handed: Promise<unknown>[] = [];
+  try {
+    // Nobody waits for the answer: only what was handed over is waited for, as the platform does it.
+    void app.fetch(new Request("https://x/settle-up", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7", ...pay }, body: JSON.stringify({ wallet: W }) }), w.e, { waitUntil: (p: Promise<unknown>) => handed.push(p), passThroughOnException() {} });
+    for (let i = 0; i < 50 && !handed.length; i++) await soon(2);
+    assert.ok(handed.length, "handed over");
+    await handed[0];
+    assert.deepEqual([w.blocked(), settledEntries(w.record())], [[], [[50_000, tx(1)]]]);
+  } finally { f.restore(); }
+});
+
+t("a payment that no record could take is named in the log, and goes after 180 days like a settled record", async () => {
+  const w = await owing(), f = fakeFacilitator("ok");
+  let once = 1;
+  w.health.before = (action) => {
+    if (action !== "settled-up" || once-- <= 0) return;
+    const recs: any = w.m.d.get("wallet_records");
+    recs[W].strikes = "?";
+    w.m.d.set("wallet_records", recs);
+  };
+  try {
+    const { out: p, lines } = await quiet(() => call(w.e, "/settle-up", { wallet: W }, pay));
+    assert.equal(p.status, 200, JSON.stringify(p.body));
+    assert.deepEqual(lines.map((l) => JSON.parse(l)), [{ health_event: "settle_up_unplaced", wallet: W, paid_micro: 50_000, tx: tx(1) }]);
+    const list = () => (w.m.d.get("settle_up_unplaced") ?? []) as unknown[];
+    const now = Date.now(), days = (n: number) => { w.h.now = () => now + n * 86_400_000; return w.h.alarm(); };
+    await days(179);
+    assert.equal(list().length, 1);
+    await days(181);
+    assert.equal(list().length, 0);
+  } finally { f.restore(); }
+});
+
+t("the store fails between writing the payment down and letting the wallet in: the next try lets it in, and the payment stands once", async () => {
+  const w = await owing(), put = w.m.storage.put;
+  let bad = 1;
+  (w.m.storage as any).put = async (k: string, v: unknown) => { if (k === "blocked_wallets" && bad-- > 0) throw new Error("the disk says no"); return put(k, v); };
+  await assert.rejects(w.ask("settled-up", { wallet: W, paid_micro: 50_000, tx: tx(1) }));
+  assert.deepEqual([w.blocked(), settledEntries(w.record())], [[W], [[50_000, tx(1)]]], "written down, not let in yet");
+  assert.deepEqual((await w.ask("settled-up", { wallet: W, paid_micro: 50_000, tx: tx(1) })).body, { paid_micro: 50_000, owed_micro: 0, unblocked: true, permanent: false, strikes: 1, repeat: true, unplaced: false });
+  assert.deepEqual([w.blocked(), settledEntries(w.record())], [[], [[50_000, tx(1)]]]);
+});
