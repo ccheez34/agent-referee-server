@@ -22,6 +22,7 @@ What you still take on the operator's word is listed in the client README under 
 | `src/logic.ts` | Pure logic: validation, commitments, joint randomness, canonical JSON, prices |
 | `src/judge.ts` | Judge prompts (versioned and fingerprinted), panels, vote combining, model calls (Anthropic directly; Google and OpenAI through OpenRouter) |
 | `src/review.ts` | Sealed review: reviewer prompt, parsing, decision rule, receipt payload |
+| `src/agreement.ts` | How far a review's reviewers agreed, said beside the verdict |
 | `src/ledger.ts` | Per-wallet records and free-review allowances (one global object) and, in 16 shards by caller, the daily demo quotas and failed-review limits |
 | `src/gate.ts`, `src/gateclient.ts` | Admission gates: one Durable Object per AI provider pool caps how many calls run at once; extra requests wait briefly or get "busy, nothing charged" |
 | `src/providers.ts` | What a provider's answer means: rate limits, spend caps, credit errors, rate-limit headers |

@@ -234,6 +234,8 @@ const words = (v) => String(v ?? "?").replaceAll("_", " "); // plain text: alway
 const VERDICTS = ["pass", "needs_changes", "fail", "cannot_assess", "split"];
 const vclass = (v) => (VERDICTS.includes(v) ? v : "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+// The service's one line on how far the reviewers agreed, signed in the receipt: a pass that isn't clean stands out.
+const agreedLine = (r) => (typeof r?.summary === "string" ? `<p class="${r.verdict === "pass" && r.summary.includes("Not a clean pass") ? "warn" : "muted"}">${esc(r.summary)}</p>` : "");
 
 async function api(method, path, body) {
   let r;
@@ -527,6 +529,7 @@ async function runReview(task, output, tier, panel, btn, outEl, used = null) {
     outEl.innerHTML = `${checkBox(check, extra)}
       ${good ? "" : `<p class="bad"><strong>Unverified:</strong> the result below couldn't be confirmed from the receipt.</p>`}
       <p class="verdict ${vclass(p.result.verdict)}">${esc(words(p.result.verdict))}</p>
+      ${agreedLine(p.result)}
       ${used ? `<p class="muted">Checked against the task drafted from your question by <code>${esc(used.writer)}</code>.${swapped ? " That model is one of the usual reviewers here, so the service picked the reviewers at random without it." : ""}</p>` : ""}
       <div class="votes">${p.votes.map((v) => `<div class="vote"><strong class="${vclass(v?.verdict)}">${esc(words(v?.verdict))}</strong> · <code>${esc(v?.model)}</code> <span class="muted">(${esc(v?.confidence)} confidence)</span>
         ${Array.isArray(v?.issues) && v.issues.length ? `<ul>${v.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
@@ -657,6 +660,7 @@ async function checkPasted() {
   }
   const good = check.ok === true && sigProblem.length === 0;
   return `${checkBox(check, sigProblem, !officialSig, note)}<p class="verdict">${good ? "" : "<span class='bad'>Unverified claim:</span> "}${headline}</p>
+    ${good && p.type === "review" ? agreedLine(p.result) : ""}
     ${wrapped ? `<p class="muted">This was a saved receipt file: the page checked the signed receipt inside it, and ignored the file's other fields.</p>` : ""}`;
 }
 </script>

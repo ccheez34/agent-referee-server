@@ -14,6 +14,7 @@ import { namesForRefusal, allowedModels, choosePanel, companyOf, priceCapChecked
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import { CLAUDE_REVIEWER_SETTINGS, EFFORT_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, reviewModels, type ReviewCommitment, type ReviewEffort, type ReviewVote, type ReviewerHow } from "./review.ts";
+import { reviewAgreement, reviewSummary } from "./agreement.ts";
 
 export type MultiTier = "review-3x2" | "review-3x3";
 export const MULTI_TIERS: MultiTier[] = ["review-3x2", "review-3x3"];
@@ -700,7 +701,13 @@ export async function multiReviewPayload(opts: {
     ...(opts.input.preset ? { preset: await presetRecord(opts.input.preset) } : {}),
     reviewers: opts.commitment,
     votes: opts.votes.map((v) => ({ ...v, issues_dropped: v.issues_dropped ?? 0 })),
-    result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
+    result: {
+      verdict: decision.verdict,
+      tally: decision.tally,
+      unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1,
+      agreement: reviewAgreement(decision.verdict, opts.votes),
+      summary: reviewSummary(decision.verdict, opts.votes),
+    },
     note:
       "A review records what these AI models said about this exact task and these exact pieces, all chosen by the agent that paid. Each reviewer read every piece in one call. It is not a guarantee the work is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict.",
   };
