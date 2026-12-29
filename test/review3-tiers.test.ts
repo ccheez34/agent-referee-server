@@ -77,7 +77,7 @@ test("review-3-pro: Fable, Astra, Carbon by default, majority, three companies; 
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_3_PRO_MODELS: [...PRO, KIMI].join(",") }).join(" | "), /review-3-pro takes three/);
   // review-3's own list and the advice tier's the same way: fewer reviewers, or one company twice, never at the full price
   for (const key of ["REVIEW_3_MODELS", "ADVICE_3_MODELS"])
-    for (const bad of [[OPUS], [OPUS, SOL], [OPUS, SOL, SOL], [OPUS, FABLE, SOL], [OPUS, SOL, NEON, KIMI]])
+    for (const bad of [[OPUS], [OPUS, SOL], [OPUS, SOL, SOL], [OPUS, FABLE, SOL], [OPUS, SOL, NEON, KIMI], [OPUS, "claude-sonnet-5-5", SOL, NEON]])
       assert.match(newModelsProblems({ ...SHIPPED, [key]: bad.join(",") }).join(" | "), new RegExp(`${key} gives [^|]*: (review-3|the advice tier) takes three models from three different companies`), `${key}: ${bad.join(",")}`);
   // the advice tier's default can't be a new model either
   assert.match(newModelsProblems({ ...SHIPPED, ADVICE_3_MODELS: [OPUS, SOL, NEON].join(",") }).join(" | "), /ADVICE_3_MODELS gives openai\/gpt-6-sol, a new model/);

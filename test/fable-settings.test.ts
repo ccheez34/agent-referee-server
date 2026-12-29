@@ -179,4 +179,6 @@ routeTest("public review-3 refuses Fable before payment (nothing charged); the t
   const r = await req(service(), "/reviewers");
   assert.deepEqual(r.body.stronger_models, [ASTRA]);
   assert.match(r.body.timeouts, /Claude Fable, GPT-6 Astra.*one call of 235 seconds/);
+  assert.match(r.body.timeouts, new RegExp(`Claude Opus gets ${CLAUDE_REVIEWER_SETTINGS[OPUS].callTimeoutMs / 1000};`), "the page's number is the code's");
+  assert.match(r.body.timeouts, /Claude Opus gets 130;/);
 });
