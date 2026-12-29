@@ -39,7 +39,7 @@ import {
   MULTI_JUDGE_RECEIPT_FORMAT, MULTI_JUDGE_SYSTEM, MULTI_JUDGE_TIMEOUT_MS, MULTI_JUDGE_TIERS, isMultiJudgeTier, multiJudgePromptSha,
 } from "./multijudge.ts";
 
-import { NOTICE_VERSION, consentCheck, consentRecorded, consentRequired, consentTag, notice } from "./consent.ts";
+import { NOTICE_VERSION, consentCheck, mayRead, consentRecorded, consentRequired, consentTag, notice } from "./consent.ts";
 
 export { MatchRoom, Ledger, Gate, Health };
 
@@ -599,7 +599,7 @@ async function reviewGuard(c: any, next: any) {
   if (v.value.effort) commitment = { ...commitment, effort: { level: v.value.effort, max_tokens: EFFORT_SETTINGS[v.value.effort].maxTokens } };
   if (missingReviewKey(c.env, commitment.models)) return err(503, "Sealed review is temporarily unavailable. Nothing was charged.");
   // The consent step, before the paywall and any model call (consent.ts): nothing is charged for the notice.
-  const consent = consentCheck(c, body, commitment.models, "Nothing was charged.");
+  const consent = consentCheck(c, body, mayRead(commitment), "Nothing was charged.");
   if (consent) return consent;
   c.set("consent", consentTag(c, body));
   const paying = c.env.PAYMENTS_ENABLED === "false" || !!c.req.header("x-payment") || !!team;
@@ -729,7 +729,7 @@ async function multiGuard(c: any, next: any) {
   }
   if (missingReviewKey(c.env, commitment.models)) return err(503, "Sealed review is temporarily unavailable. Nothing was charged.");
   // The consent step, before the paywall and any model call (consent.ts): nothing is charged for the notice.
-  const consent = consentCheck(c, body, commitment.models, "Nothing was charged.");
+  const consent = consentCheck(c, body, mayRead(commitment), "Nothing was charged.");
   if (consent) return consent;
   c.set("consent", consentTag(c, body));
   const paying = c.env.PAYMENTS_ENABLED === "false" || !!c.req.header("x-payment") || !!team;
@@ -1762,10 +1762,9 @@ async function teamJudgeGuard(c: any, next: any) {
   const drawn = await judgePanelFor(c.env, tier, v.value.panel);
   if (!drawn.ok) return err(drawn.status, `${drawn.error} Nothing was used.`);
   // The consent step, before the allowance and any judge's call (consent.ts): the rules and every position go to the
-  // judges. The notice names the drawn panel and every model the request named, so a set drawn at the next call is
-  // covered too.
+  // judges. The notice names every model that a draw can take (consent.ts, mayRead), so the next call's panel is covered.
   const drawnModels: string[] = (drawn.judge.panel ?? [{ model: drawn.judge.model }]).map((p: { model: string }) => p.model);
-  const consent = consentCheck(c, body, [...new Set([...drawnModels, ...namedModels(v.value.panel)])], "Nothing was used.");
+  const consent = consentCheck(c, body, mayRead({ models: [...drawnModels, ...namedModels(v.value.panel)], panel_selection: drawn.judge.panel_selection }), "Nothing was used.");
   if (consent) return consent;
   c.set("consent", consentTag(c, body));
   // Both seats' price, as two paying agents would pay to join.
@@ -2201,7 +2200,7 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
     return err(400, `${String(e?.message ?? e)} Your free review wasn't used.`);
   }
   if (missingReviewKey(c.env, commitment.models)) return err(503, "Sealed review is temporarily unavailable. Your free review wasn't used.");
-  const consent = consentCheck(c, body, commitment.models, "Your free review wasn't used.");
+  const consent = consentCheck(c, body, mayRead(commitment), "Your free review wasn't used.");
   if (consent) return consent;
   c.set("consent", consentTag(c, body));
   // Not for ext: those requests come from the hosted MCP server's own location, not the person's. A legal pause

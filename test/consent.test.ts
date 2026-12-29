@@ -5,7 +5,7 @@ import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Ledger } from "../src/ledger.ts";
 import { MatchRoom } from "../src/match.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
-import { NOTICE_VERSION, SERVICE_KEEPING, consentCheck, listedCompanies, notice, noticeText } from "../src/consent.ts";
+import { NOTICE_VERSION, SERVICE_KEEPING, consentCheck, listedCompanies, notice, noticeText, mayRead } from "../src/consent.ts";
 import { createHash } from "node:crypto";
 import { allowedModels, companyOf, judgeAllowed } from "../src/judge.ts";
 import { readFile } from "node:fs/promises";
@@ -508,4 +508,34 @@ t("with the step off, the pre-judge and the team's judging route are unchanged, 
   assert.equal(tj.status, 200, JSON.stringify(tj.body));
   assert.ok(!("consent_version" in tj.body.receipt.payload));
   assert.ok(await verified(tj.body.receipt));
+});
+
+t("a panel that is drawn again at the next call: every notice names the same companies, all that a draw can take", async () => {
+  const work = { task: "Add 2 and 2 and give only the number.", output: "4" };
+  const OPUS = "claude-opus-5-5", LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", DS = "deepseek/deepseek-v4-pro-0813";
+  for (const [path, body, headers] of [
+    ["/free/review", { ...work, panel: "rotate" }, {}],
+    ["/team/review-5", { ...work, panel: "rotate" }, team],
+    ["/team/review-3", { ...work, panel: [[OPUS, LUNA, ARGON], [OPUS, LUNA, DS]] }, team],
+    ["/team/judge-2", { ...judged, panel: "rotate" }, team],
+    ["/team/judge-3", { ...judged, panel: { picks: { alpha: LUNA, beta: FLASH } } }, team],
+  ] as [string, any, any][]) {
+    const e = env(ON);
+    const seen = new Set<string>();
+    for (let i = 0; i < 25; i++) {
+      const r = await call(e, path, body, headers);
+      isNotice(r, `${path}, draw ${i + 1}`);
+      seen.add(JSON.stringify(r.body.notice.read_by.map((c: any) => c.company).sort()));
+    }
+    assert.equal(seen.size, 1, `${path}: ${[...seen].join(" and ")}`);
+  }
+});
+
+test("who may read a call's text: everybody a draw can take, for each way to put a panel together", () => {
+  const drawn = ["claude-opus-5-5", "openai/gpt-6-luna", "google/gemini-4-argon"], GROK = "x-ai/grok-4.7", KIMI = "moonshotai/kimi-k3.1-pro";
+  assert.deepEqual(mayRead({ models: drawn }), drawn, "the default panel");
+  assert.deepEqual(mayRead({ models: drawn, panel_selection: { mode: "custom" } }), drawn, "a named panel");
+  assert.deepEqual(mayRead({ models: drawn, panel_selection: { mode: "rotate", pool: [...drawn, GROK] } }), [...drawn, GROK], "rotate: the pool");
+  assert.deepEqual(mayRead({ models: drawn, panel_selection: { mode: "picks", picks: { alpha: drawn[1], beta: drawn[2] }, pool: [drawn[0], GROK, KIMI] } }), [...drawn, GROK, KIMI], "two picks: whoever may take the third seat");
+  assert.deepEqual(mayRead({ models: drawn, panel_selection: { mode: "random_set", options: [drawn, [drawn[0], GROK, KIMI]] } }), [...drawn, GROK, KIMI], "one of several sets: all of them");
 });

@@ -5,7 +5,7 @@
 // A model-bound call without the current version is answered 428 with the notice, before the paywall: nothing
 // is charged and nothing reaches a model. A changed notice gets a new version, so everyone is asked again.
 // The signed receipt records the version agreed to (consent_version). Switched on by CONSENT_REQUIRED = "true".
-import { companyOf } from "./judge.ts";
+import { companyOf, type PanelSelection } from "./judge.ts";
 
 /** Bump this whenever the companies, the keeping or the terms' wording change. */
 export const NOTICE_VERSION = "2026-12-22.1";
@@ -58,6 +58,14 @@ export function companiesFor(models: string[]) {
     if (!seen.has(k)) seen.set(k, { company: co.name, based: co.based });
   }
   return [...seen.values()];
+}
+
+/** Every model that may get this call's text. A panel that is drawn ("rotate", one of several agreed sets, or the seat
+ * beside two picks) is drawn again at the next call, the one that carries the consent, so the notice names all that a draw
+ * can take, not only the ones drawn for the notice. */
+export function mayRead(c: { models: string[]; panel_selection?: PanelSelection }): string[] {
+  const s = c.panel_selection;
+  return [...new Set([...c.models, ...(s?.mode === "rotate" || s?.mode === "picks" ? s.pool ?? [] : []), ...(s?.mode === "random_set" ? (s.options ?? []).flat() : [])])];
 }
 
 /** The notice for this call's own models (a named or rotated panel decides who reads the text). */
