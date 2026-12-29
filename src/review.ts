@@ -16,6 +16,7 @@ import { priceOn } from "./prices.ts";
 import { PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import type { PrejudgeUse } from "./prejudge.ts";
 import { reviewAgreement, reviewSummary } from "./agreement.ts";
+import type { ReviewLabels } from "./labels.ts";
 import { PanelShortError, allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
@@ -766,6 +767,8 @@ export async function reviewPayload(opts: {
   funding?: "free" | "team";
   /** The notice version the caller agreed to (consent.ts), when the consent step is on. */
   consent_version?: string;
+  /** The labels on the reviewers' problems (labels.ts), given after the votes; nothing here counts them. */
+  labels?: ReviewLabels;
 }) {
   const decision = decideReview(opts.commitment.decision_rule, opts.votes.map((v) => v.verdict));
   return {
@@ -794,6 +797,7 @@ export async function reviewPayload(opts: {
       agreement: reviewAgreement(decision.verdict, opts.votes),
       summary: reviewSummary(decision.verdict, opts.votes),
     },
+    ...(opts.labels ? { labels: opts.labels } : {}),
     note:
       "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict.",
   };

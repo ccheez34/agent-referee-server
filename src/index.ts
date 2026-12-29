@@ -15,9 +15,10 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
+  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type ReviewVote, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
 import { AGREEMENT_TEXT } from "./agreement.ts";
+import { LABELS_BUDGET_MS, LABELS_CALL_TIMEOUT_MS, LABELS_EXTRA_MS, LABELS_MIN_MS, LABELS_MODEL, NO_LABELS, labelsHow, labelsInfo, labelsMayRead, labelsMode, labelsRecord, labelsWanted, listedProblems, type LabeledProblem, type LabelsWork, type ReviewLabels } from "./labels.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
 import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
 import { acquireSlots, gateStats, gatesOn, poolsOfProvider, quickBusy, resetPools, type SlotLease } from "./gateclient.ts";
@@ -923,6 +924,7 @@ function docPrices(env: Env): Record<string, string> {
     ...reviewPrices(env),
     review_3_names: modelNames(reviewModels("review-3", env as any)),
     free_reviews: freeReviewsLabel(env),
+    ...(labelsMode(env) === "all" ? { labels: "on" } : {}),
     ...(multiOnForAll(env) ? { ...multiPrices(env), multi_reviews: "on" } : {}),
     ...(multiJudgeOnForAll(env) ? { multi_judges: "on" } : {}),
     ...(screenMode(env) !== "off" ? { content_rule: `${REQUEST_RULE} ${SUBMIT_RULE}` } : {}),
@@ -1407,6 +1409,51 @@ function runReviewers(c: any, commitment: any, input: any, lease: SlotLease, bud
   );
 }
 
+/** Once a review's votes are in: the labels on its problems (labels.ts), or why there are none; undefined when this review
+ * doesn't get any. Never throws and never waits past the review's own time, so nothing here can cost a review. */
+async function labelsFor(c: any, o: { tier: string; work: LabelsWork; models: string[]; votes: ReviewVote[]; t0: number; budgetMs: number; calls?: ReviewerCall[] }): Promise<ReviewLabels | undefined> {
+  if (!labelsWanted(c.env, o.tier, !!c.get("team"))) return undefined;
+  const started = Date.now();
+  const none = (why: keyof typeof NO_LABELS): ReviewLabels => {
+    console.log(`labels ${o.tier}: none after ${Date.now() - started}ms (${why})`);
+    stat(c, `labels_none_${why}`);
+    return { not_given: NO_LABELS[why] };
+  };
+  try {
+    const problems = listedProblems(o.votes);
+    if (!problems.length) return await labelsRecord([]);
+    if (!labelsMayRead(o.models)) return none("company");
+    const left = reviewBudget({ budgetMs: o.budgetMs + LABELS_EXTRA_MS, elapsedMs: started - o.t0, header: c.get("team") ? undefined : c.req.header("x-payment"), minMs: LABELS_MIN_MS });
+    if (left === null) return none("time");
+    const until = started + Math.min(left, LABELS_BUDGET_MS);
+    const slots = await acquireSlots(c.env, [LABELS_MODEL], { leaseMs: LABELS_BUDGET_MS + 10_000, waitMs: Math.min(GATE_MAX_WAIT_MS, LABELS_MIN_MS / 3) });
+    if (!slots.ok) return none("busy");
+    try {
+      const fake = fakeAiConfig(c.env, { mix: c.req.header("x-test-fake-mix"), delay: c.req.header("x-test-fake-delay") });
+      const keys = { ANTHROPIC_API_KEY: c.env.ANTHROPIC_API_KEY, OPENROUTER_API_KEY: c.env.OPENROUTER_API_KEY, fake };
+      const got = await runOneReviewer(keys, LABELS_MODEL, 1, { task: o.work.task, output: "" }, LABELS_CALL_TIMEOUT_MS, {
+        budgetMs: until - Date.now(),
+        how: labelsHow(o.work, problems),
+        observe: (x) => slots.lease.observe(0, x),
+        onCutOff: (cut) => void inBackground(c, recordCutOff(c.env, cut)),
+        onAccountProblem: (who, problem) => void inBackground(c, recordAccountProblem(c.env, who, problem)),
+        onCall: (call) => {
+          o.calls?.push(call);
+          console.log(JSON.stringify({ labels_call: { tier: o.tier, problems: problems.length, ...call } }));
+        },
+      });
+      const labels = await labelsRecord((got as unknown as { labels: LabeledProblem[] }).labels, LABELS_MODEL, got.model_reported);
+      stat(c, "labels_given");
+      return labels;
+    } finally {
+      await slots.lease.release();
+    }
+  } catch (e: any) {
+    console.error(`labels ${o.tier}: ${failureKind(String(e?.message ?? e))}`);
+    return none("failed");
+  }
+}
+
 async function handleReview(c: any, tier: ReviewTier) {
   // reviewGuard (before the paywall) already checked the input, drew the panel and took the reviewer slots.
   const g = c.get("review") as
@@ -1483,11 +1530,14 @@ async function handleReview(c: any, tier: ReviewTier) {
   // failed to settle, a team review, or while payments are off, when paidRoute doesn't run the paywall).
   if (!c.get("team") && c.env.PAYMENTS_ENABLED !== "false" && input.prejudge?.allowance_ref) c.set("prejudgeEarnBack", input.prejudge.allowance_ref);
   if (!c.get("team")) stat(c, `paid_ok_${tier.replace("-", "")}`);
+  const labelsCalls: ReviewerCall[] = [];
+  const labels = await labelsFor(c, { tier, work: { task: input.task, output: input.output }, models: commitment.models, votes, t0: g.t0, budgetMs: REVIEWER_BUDGET_MS, calls: labelsCalls });
   const payload = await reviewPayload({
     tier,
     input,
     commitment,
     votes,
+    labels,
     payer: c.get("team") ? undefined : payerFromPaymentHeader(c.req.header("x-payment")),
     network: c.env.NETWORK,
     id: randomToken(12),
@@ -1499,9 +1549,10 @@ async function handleReview(c: any, tier: ReviewTier) {
     review_id: payload.review_id,
     tier,
     result: payload.result,
+    ...(labels ? { labels } : {}),
     votes,
     receipt,
-    ...(calls ? { calls } : {}),
+    ...(calls ? { calls, ...(labelsCalls.length ? { labels_calls: labelsCalls } : {}) } : {}),
     note: "Save the receipt with the task and output: anyone holding all three can check the signature and that task_sha256 and output_sha256 match (sha256 of the exact UTF-8 text, no normalization). The service keeps no copy of the review; the receipt you hold is the only record. It is not a guarantee the output is correct.",
   });
 }
@@ -1628,9 +1679,12 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
   // Every provider call's model, time, outcome and token counts: logged for the operator's cost and speed checks
   // (spec 4.3), and returned in the response to the operator (x-operator-token, as operator.calls) and to the team (as
   // calls, the same as the single tiers give it), so a team can measure each model's room. Never in the signed receipt.
-  const calls: ReviewerCall[] = [];
+  const calls: ReviewerCall[] = [], labelsCalls: ReviewerCall[] = [];
   const operator = await isOperator(c);
-  const forOperator = () => ({ ...(c.get("team") ? { calls } : {}), ...(operator ? { operator: { calls } } : {}) });
+  const forOperator = () => {
+    const seen = { calls, ...(labelsCalls.length ? { labels_calls: labelsCalls } : {}) };
+    return { ...(c.get("team") ? seen : {}), ...(operator ? { operator: seen } : {}) };
+  };
   const { input, commitment, caller } = g;
   const lease = g.lease;
   const started = Date.now();
@@ -1701,12 +1755,14 @@ async function handleMultiReview(c: any, tier: MultiTier | Multi5Tier) {
     console.log(`review ${tier} ok in ${Date.now() - started}ms: ${votes.map((v) => `${v.model}=${v.verdict}${v.issues_dropped ? ` (dropped ${v.issues_dropped})` : ""}${v.answered === false ? " (no answer)" : ""}`).join(" ")}`);
     await record("record_ok");
     if (!c.get("team")) stat(c, `paid_ok_${tier.replace("-", "")}`);
-    const payload = await multiReviewPayload({ tier, input, commitment, votes, payer: c.get("team") ? undefined : payerFromPaymentHeader(c.req.header("x-payment")), network: c.env.NETWORK, id: randomToken(12), ...(c.get("team") ? { funding: "team" as const } : {}), consent_version: consentRecorded(c) });
+    const labels = await labelsFor(c, { tier, work: { task: input.task, pieces: input.pieces }, models: commitment.models, votes, t0: st.t0, budgetMs: multiTiming(tier, !!c.get("team")).budgetMs, calls: labelsCalls });
+    const payload = await multiReviewPayload({ tier, input, commitment, votes, labels, payer: c.get("team") ? undefined : payerFromPaymentHeader(c.req.header("x-payment")), network: c.env.NETWORK, id: randomToken(12), ...(c.get("team") ? { funding: "team" as const } : {}), consent_version: consentRecorded(c) });
     const receipt = await signReceipt(payload, c.env.SIGNING_KEY, c.env.PUBLIC_KEY);
     return c.json({
       review_id: payload.review_id,
       tier,
       result: payload.result,
+      ...(labels ? { labels } : {}),
       votes: payload.votes,
       receipt,
       ...forOperator(),
@@ -2297,12 +2353,14 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
   const votes = settled.map((r) => (r as PromiseFulfilledResult<any>).value);
   stat(c, `${p}ok_${t}`);
   console.log(`free review ${tier} ok in ${Date.now() - started}ms: ${votes.map((x) => `${x.model}=${x.verdict}`).join(" ")}`);
-  const payload = await reviewPayload({ tier, input, commitment, votes, network: c.env.NETWORK, id: randomToken(12), funding: "free", consent_version: consentRecorded(c) });
+  const labels = await labelsFor(c, { tier, work: { task: input.task, output: input.output }, models: commitment.models, votes, t0, budgetMs: REVIEWER_BUDGET_MS });
+  const payload = await reviewPayload({ tier, input, commitment, votes, labels, network: c.env.NETWORK, id: randomToken(12), funding: "free", consent_version: consentRecorded(c) });
   const receipt = await signReceipt(payload, c.env.SIGNING_KEY, c.env.PUBLIC_KEY);
   return c.json({
     review_id: payload.review_id,
     tier,
     result: payload.result,
+    ...(labels ? { labels } : {}),
     votes,
     receipt,
     free: { used_today: q.used, per_day: q.limit, left_today: Math.max(0, q.limit - q.used) },
@@ -2523,6 +2581,7 @@ app.get("/consent", (c) => c.json({ required: consentRequired(c.env), ...notice(
 
 app.get("/reviewers", async (c) => {
   const rp = reviewPrices(c.env);
+  const labels = await labelsInfo(c.env);
   return c.json({
     tiers: {
       review: { price: rp.review, effort: reviewEffortInfo(c.env), ...(await reviewCommitment("review", c.env)) },
@@ -2558,6 +2617,7 @@ app.get("/reviewers", async (c) => {
     failed_review_limit: "Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour. If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.",
     if_your_connection_drops: "If your connection drops after a review completed and you were charged, email hello@agentreferee.ai with the transaction hash and the review will be re-run free. (A review that never completes is never charged.)",
     how_far_they_agreed: AGREEMENT_TEXT,
+    ...(labels ? { labels } : {}),
     split: "split means no verdict got a majority (review-3, review-3-pro and review-5 only): the panel disagreed. If you need a single answer, treat it like cannot_assess and read each vote's issues. Re-running is a fresh sample, not a fix.",
     decoding: "Model weights and sampling are controlled by each AI provider and are not pinned. Everything the service controls (the prompt, the decision rule, the panel's models and structure) is pinned and recorded in the receipt.",
     limits_criteria: "Up to 8 criteria, names up to 60 characters, whole-number weights 1-100. Title up to 200 characters.",

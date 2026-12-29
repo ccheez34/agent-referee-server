@@ -84,7 +84,12 @@ export async function fakeModelResponse(cfg: FakeAi, model: string, user: string
     })),
     nothing_further: false,
   });
-  const text = work !== undefined
+  // The labels' model (labels.ts): the first problem must_fix, the others small.
+  const listed = /=====PROBLEMS ([0-9a-f]{16})=====\n([\s\S]*)\n=====END PROBLEMS \1=====$/.exec(user)?.[2];
+  const labels = listed === undefined ? "" : JSON.stringify({ labels: listed.split("\n").map((_, i) => (i ? { n: i + 1, why: "none", label: "small" } : { n: 1, why: "Fake staging answer.", label: "must_fix", fix: "Fake staging answer." })) });
+  const text = listed !== undefined
+    ? labels
+    : work !== undefined
     ? advice
     : question !== undefined
     ? brief

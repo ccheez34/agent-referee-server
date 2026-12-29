@@ -392,3 +392,48 @@ t("a review's one line stands under the verdict, and a pass with a warning in it
   assert.match(forged, /Unverified claim/);
   assert.doesNotMatch(forged, /3 of 3 reviewers/);
 });
+
+t("a review's labels: each problem shows its own, a must-fix one its reason and fix, all as text; without labels the page is as before", async () => {
+  const { reviewCommitment, reviewPayload } = await import("../src/review.ts");
+  const { labelsRecord, NO_LABELS } = await import("../src/labels.ts");
+  const e = env({ FREE_REVIEW3_PER_DAY: "9" });
+  const commitment = await reviewCommitment("review-3", e);
+  const v = (i: number, verdict: string, issues: string[] = []) => ({ reviewer: i + 1, model: commitment.models[i], verdict, confidence: "high", issues, reasoning: "r" }) as any;
+  const votes = [v(0, "needs_changes", ["<b>It subtracts.</b>", "A name is vague."]), v(1, "pass"), v(2, "needs_changes", ["No test."])];
+  const must = { reviewer: 1, issue: 1, label: "must_fix" as const, why: "Every <i>sum</i> comes out wrong.", fix: "Use + in <script>add</script>." };
+  const small = (reviewer: number, issue: number) => ({ reviewer, issue, label: "small" as const });
+  const show = async (labels: any) => {
+    const p = open(e, async (path: string, body: any, out: any) => (path === "/free/review-3" ? { ...out, receipt: await sign(await reviewPayload({ tier: "review-3", input: body, commitment, votes, labels, id: "a".repeat(24), network: "base-sepolia", funding: "free" })) } : out));
+    await p.ready();
+    p.$("r-tier").value = "review-3";
+    p.type("r-task", "Add two whole numbers and return their sum.");
+    p.type("r-output", WORK);
+    await p.click("r-go");
+    const html = p.$("r-out").innerHTML;
+    return html.slice(0, html.indexOf('<a class="small" download')); // not the raw receipt below
+  };
+  const all = await show(await labelsRecord([must, small(1, 2), small(3, 1)], "claude-opus-5-5"));
+  assert.match(all, /1 of 3 problems marked "must fix"\. One AI's reading, given after the verdict; it changed nothing\./);
+  assert.ok(all.includes('<li><strong class="bad">Must fix:</strong> &lt;b&gt;It subtracts.&lt;/b&gt;<br><span class="muted">Why: Every &lt;i&gt;sum&lt;/i&gt; comes out wrong.<br>A possible fix, not tried: Use + in &lt;script&gt;add&lt;/script&gt;.</span></li>'), all);
+  assert.ok(all.includes('<li><span class="muted">Small:</span> A name is vague.</li>') && all.includes('<li><span class="muted">Small:</span> No test.</li>'));
+  const none = await show(await labelsRecord([small(1, 1), small(1, 2), small(3, 1)], "claude-opus-5-5"));
+  assert.match(none, /No problem marked "must fix": 3 small\./);
+  assert.doesNotMatch(none, /Must fix:|Why:/);
+  assert.match(await show({ not_given: NO_LABELS.failed }), /The problems have no labels this time\. The labeling model gave no usable answer\./);
+  // No labels, or ones that fit no problem or aren't words the service gives: the problems stand alone.
+  const plain = await show(undefined);
+  assert.ok(plain.includes("<li>A name is vague.</li>"));
+  assert.doesNotMatch(plain, /must fix|Small:|no labels/i);
+  const odd = await show({ problems: [{ reviewer: 1, issue: 9, label: "small" }, { reviewer: 1, issue: 2, label: "constructor" }, null], must_fix: 5, small: 5 });
+  assert.ok(odd.includes("<li>A name is vague.</li>") && odd.includes("<li>No test.</li>"));
+  assert.doesNotMatch(odd, /Must fix:|Small:|function|constructor/);
+  // The checker shows the line, only for a receipt that holds.
+  const p = open(e);
+  await p.ready();
+  const good = await sign(await reviewPayload({ tier: "review-3", input: { task: "Add two whole numbers.", output: WORK }, commitment, votes, labels: await labelsRecord([must, small(1, 2), small(3, 1)], "claude-opus-5-5"), id: "b".repeat(24), network: "base-sepolia" }));
+  const check = async (receipt: any) => { p.$("c-receipt").value = JSON.stringify(receipt); p.$("c-go").fire("click"); await new Promise((r) => setTimeout(r, 100)); return p.$("c-out").innerHTML; };
+  assert.match(await check(good), /1 of 3 problems marked "must fix"/);
+  const forged = await check({ ...good, payload: { ...good.payload, labels: { ...good.payload.labels, problems: [] } } });
+  assert.match(forged, /Unverified claim/);
+  assert.doesNotMatch(forged, /marked "must fix"/);
+});
