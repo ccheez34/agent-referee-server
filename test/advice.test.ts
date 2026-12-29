@@ -256,6 +256,7 @@ routeTest("the advice tier has its own advisors and price: review-3's default pa
   const OTHER = ["claude-sonnet-5-5", "openai/gpt-6-luna", "google/gemini-4-argon"];
   assert.deepEqual(await ask({ REVIEW_3_MODELS: OTHER.join(","), PRICE_REVIEW_3: "$2.00" }), [OWN, "$0.30"]);
   assert.deepEqual(await ask({ ADVICE_3_MODELS: OTHER.join(","), ADVICE_3_PRICE_USD: "0.15" }), [OTHER, "$0.15"]);
+  assert.deepEqual(await ask({ ADVICE_3_MODELS: ` ${OTHER.join(" , ")} ,` }), [OTHER, "$0.30"], "spaces around a name, and a comma too many, change nothing");
   assert.deepEqual(await ask({}, { panel: OTHER }), [OTHER, "$0.30"]);
   for (const bad of ["", " ", "free", "-1", "0"]) assert.deepEqual(await ask({ ADVICE_3_PRICE_USD: bad }), [OWN, "$0.30"], `a price of ${JSON.stringify(bad)} is none`);
 });
