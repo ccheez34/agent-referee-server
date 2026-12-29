@@ -15,6 +15,7 @@ import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
 import { PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import type { PrejudgeUse } from "./prejudge.ts";
+import { reviewAgreement, reviewSummary } from "./agreement.ts";
 import { PanelShortError, allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
@@ -789,7 +790,13 @@ export async function reviewPayload(opts: {
     ...(opts.input.prejudge ? { brief: { source: "prejudge", prejudge_id: opts.input.prejudge.prejudge_id, question_sha256: opts.input.prejudge.question_sha256, brief_sha256: opts.input.prejudge.brief_sha256, writer: opts.input.prejudge.writer, note: "The pre-judge's brief: this service signed the question's and the brief's SHA-256 and named the writer. It doesn't check that the brief is faithful to the question." } } : {}),
     reviewers: opts.commitment,
     votes: opts.votes,
-    result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
+    result: {
+      verdict: decision.verdict,
+      tally: decision.tally,
+      unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1,
+      agreement: reviewAgreement(decision.verdict, opts.votes),
+      summary: reviewSummary(decision.verdict, opts.votes),
+    },
     note:
       "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict.",
   };

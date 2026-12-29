@@ -715,6 +715,7 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // review-3's default panel and price (Dec 29: Opus, GPT-6 Sol and Gemini 4 Neon at $0.30) changed four values, tiers.review-3's
   // price and its second and third model, and new_models_note (a default model of a tier may be named there); Opus's longer
   // call changed one, timeouts. Nothing else (checked key by key).
+  // How far the reviewers agreed (Dec 29) added one key, how_far_they_agreed, and nothing else (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).

@@ -17,6 +17,7 @@ import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } fro
 import {
   CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
+import { AGREEMENT_TEXT } from "./agreement.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
 import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
 import { acquireSlots, gateStats, gatesOn, poolsOfProvider, quickBusy, resetPools, type SlotLease } from "./gateclient.ts";
@@ -260,7 +261,7 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
         },
       },
       outputSchema: {
-        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess (review-3 can also be split), plus the tally" },
+        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess (review-3 can also be split), plus the tally and how far the reviewers agreed" },
         votes: { type: "array", description: "Each reviewer's verdict, issues found, reasoning and scores" },
         receipt: { type: "object", description: "Ed25519-signed receipt with hashes of the task and output" },
       },
@@ -285,7 +286,7 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
         },
       },
       outputSchema: {
-        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess | split, plus the tally" },
+        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess | split, plus the tally and how far the reviewers agreed" },
         votes: { type: "array", description: "Each reviewer's verdict, issues found (each starting [piece N] or [all]), reasoning and scores" },
         receipt: { type: "object", description: "Ed25519-signed receipt (receipt_format review-multi-v1) with hashes of the task and each piece" },
       },
@@ -2555,6 +2556,7 @@ app.get("/reviewers", async (c) => {
     timeouts: `Each reviewer call is limited to 100 seconds (Claude Opus gets ${CLAUDE_REVIEWER_SETTINGS["claude-opus-5-5"].callTimeoutMs / 1000}; the slower thinking models, Claude Fable, GPT-6 Astra, Gemini 4 Carbon, Grok 4.7, Qwen 3.8 Max, Kimi K3.1 Pro and K3, Mistral Large 4 and DeepSeek V4 Pro, get one call of 235 seconds). If an AI provider is busy or returns an error, the call waits a few seconds and is tried again (up to 4 tries; a call that hangs or gives an unusable answer gets 2, and one cut off at its length limit gets the second only when as much time is left as the first took), and all tries end within about 240 seconds (no new try starts with less than 15 seconds left), so every review finishes or fails inside the 300-second payment authorization. Reviews usually take seconds; set your HTTP client timeout to at least 300 seconds so you never cut off a review you've paid for.`,
     failed_review_limit: "Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour. If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.",
     if_your_connection_drops: "If your connection drops after a review completed and you were charged, email hello@agentreferee.ai with the transaction hash and the review will be re-run free. (A review that never completes is never charged.)",
+    how_far_they_agreed: AGREEMENT_TEXT,
     split: "split means no verdict got a majority (review-3, review-3-pro and review-5 only): the panel disagreed. If you need a single answer, treat it like cannot_assess and read each vote's issues. Re-running is a fresh sample, not a fix.",
     decoding: "Model weights and sampling are controlled by each AI provider and are not pinned. Everything the service controls (the prompt, the decision rule, the panel's models and structure) is pinned and recorded in the receipt.",
     limits_criteria: "Up to 8 criteria, names up to 60 characters, whole-number weights 1-100. Title up to 200 characters.",
