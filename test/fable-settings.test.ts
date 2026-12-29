@@ -75,21 +75,29 @@ test("the long calls: Fable's 235 s and Opus's 180 s, so a call that would take 
   }
 });
 
-test("Opus cut off at its full room: the try after it gets what is left of the budget, and all tries end inside it", async () => {
-  const orig = globalThis.fetch, origTimeout = AbortSignal.timeout, limits: number[] = [], cuts: any[] = [];
-  let t = 0, calls = 0;
+test("cut off at the token limit: asked again only while as much time is left as that call took, so Opus's full room is one try", async () => {
+  const orig = globalThis.fetch, origTimeout = AbortSignal.timeout;
   const reply = (text: string, stop: string) => new Response(JSON.stringify({ content: [{ type: "text", text }], stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { "content-type": "application/json" } });
-  globalThis.fetch = (async () => {
-    calls++;
-    if (calls === 1) return (t += 170_000), reply("", "max_tokens"); // 16,000 tokens of thinking at the speed measured, and no answer
-    return (t += 34_000), reply(JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fine." }), "end_turn");
-  }) as any;
-  (AbortSignal as any).timeout = (ms: number) => (limits.push(ms), origTimeout.call(AbortSignal, ms));
+  // Each run: the first answer is cut off after `took` seconds with nothing to read, the second is a good one.
+  const run = async (model: string, took: number, first: [string, string] = ["", "max_tokens"]) => {
+    let t = 0, calls = 0;
+    const limits: number[] = [], cuts: any[] = [];
+    globalThis.fetch = (async () => (++calls === 1 ? ((t += took * 1000), reply(...first)) : ((t += 34_000), reply(JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fine." }), "end_turn")))) as any;
+    (AbortSignal as any).timeout = (ms: number) => (limits.push(ms), origTimeout.call(AbortSignal, ms));
+    const got = await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, model, 1, WORK, undefined, { sleep: async () => {}, now: () => t, onCutOff: (c) => cuts.push(c) }).then((v) => v.verdict, (e) => e.message);
+    return { got, calls, limits, cuts: cuts.map((c) => [c.model, c.max_tokens, c.try_number]) };
+  };
+  const RAN_OUT = (m: string) => `${m}: reviewer ran out of tokens before finishing its answer`;
   try {
-    const v = await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, WORK, undefined, { sleep: async () => {}, now: () => t, onCutOff: (c) => cuts.push(c) });
-    assert.equal(v.verdict, "pass");
-    assert.deepEqual(limits, [180_000, REVIEWER_BUDGET_MS - 170_000], "180 s, then the 70 s left");
-    assert.deepEqual(cuts.map((c) => [c.model, c.max_tokens, c.try_number]), [[OPUS, 16_000, 1]]);
+    // 16,000 tokens of thinking at the speed measured, and no answer: 70 s are left of 240, so it isn't asked again.
+    assert.deepEqual(await run(OPUS, 170), { got: RAN_OUT(OPUS), calls: 1, limits: [180_000], cuts: [[OPUS, 16_000, 1]] });
+    // 8,000 tokens in 85 s, as before: 155 s are left, so it is.
+    assert.deepEqual(await run(SONNET, 85), { got: "pass", calls: 2, limits: [100_000, 100_000], cuts: [[SONNET, REVIEWER_MAX_TOKENS, 1]] });
+    // The line between them: exactly as much time left as the call took, and a second less.
+    assert.equal((await run(OPUS, REVIEWER_BUDGET_MS / 2000)).got, "pass");
+    assert.equal((await run(OPUS, REVIEWER_BUDGET_MS / 2000 + 1)).got, RAN_OUT(OPUS));
+    // An unreadable answer that wasn't cut off still gets its second try, in the time that is left.
+    assert.deepEqual(await run(OPUS, 170, ["not JSON", "end_turn"]), { got: "pass", calls: 2, limits: [180_000, REVIEWER_BUDGET_MS - 170_000], cuts: [] });
   } finally {
     globalThis.fetch = orig;
     (AbortSignal as any).timeout = origTimeout;

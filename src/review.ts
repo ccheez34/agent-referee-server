@@ -544,9 +544,10 @@ export const REVIEWER_MAX_TOKENS = 8000;
  *
  * Claude Opus 5.5 runs at its own default effort ("medium"; none is sent), and its thinking counts toward max_tokens. At
  * 8,000, 6 of 103 calls on real work were cut off (Dec 28), and one piece got no answer in four tries, every token spent
- * on thinking. Such a review ends without a verdict and uncharged, at about $0.39 of AI cost. So it gets 16,000 tokens.
- * At the speed measured (94 to 98 tokens a second) those take up to 170 seconds, so a call may take 180. That leaves a
- * minute of REVIEWER_BUDGET_MS for a second try, enough for an answer of the usual length (about 3,300 tokens).
+ * on thinking. Such a review ends without a verdict and uncharged, at about $0.39 of AI cost. So it gets 16,000 tokens:
+ * with that room the same piece was answered three times of three, with 6,900 to 9,600 tokens in 71 to 95 seconds, at
+ * about $0.21 (Dec 29). 16,000 tokens take up to 170 seconds, so a call may take 180. An answer cut off even there isn't
+ * asked for again: the time left would be too short (runOneReviewer).
  *
  * Claude Fable 5.2 thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran
  * out of room on 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a 200-second call: at
@@ -652,6 +653,7 @@ export async function runOneReviewer(
       continue;
     }
     observe({ kind: "ok", status: res.status, rate: rateInfo(res.headers) });
+    let cutOffAfterMs = 0; // how long this call took, when its answer was cut off at the token limit and couldn't be read
     try {
       const data: any = await res.json().catch((e: any) => {
         call({ outcome: "unreadable", status: res.status });
@@ -667,8 +669,10 @@ export async function runOneReviewer(
       try {
         v = parse(answerText(model, data));
       } catch (pe: any) {
-        if (cutOff)
+        if (cutOff) {
+          cutOffAfterMs = now() - callStart;
           opts.onCutOff?.({ where: label, model, max_tokens: answerTokens(model, anthropicMaxTokens, openRouterMaxTokens), prompt_chars: system.length + user.length, try_number: tryNumber });
+        }
         throw new Error(cutOff ? "reviewer ran out of tokens before finishing its answer" : pe?.message ?? "reviewer returned unusable output");
       }
       const vote: ReviewVote = { reviewer, model, ...v };
@@ -680,6 +684,8 @@ export async function runOneReviewer(
       lastErr = e?.message ?? "reviewer returned unusable output";
       console.error(`${label} ${model} reviewer ${reviewer} (try ${tryNumber}): unusable or cut-off answer`);
       if (++hangsOrBadAnswers >= 2) break;
+      // The same question used up all its room once: with less time than that took, asking it again would only cost more.
+      if (cutOffAfterMs > deadline - now()) break;
     }
   }
   // Name the reviewer, so whoever reads the error knows which AI company's model failed.
