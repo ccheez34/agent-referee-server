@@ -33,7 +33,7 @@ const LAST = " Not a clean pass: read what the others found first.";
 
 test("the line: who agreed, who didn't, and a pass with a warning in it never reads as a clean one", () => {
   assert.equal(say([vote(0, "pass"), vote(1, "pass"), vote(2, "pass")]), "pass, 3 of 3 reviewers.");
-  assert.equal(say([vote(0, "pass", ["a small point"]), vote(1, "pass"), vote(2, "pass")]), "pass, 3 of 3 reviewers.");
+  assert.equal(say([vote(0, "pass", ["a small point"]), vote(1, "pass"), vote(2, "pass")]), "pass, 3 of 3 reviewers (1 of them listed problems too).");
   assert.equal(say([vote(0, "pass"), vote(1, "needs_changes", ["m"]), vote(2, "pass")]), `pass, 2 of 3 reviewers; 1 asked for changes.${LAST}`);
   assert.equal(say([vote(0, "pass"), vote(1, "pass"), vote(2, "fail", ["m"])]), `pass, 2 of 3 reviewers; 1 said fail.${LAST}`);
   assert.equal(say([vote(0, "pass"), vote(1, "pass"), vote(2, "cannot_assess")]), "pass, 2 of 3 reviewers; 1 couldn't judge it.");
@@ -61,6 +61,18 @@ test("every panel of three there can be: the count is the votes', the warning st
   assert.equal(n, 64);
   assert.deepEqual(reviewAgreement("pass", [vote(0, "pass"), vote(1, "needs_changes", ["The total is wrong.", "x"]), vote(2, "pass")]), { agree: 2, of: 3, otherwise: [{ reviewer: 2, model: LUNA, verdict: "needs_changes", first_problem: "The total is wrong." }] });
   assert.deepEqual(reviewAgreement("pass", [vote(0, "pass"), vote(1, "pass"), missingVote(3, FLASH, "x", false)]).otherwise, [{ reviewer: 3, model: FLASH, verdict: "cannot_assess", answered: false }], "a missing reviewer listed no problem in the work");
+});
+
+test("a pass whose own reviewers list problems says so, whoever they are; only a pass does", () => {
+  assert.equal(say([vote(0, "pass", ["a", "b"]), vote(1, "pass"), vote(2, "pass")]), "pass, 3 of 3 reviewers (1 of them listed problems too).");
+  assert.equal(say([vote(0, "pass", ["a"]), vote(1, "pass", ["b"]), vote(2, "fail", ["c"])]), `pass, 2 of 3 reviewers (2 of them listed problems too); 1 said fail.${LAST}`);
+  assert.equal(say([vote(0, "pass", ["a"])], "single"), "pass, by one reviewer that listed problems too.");
+  assert.equal(say([vote(0, "pass"), vote(1, "pass"), vote(2, "pass")]), "pass, 3 of 3 reviewers.");
+  assert.equal(say([vote(0, "needs_changes", ["a"]), vote(1, "needs_changes", ["b"]), vote(2, "pass", ["c"])]), "needs_changes, 2 of 3 reviewers; 1 said pass.");
+  const of = (votes: ReviewVote[]) => reviewAgreement(decideReview("majority", votes.map((v) => v.verdict)).verdict, votes);
+  assert.equal(of([vote(0, "pass", ["a"]), vote(1, "pass"), vote(2, "pass", ["b"])]).agree_with_problems, 2);
+  assert.equal("agree_with_problems" in of([vote(0, "pass"), vote(1, "pass"), vote(2, "fail", ["x"])]), false);
+  assert.equal("agree_with_problems" in of([vote(0, "fail", ["a"]), vote(1, "fail", ["b"]), vote(2, "pass", ["c"])]), false);
 });
 
 test("a reviewer that gave no answer is never counted as one that couldn't judge the work: every panel of five with one silent", () => {
