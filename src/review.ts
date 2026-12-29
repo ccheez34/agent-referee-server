@@ -15,6 +15,7 @@ import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
 import { PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
 import type { PrejudgeUse } from "./prejudge.ts";
+import { COUNTING_RULE, readMarkedIssues, reviewMarksOn, reviewResult, withMarks, type IssueMark, type MarksEnv } from "./marks.ts";
 import { PanelShortError, allowedModels, optInModels, isNewModel, namedModels, newModelPriceProblem, newModelsNotOpen, newModelsOpen, answerTokens, answerText, callModel, callUsage, choosePanel, modelPool, priceCapNote, PriceCapMissingError, viaOpenRouter, JUDGE_TEMPERATURE, type Confidence, type Criterion, type JudgeKeys, type PanelEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 
 export type ReviewTier = "review" | "review-3" | "review-3-pro" | "review-5";
@@ -119,6 +120,23 @@ export const REVIEW_MESSAGE_FORMAT_PRESET = [
   "sections joined by a blank line",
 ].join("\n");
 
+// v6 (Dec 28): v5 with the problems in two lists, must_fix and small (marks.ts), and nothing else changed. Used while
+// REVIEW_MARKS_ENABLED is "true"; until then every review keeps v5 byte for byte.
+export const REVIEW_FORMAT_VERSION_MARKS = "agent-referee-review-v6";
+export const REVIEW_SYSTEM_MARKS = withMarks(REVIEW_SYSTEM, "single", false);
+export const REVIEW_PRESET_FORMAT_VERSION_MARKS = "agent-referee-review-v6-preset";
+export const REVIEW_SYSTEM_PRESET_MARKS = withMarks(REVIEW_SYSTEM_PRESET, "single", true);
+
+export type ReviewFormat = { format_version: string; system_prompt: string; message_format: string };
+/** The prompt a single-piece review uses: the one place that says which goes with a preset and which with marks. */
+export function reviewFormat(o: { preset?: boolean; marks?: boolean }): ReviewFormat {
+  return o.preset
+    ? { format_version: o.marks ? REVIEW_PRESET_FORMAT_VERSION_MARKS : REVIEW_PRESET_FORMAT_VERSION, system_prompt: o.marks ? REVIEW_SYSTEM_PRESET_MARKS : REVIEW_SYSTEM_PRESET, message_format: REVIEW_MESSAGE_FORMAT_PRESET }
+    : { format_version: o.marks ? REVIEW_FORMAT_VERSION_MARKS : REVIEW_FORMAT_VERSION, system_prompt: o.marks ? REVIEW_SYSTEM_MARKS : REVIEW_SYSTEM, message_format: REVIEW_MESSAGE_FORMAT };
+}
+/** A prompt's fingerprint, as GET /reviewers explains it (fingerprint_formula). */
+export const formatSha256 = (f: ReviewFormat) => sha256Hex(`${f.format_version}\n${f.system_prompt}\n${f.message_format}`);
+
 export type ReviewDecisionRule = "single" | "majority";
 export const REVIEW_RULE: Record<ReviewTier, ReviewDecisionRule> = { review: "single", "review-3": "majority", "review-3-pro": "majority", "review-5": "majority" };
 export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 3, "review-3-pro": 3, "review-5": 5 };
@@ -179,6 +197,8 @@ export type ReviewCommitment = {
   effort?: { level: ReviewEffort; max_tokens: number };
   /** review-5x3-max: each reviewer's level and answer room (multipart.ts MULTI5_MAX_EFFORT). */
   efforts?: Record<string, { level: ReviewEffort; max_tokens: number }>;
+  /** Only on a review with marks: the rule its votes were counted by before the decision rule (marks.ts COUNTING_RULE). */
+  counting_rule?: string;
 };
 
 /**
@@ -200,7 +220,7 @@ export function longReviewRule(env: LongEnv) {
 
 export async function reviewCommitment(
   tier: ReviewTier,
-  env: PanelEnv & LongEnv & { REVIEW_MODEL?: string; MODEL_POOL?: string; OPT_IN_MODELS?: string; NEW_MODELS?: string; NEW_MODELS_ENABLED?: string },
+  env: PanelEnv & LongEnv & MarksEnv & { REVIEW_MODEL?: string; MODEL_POOL?: string; OPT_IN_MODELS?: string; NEW_MODELS?: string; NEW_MODELS_ENABLED?: string },
   panel?: PanelRequest,
   rand?: () => number,
   inputChars = 0,
@@ -287,13 +307,15 @@ export async function reviewCommitment(
     const why = newModelPriceProblem(env, m, tier, at, pool);
     if (why) throw new Error(why);
   }
+  const marks = reviewMarksOn(env);
+  const format = reviewFormat({ preset: caller.preset === true, marks });
   return {
     ...(picked ? { panel_selection: picked.selection } : {}),
     models: picked ? picked.models : reviewModels(tier, env),
     temperature: JUDGE_TEMPERATURE,
-    ...(caller.preset === true
-      ? { format_version: REVIEW_PRESET_FORMAT_VERSION, prompt_sha256: await sha256Hex(`${REVIEW_PRESET_FORMAT_VERSION}\n${REVIEW_SYSTEM_PRESET}\n${REVIEW_MESSAGE_FORMAT_PRESET}`) }
-      : { format_version: REVIEW_FORMAT_VERSION, prompt_sha256: await sha256Hex(`${REVIEW_FORMAT_VERSION}\n${REVIEW_SYSTEM}\n${REVIEW_MESSAGE_FORMAT}`) }),
+    format_version: format.format_version,
+    prompt_sha256: await formatSha256(format),
+    ...(marks ? { counting_rule: COUNTING_RULE } : {}),
     decision_rule: REVIEW_RULE[tier],
   };
 }
@@ -425,16 +447,18 @@ export type ReviewVote = {
   total?: number; // weighted total, computed by the service
   issues_dropped?: number; // multi-part tiers only, always present there: usable issues left out by the issue cap
   answered?: false; // only on the entry for a five-reviewer tier's reviewer that gave no answer (fourOfFive)
+  issue_marks?: IssueMark[]; // only with marks: one for each issue, in the same order (must_fix ones first)
+  own_verdict?: ReviewVerdict; // only where the vote counts as something else (marks.ts): what the reviewer said
 };
 
-export function parseReview(text: string, criteria?: Criterion[]): Omit<ReviewVote, "reviewer" | "model"> {
-  const { dropped: _dropped, ...v } = parseReviewCapped(text, criteria, REVIEW_LIMITS.maxIssues);
+export function parseReview(text: string, criteria?: Criterion[], marks = false): Omit<ReviewVote, "reviewer" | "model"> {
+  const { dropped: _dropped, ...v } = parseReviewCapped(text, criteria, REVIEW_LIMITS.maxIssues, marks);
   return v;
 }
 
 /** parseReview with a chosen issue cap, also saying how many usable issues the cap left out (the multi-part tiers
- * record that in the signed vote, so nothing disappears silently). */
-export function parseReviewCapped(text: string, criteria: Criterion[] | undefined, maxIssues: number): Omit<ReviewVote, "reviewer" | "model"> & { dropped: number } {
+ * record that in the signed vote, so nothing disappears silently). marks: the answer holds the two lists of marks.ts. */
+export function parseReviewCapped(text: string, criteria: Criterion[] | undefined, maxIssues: number, marks = false): Omit<ReviewVote, "reviewer" | "model"> & { dropped: number } {
   let parsed: any;
   try {
     parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
@@ -444,7 +468,8 @@ export function parseReviewCapped(text: string, criteria: Criterion[] | undefine
   const verdict = String(parsed?.verdict ?? "").trim().toLowerCase();
   if (!(REVIEW_VERDICTS as readonly string[]).includes(verdict)) throw new Error("reviewer returned an invalid verdict");
   if (typeof parsed.reasoning !== "string") throw new Error("reviewer returned no reasoning");
-  const usable = (Array.isArray(parsed.issues) ? parsed.issues : []).filter((x: unknown) => typeof x === "string" && x.trim());
+  const marked = marks ? readMarkedIssues(parsed) : undefined;
+  const usable = marked?.issues ?? (Array.isArray(parsed.issues) ? parsed.issues : []).filter((x: unknown) => typeof x === "string" && x.trim());
   // Kept to the limits, and a text the service cut says so (keepUpTo's mark): never cut silently.
   const issues = usable.slice(0, maxIssues).map((x: string) => keepUpTo(x, REVIEW_LIMITS.maxIssueLen));
   let scores: Record<string, number> | undefined;
@@ -460,6 +485,7 @@ export function parseReviewCapped(text: string, criteria: Criterion[] | undefine
     verdict: verdict as ReviewVerdict,
     confidence: (["high", "medium", "low"].includes(conf) ? conf : "not given") as Confidence,
     issues,
+    ...(marked ? { issue_marks: marked.marks.slice(0, maxIssues) } : {}),
     reasoning: keepUpTo(parsed.reasoning, REVIEW_LIMITS.maxReasoningLen),
     ...(scores ? { scores } : {}),
     dropped: usable.length - issues.length,
@@ -565,11 +591,11 @@ export async function runOneReviewer(
   reviewer: number,
   input: ReviewInput,
   timeoutMs = REVIEWER_CALL_TIMEOUT_MS,
-  opts: { budgetMs?: number; sleep?: (ms: number) => Promise<unknown>; now?: () => number; observe?: (o: CallObservation) => void; onCutOff?: (c: CutOff) => void; onAccountProblem?: (account: string, problem: AccountProblem) => void; how?: ReviewerHow; onCall?: (c: ReviewerCall) => void } = {},
+  opts: { budgetMs?: number; sleep?: (ms: number) => Promise<unknown>; now?: () => number; observe?: (o: CallObservation) => void; onCutOff?: (c: CutOff) => void; onAccountProblem?: (account: string, problem: AccountProblem) => void; how?: ReviewerHow; onCall?: (c: ReviewerCall) => void; /** This review asks for marks (its commitment names a counting_rule). "how" brings its own. */ marks?: boolean } = {},
 ): Promise<ReviewVote> {
   const observe = opts.observe ?? (() => {});
   const how = opts.how;
-  const system = how?.system ?? (input.preset ? REVIEW_SYSTEM_PRESET : REVIEW_SYSTEM);
+  const system = how?.system ?? reviewFormat({ preset: !!input.preset, marks: opts.marks }).system_prompt;
   const user = how?.user ?? buildReviewMessage(input.task, input.output, input.title, input.criteria, input.preset?.focus);
   const tuned = how ? undefined : CLAUDE_REVIEWER_SETTINGS[model];
   // The team's effort test (validateReview lets only POST /team/review carry it): one level for this reviewer, with that
@@ -582,7 +608,7 @@ export async function runOneReviewer(
   timeoutMs = reviewerCallLimitMs(model, timeoutMs, !!how, effortSet?.callTimeoutMs);
   const maxTries = how?.maxTries ?? REVIEWER_MAX_TRIES;
   const minTryMs = how?.minTryMs ?? REVIEWER_MIN_TRY_MS;
-  const parse = how?.parse ?? ((text: string) => parseReview(text, input.criteria));
+  const parse = how?.parse ?? ((text: string) => parseReview(text, input.criteria, opts.marks));
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? sleepMs;
   const deadline = now() + (opts.budgetMs ?? REVIEWER_BUDGET_MS);
@@ -747,7 +773,7 @@ export async function reviewPayload(opts: {
   /** The notice version the caller agreed to (consent.ts), when the consent step is on. */
   consent_version?: string;
 }) {
-  const decision = decideReview(opts.commitment.decision_rule, opts.votes.map((v) => v.verdict));
+  const { votes, result } = reviewResult(opts.votes, !!opts.commitment.counting_rule, (vs) => decideReview(opts.commitment.decision_rule, vs));
   return {
     type: "review",
     service: "Agent Referee",
@@ -766,8 +792,8 @@ export async function reviewPayload(opts: {
     // The brief came from the pre-judge: what was asked (question_sha256) and what was judged (brief_sha256), and its writer.
     ...(opts.input.prejudge ? { brief: { source: "prejudge", prejudge_id: opts.input.prejudge.prejudge_id, question_sha256: opts.input.prejudge.question_sha256, brief_sha256: opts.input.prejudge.brief_sha256, writer: opts.input.prejudge.writer, note: "The pre-judge's brief: this service signed the question's and the brief's SHA-256 and named the writer. It doesn't check that the brief is faithful to the question." } } : {}),
     reviewers: opts.commitment,
-    votes: opts.votes,
-    result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
+    votes,
+    result,
     note:
       "A review records what these AI models said about this exact task and output, both chosen by the agent that paid. It is not a guarantee the output is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict.",
   };

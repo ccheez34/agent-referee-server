@@ -89,7 +89,7 @@ export async function fakeModelResponse(cfg: FakeAi, model: string, user: string
     : question !== undefined
     ? brief
     : isReview
-    ? JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fake staging answer.", ...(scores ? { scores } : {}) })
+    ? JSON.stringify({ verdict: "pass", confidence: "high", issues: [], must_fix: [], small: [], reasoning: "Fake staging answer.", ...(scores ? { scores } : {}) })
     : JSON.stringify({ winner: party, confidence: "high", rule_applied: "Fake staging answer.", reasoning: "Fake staging answer." });
   const cut = kind === "cut";
   const answer = cut ? text.slice(0, 20) : text;

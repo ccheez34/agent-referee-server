@@ -710,6 +710,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // Claude Fable at medium on review-5x3-max (Dec 18: at high, its 40,000 ran out in 405 s) changed one value,
   // tiers.review-5x3-max.efforts.claude-fable-5-2, and nothing else (checked key by key).
   // The evidence preset (Dec 22) added one entry at the end of presets.list, and nothing else (checked key by key).
+  // How far the reviewers agreed (Dec 28) added one key, how_far_they_agreed, and changed nothing else (checked key by key);
+  // the marks (marks.ts) ship switched off, so no prompt or fingerprint moved (test/marks.test.ts has the page with them on).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).

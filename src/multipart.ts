@@ -13,7 +13,8 @@ import { LIMITS, canonicalJson, fieldsForRefusal, panelShapeError, randomToken, 
 import { namesForRefusal, allowedModels, choosePanel, companyOf, priceCapChecked, judgeAllowed, judgePool, modelPool, namedModels, optInModels, JUDGE_TEMPERATURE, type Criterion, type JudgeEnv, type PanelRequest, type PanelSelection } from "./judge.ts";
 import { priceOn } from "./prices.ts";
 import { LONGEST_FOCUS_CHARS, PRESET_NAMES, findPreset, presetCriteria, presetFocusText, presetRecord, type AppliedPreset } from "./presets.ts";
-import { CLAUDE_REVIEWER_SETTINGS, EFFORT_SETTINGS, REVIEW_LIMITS, decideReview, longReviewRule, parseReviewCapped, reviewModels, type ReviewCommitment, type ReviewEffort, type ReviewVote, type ReviewerHow } from "./review.ts";
+import { CLAUDE_REVIEWER_SETTINGS, EFFORT_SETTINGS, REVIEW_LIMITS, decideReview, formatSha256, longReviewRule, parseReviewCapped, reviewModels, type ReviewCommitment, type ReviewEffort, type ReviewFormat, type ReviewVote, type ReviewerHow } from "./review.ts";
+import { COUNTING_RULE, reviewMarksOn, reviewResult, withMarks, type MarksEnv } from "./marks.ts";
 
 export type MultiTier = "review-3x2" | "review-3x3";
 export const MULTI_TIERS: MultiTier[] = ["review-3x2", "review-3x3"];
@@ -241,7 +242,7 @@ export function multiMaxTokens(model: string, env: { MULTI_PART_MAX_TOKENS?: str
 
 // ---------- which models may review ----------
 
-export type MultiEnv = {
+export type MultiEnv = MarksEnv & {
   MODEL_POOL?: string;
   OPT_IN_MODELS?: string;
   LIGHT_REVIEW_MODELS?: string;
@@ -328,14 +329,17 @@ function panelCostUsd(models: string[], inputTokens: number, at: number, outputT
 }
 /** A multi-part review's longest input in tokens, at 1 token per character (CJK): the pieces, the longest task, and the
  * instructions (the system prompt plus the message's own wording, rounded up). */
-export function multiReviewInputTokens(tier: MultiTier): number {
+export function multiReviewInputTokens(tier: MultiTier, marks = false): number {
   // A preset (presets.ts) adds its paragraph to the system prompt and its FOCUS to the message: the worst case counts both.
-  return Math.min(MULTI_LIMITS.maxTotal, MULTI_PIECES[tier] * MULTI_LIMITS.maxPiece) + REVIEW_LIMITS.maxTask + MULTI_SYSTEM_PRESET.length + LONGEST_FOCUS_CHARS + 500;
+  // Marks (marks.ts) lengthen the prompt too, while they're on. The premium seats (seatForcedCostUsd) are measured without
+  // them, so the switch never moves a price: with them no seat changes sides (test/marks.test.ts).
+  return Math.min(MULTI_LIMITS.maxTotal, MULTI_PIECES[tier] * MULTI_LIMITS.maxPiece) + REVIEW_LIMITS.maxTask + (marks ? MULTI_SYSTEM_PRESET_MARKS : MULTI_SYSTEM_PRESET).length + LONGEST_FOCUS_CHARS + 500;
 }
 /** A multi-part review's two measures at a time, over the models eligible with these settings. */
 export function multiReviewCostsUsd(tier: MultiTier, env: MultiEnv & JudgeEnv = {}, at: number = Date.now()): { worst: number | null; forced: number | null } {
   const { eligible } = multiModels(env);
-  return { worst: panelWorstCaseUsd(eligible, multiReviewInputTokens(tier), at, env), forced: panelForcedCaseUsd(eligible, multiReviewInputTokens(tier), at) };
+  const input = multiReviewInputTokens(tier, reviewMarksOn(env));
+  return { worst: panelWorstCaseUsd(eligible, input, at, env), forced: panelForcedCaseUsd(eligible, input, at) };
 }
 
 /** Thrown when the tiers can't seat three companies right now (answered 503 before payment). */
@@ -391,9 +395,7 @@ export async function multiCommitment(tier: MultiTier, env: MultiEnv, panel?: Pa
     panel_selection: picked.selection,
     models: picked.models,
     temperature: JUDGE_TEMPERATURE,
-    ...(opts.preset === true
-      ? { format_version: MULTI_PRESET_FORMAT_VERSION, prompt_sha256: await multiPresetPromptSha() }
-      : { format_version: MULTI_FORMAT_VERSION, prompt_sha256: await multiPromptSha() }),
+    ...(await multiPromptRecord(env, opts.preset === true)),
     decision_rule: "majority",
   };
 }
@@ -412,9 +414,7 @@ export async function multi5Commitment(tier: Multi5Tier, env: MultiEnv & { REVIE
   const base: ReviewCommitment = {
     models,
     temperature: JUDGE_TEMPERATURE,
-    ...(opts.preset === true
-      ? { format_version: MULTI_PRESET_FORMAT_VERSION, prompt_sha256: await multiPresetPromptSha() }
-      : { format_version: MULTI_FORMAT_VERSION, prompt_sha256: await multiPromptSha() }),
+    ...(await multiPromptRecord(env, opts.preset === true)),
     decision_rule: "majority",
   };
   if (tier !== "review-5x3-max") return base;
@@ -610,6 +610,24 @@ export const MULTI_MESSAGE_FORMAT_PRESET = [
 ].join("\n");
 export const multiPresetPromptSha = () => sha256Hex(`${MULTI_PRESET_FORMAT_VERSION}\n${MULTI_SYSTEM_PRESET}\n${MULTI_MESSAGE_FORMAT_PRESET}`);
 
+// With marks (marks.ts), as on the single-piece tiers: v4-multi with the problems in two lists, and nothing else changed.
+export const MULTI_FORMAT_VERSION_MARKS = "agent-referee-review-v6-multi";
+export const MULTI_SYSTEM_MARKS = withMarks(MULTI_SYSTEM, "multi", false);
+export const MULTI_PRESET_FORMAT_VERSION_MARKS = "agent-referee-review-v6-multi-preset";
+export const MULTI_SYSTEM_PRESET_MARKS = withMarks(MULTI_SYSTEM_PRESET, "multi", true);
+/** The prompt a multi-part review uses: the one place that says which goes with a preset and which with marks. */
+export function multiFormat(o: { preset?: boolean; marks?: boolean }): ReviewFormat {
+  return o.preset
+    ? { format_version: o.marks ? MULTI_PRESET_FORMAT_VERSION_MARKS : MULTI_PRESET_FORMAT_VERSION, system_prompt: o.marks ? MULTI_SYSTEM_PRESET_MARKS : MULTI_SYSTEM_PRESET, message_format: MULTI_MESSAGE_FORMAT_PRESET }
+    : { format_version: o.marks ? MULTI_FORMAT_VERSION_MARKS : MULTI_FORMAT_VERSION, system_prompt: o.marks ? MULTI_SYSTEM_MARKS : MULTI_SYSTEM, message_format: MULTI_MESSAGE_FORMAT };
+}
+/** What a multi-part commitment records about its prompt, and the counting rule when the review has marks. */
+async function multiPromptRecord(env: MarksEnv, preset: boolean) {
+  const marks = reviewMarksOn(env);
+  const f = multiFormat({ preset, marks });
+  return { format_version: f.format_version, prompt_sha256: await formatSha256(f), ...(marks ? { counting_rule: COUNTING_RULE } : {}) };
+}
+
 /** 16 random hex characters (64 bits), new for each request. A piece can't fake a boundary: it can't know the token. */
 export const boundaryToken = () => randomToken(8);
 
@@ -626,14 +644,15 @@ export function buildMultiMessage(task: string, pieces: Piece[], token: string, 
     .join("\n\n");
 }
 
-/** How each reviewer is called on these routes (see runOneReviewer). */
-export function multiReviewerHow(model: string, input: MultiInput, token: string, env: MultiEnv = {}, tier?: string): ReviewerHow {
+/** How each reviewer is called on these routes (see runOneReviewer). marks: this review asks for them (its commitment
+ * names a counting_rule). */
+export function multiReviewerHow(model: string, input: MultiInput, token: string, env: MultiEnv = {}, tier?: string, marks = false): ReviewerHow {
   // review-5x3-max: the model's highest offered level, with that level's answer room and call limit.
   const max = tier === "review-5x3-max" ? multi5MaxEffort(model) : undefined;
   const tokens = max ? multi5MaxTokens(model) : multiMaxTokens(model, env, tier === "review-5x3" ? (MULTI5_ROOM[model] ?? MULTI_MAX_TOKENS) : MULTI_MAX_TOKENS);
   const cap = MULTI_MAX_ISSUES[input.pieces.length];
   return {
-    system: input.preset ? MULTI_SYSTEM_PRESET : MULTI_SYSTEM,
+    system: multiFormat({ preset: !!input.preset, marks }).system_prompt,
     user: buildMultiMessage(input.task, input.pieces, token, input.title, input.criteria, input.preset?.focus),
     anthropicMaxTokens: tokens,
     openRouterMaxTokens: tokens,
@@ -643,7 +662,7 @@ export function multiReviewerHow(model: string, input: MultiInput, token: string
     anthropicEffort: max ?? CLAUDE_REVIEWER_SETTINGS[model]?.effort,
     ...(max ? { openRouterEffort: max } : {}),
     parse: (text) => {
-      const { dropped, ...v } = parseReviewCapped(text, input.criteria, cap);
+      const { dropped, ...v } = parseReviewCapped(text, input.criteria, cap, marks);
       return { ...v, issues_dropped: dropped };
     },
   };
@@ -679,7 +698,7 @@ export async function multiReviewPayload(opts: {
   /** The notice version the caller agreed to (consent.ts), when the consent step is on. */
   consent_version?: string;
 }) {
-  const decision = decideReview(opts.commitment.decision_rule, opts.votes.map((v) => v.verdict));
+  const { votes, result } = reviewResult(opts.votes, !!opts.commitment.counting_rule, (vs) => decideReview(opts.commitment.decision_rule, vs));
   const pieces = await pieceRecords(opts.input.pieces);
   return {
     type: "review",
@@ -699,8 +718,8 @@ export async function multiReviewPayload(opts: {
     criteria: opts.input.criteria,
     ...(opts.input.preset ? { preset: await presetRecord(opts.input.preset) } : {}),
     reviewers: opts.commitment,
-    votes: opts.votes.map((v) => ({ ...v, issues_dropped: v.issues_dropped ?? 0 })),
-    result: { verdict: decision.verdict, tally: decision.tally, unanimous: new Set(opts.votes.map((v) => v.verdict)).size === 1 },
+    votes: votes.map((v) => ({ ...v, issues_dropped: v.issues_dropped ?? 0 })),
+    result,
     note:
       "A review records what these AI models said about this exact task and these exact pieces, all chosen by the agent that paid. Each reviewer read every piece in one call. It is not a guarantee the work is correct. Reviewers saw only the text (no tools, web or code execution), and a review is one sample: running it again can give a different verdict.",
   };
