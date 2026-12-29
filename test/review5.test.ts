@@ -34,7 +34,7 @@ const OPUS = "claude-opus-5-5", ARGON = "google/gemini-4-argon", KIMI = "moonsho
 const KIMI_PRO = "moonshotai/kimi-k3.1-pro";
 const GROK = "x-ai/grok-4.7";
 const FIVE = [FABLE, ASTRA, CARBON, GROK, KIMI_PRO]; // Kimi K3.1 Pro for Mistral: his 17:15 Dec 1; Grok for DeepSeek: his 07:30 Dec 2
-const SHIPPED = { JUDGE_MODEL: "google/gemini-3.7-flash", JUDGE_MODEL_POOL: [LUNA, ARGON, "google/gemini-3.7-flash"].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, "google/gemini-3.7-flash"].join(","), REVIEW_3_MODELS: [OPUS, LUNA, "google/gemini-3.7-flash"].join(",") };
+const SHIPPED = { JUDGE_MODEL: "google/gemini-3.7-flash", JUDGE_MODEL_POOL: [LUNA, ARGON, "google/gemini-3.7-flash"].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, "google/gemini-3.7-flash"].join(","), REVIEW_3_MODELS: [OPUS, "openai/gpt-6-sol", "google/gemini-4-neon"].join(",") };
 
 test("review-5: his five by default, five companies, each priced; a verdict needs 3 of 5", async () => {
   assert.deepEqual(reviewModels("review-5", {}), FIVE);

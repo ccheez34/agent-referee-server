@@ -22,6 +22,26 @@ export const KEEP_SETTLED_MS = 180 * 86_400_000;
 const DAY_MS = 86_400_000;
 export type Pause = { paid: boolean; reviews: boolean; auto?: string };
 export type UnjudgedEntry = { match_id: string; tier: string; reason: string; at: number; payers: { seat: string; wallet: string | null; payment_hash?: string }[]; refunded?: boolean; refunded_at?: number };
+/** When /health wasn't "ok", and why. Kept so that an outside monitor's alert can be matched to a cause afterwards: most of
+ * what lasts only a moment leaves no other trace. Answers with the same status and reasons, no more than NOT_OK_GAP_MS
+ * apart, are one entry, from the first to the last of them. */
+export type NotOkEntry = { first_at: number; last_at: number; status: "down" | "degraded" | "paused"; reasons: string[] };
+export const KEEP_NOT_OK_MS = 7 * DAY_MS;
+export const NOT_OK_GAP_MS = 10 * 60_000;
+export const MAX_NOT_OK = 50;
+const isNotOkEntry = (e: any): e is NotOkEntry =>
+  Number.isFinite(e?.first_at) && Number.isFinite(e.last_at) && ["down", "degraded", "paused"].includes(e.status) && Array.isArray(e.reasons) && e.reasons.every((r: unknown) => typeof r === "string");
+/** Joins entries to a list and gives it back oldest first. Joining the same one again changes nothing, so a write that may
+ * or may not have arrived can simply be sent again. */
+export function joinNotOk(list: NotOkEntry[], more: NotOkEntry[]): NotOkEntry[] {
+  let all = [...list];
+  for (const e of more) {
+    const near = all.filter((o) => o.status === e.status && o.reasons.join() === e.reasons.join() && o.first_at - e.last_at <= NOT_OK_GAP_MS && e.first_at - o.last_at <= NOT_OK_GAP_MS);
+    const one = { ...e, first_at: Math.min(e.first_at, ...near.map((o) => o.first_at)), last_at: Math.max(e.last_at, ...near.map((o) => o.last_at)) };
+    all = [...all.filter((o) => !near.includes(o)), one];
+  }
+  return all.sort((a, b) => a.last_at - b.last_at).slice(-MAX_NOT_OK);
+}
 
 const MAX_EVENTS = 300;
 /** Alert entries are kept apart from MAX_EVENTS (one per kind and detail), so a flood of other events can't push an
@@ -229,6 +249,14 @@ export class Health {
       }
       return json(200, list.filter((e) => e)); // an empty entry (never written here) is kept in the store, not handed out
     }
+    if (action === "not-ok") {
+      // -> when /health wasn't "ok" in the last 7 days, oldest first. POST { entries } joins more to the list.
+      const old = (await st.get<NotOkEntry[]>("not_ok")) ?? [], now = this.now();
+      const more = Array.isArray(body?.entries) ? body.entries.filter(isNotOkEntry) : [];
+      const list = joinNotOk(old, more).filter((e) => now - e.last_at < KEEP_NOT_OK_MS);
+      if (more.length || list.length < old.length) await st.put("not_ok", list);
+      return json(200, list);
+    }
     return json(404, { error: "Unknown action." });
   }
 }
@@ -316,6 +344,48 @@ export const healthEvents = (env: Env): Promise<HealthEvent[]> => (env.HEALTH ? 
 export const listUnjudged = (env: Env): Promise<UnjudgedEntry[]> => (env.HEALTH ? healthCall(env, "unjudged") : Promise.resolve([]));
 export const addUnjudged = (env: Env, entry: Omit<UnjudgedEntry, "at">) => (env.HEALTH ? healthCall(env, "unjudged", { entry }) : Promise.resolve(null));
 export const markRefunded = (env: Env, match_id: string) => healthCall(env, "unjudged", { refunded_match_id: match_id });
+
+/** When /health wasn't "ok" in the last 7 days, oldest first. Throws when the store can't be read. */
+export const notOkEntries = (env: Env): Promise<NotOkEntry[]> => (env.HEALTH ? healthCall(env, "not-ok") : Promise.resolve([]));
+// An answer is often not "ok" because the health store itself didn't answer, and then the note about it can't be written
+// either. So a note waits in this copy of the service until the store has it: it is tried again after each of these waits
+// (together under the 30 seconds that the platform gives work after an answer), and once more with every later /health.
+let notOkWaits = [2_000, 6_000, 15_000];
+/** Tests only: shorter waits. */
+export const _setNotOkWaits = (ms: number[]) => void (notOkWaits = ms);
+const notOkToWrite = new WeakMap<object, NotOkEntry[]>(); // by environment, as /health's own cache
+
+/** Takes each /health answer as it is worked out, and keeps the ones that aren't "ok". Runs after the answer has gone out;
+ * never throws. */
+export async function noteHealthAnswer(env: Env, answer: { at: number; status: string; reasons: string[] }) {
+  if (answer.status !== "ok") {
+    const { at, status } = answer, reasons = [...new Set(answer.reasons)].sort(); // sorted: the same state is the same entry
+    console.error(JSON.stringify({ health_event: "not_ok", status, reasons }));
+    notOkToWrite.set(env, joinNotOk(notOkToWrite.get(env) ?? [], [{ first_at: at, last_at: at, status: status as NotOkEntry["status"], reasons }]));
+  }
+  if (!env.HEALTH) return;
+  for (const wait of [0, ...notOkWaits]) {
+    if (wait) await new Promise((done) => setTimeout(done, wait));
+    const sent = notOkToWrite.get(env) ?? [];
+    if (!sent.length) return;
+    try {
+      await healthCall(env, "not-ok", { entries: sent });
+    } catch {
+      continue; // the store didn't take it: the next try, or the next /health
+    }
+    // Taken out only now: until here the platform may stop this work at any point. An entry that another answer has joined
+    // meanwhile is a new one, and stays for that answer's own write.
+    notOkToWrite.set(env, (notOkToWrite.get(env) ?? []).filter((e) => !sent.includes(e)));
+    return;
+  }
+}
+
+/** For the operator: every entry, the newest first. */
+export const adminNotOk = (list: NotOkEntry[]) =>
+  list.map((e) => ({ from: new Date(e.first_at).toISOString(), to: new Date(e.last_at).toISOString(), status: e.status, reasons: e.reasons })).reverse();
+/** For everyone: the ten newest. A legal alert shows as "other": /health tells the public of one only while it's on. */
+export const publicNotOk = (list: NotOkEntry[]) =>
+  adminNotOk(list).slice(0, 10).map((e) => ({ ...e, reasons: e.reasons.map((r) => (r === "legal" ? "other" : r)) }));
 
 /**
  * F10 (research\legal-risks-2026-10-28\ALERTS-spec v2.md, section 2): /health tells the public only that a legal alert is

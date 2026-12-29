@@ -226,13 +226,29 @@ export function allowedModels(env: { MODEL_POOL?: string; OPT_IN_MODELS?: string
   return [...new Set([...modelPool(env), ...optInModels(env), ...newModels(env)])];
 }
 
+// ---------- one model behind two names ----------
+
+/**
+ * Names that a provider answers with another model listed here. Google: gemini-3.7-flash is deprecated since Oct 8,
+ * 2026, and API requests for it are answered by gemini-3.8-flash (Google's changelog of that day and its model page,
+ * read Dec 23, 2026). A call sent through OpenRouter reports the name it was asked for, so a receipt can't show which
+ * model answered. Used only where two names must not count as two models: a brief's writer and the panel that reviews
+ * the brief (review.ts). Every list, price and receipt keeps the name as it was asked.
+ */
+export const ANSWERED_BY: Record<string, string> = { "google/gemini-3.7-flash": "google/gemini-3.8-flash" };
+/** The model that answers to a name, as far as the service knows: the name itself unless ANSWERED_BY lists it. */
+export const answeredBy = (model: string): string => ANSWERED_BY[model] ?? model;
+/** Whether two names may be one model. */
+export const sameModel = (a: string, b: string): boolean => answeredBy(a) === answeredBy(b);
+
 // ---------- new models (PLAN revision 4 of the panels' new models, with 2.0's five points) ----------
 
 /**
  * New models: from a company already in the pool, too new for a record here. Agents may name them on review and review-3
  * (an exact list, an agreed set, or a pick) once they're open (newModelsOpen, below; the owner's own sessions before
  * that), while their price is at or under the dearest model those tiers already take (newModelPriceProblem). They're
- * never drawn ("rotate" draws from modelPool only), never a default, never a judge until
+ * never drawn ("rotate" draws from modelPool only), a default only where the code decides it after their trials (review-3,
+ * review-3-pro and review-5; settings.ts), never a judge until
  * a judge trial puts them in TRIALED_JUDGES, and in this version never on the multi-part tiers.
  */
 // GPT-6 Sol and Astra (his 07:05 Nov 28: "we need Sol and Astra"): OpenAI is in the pool, so they come in as new models.
@@ -294,6 +310,28 @@ export const cryptoRandom = () => crypto.getRandomValues(new Uint32Array(1))[0] 
 /** The pool can't seat the panel asked for: the request is fine, the service can't do it (judge tiers answer 503). */
 export class PanelShortError extends Error {}
 
+/** The shape of a model id: letters, digits, dots, dashes and underscores, with at most one company part before a slash,
+ * 100 characters at most. A request can't reach that length: its panel's own check (panelShapeError) turns down a name of
+ * more than 80 characters first, without repeating it. */
+export const MODEL_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}(?:\/[A-Za-z0-9][A-Za-z0-9._:-]{0,58})?$/;
+/** The most names a refusal lists. */
+const MAX_NAMED = 10;
+/** What a refusal says of the panel entries it turns down. It repeats a name the caller sent only when the name is shaped
+ * like a model id; anything else is counted and never quoted, so text sent as a "model" doesn't come back in an error.
+ * Each name once, at most ten of them. */
+export function namesForRefusal(bad: unknown[]): string {
+  const shaped = (b: unknown): b is string => typeof b === "string" && MODEL_ID_SHAPE.test(b);
+  const names = [...new Set(bad.filter(shaped))];
+  const others = bad.filter((b) => !shaped(b)).length;
+  return [
+    ...names.slice(0, MAX_NAMED),
+    ...(names.length > MAX_NAMED ? [`${names.length - MAX_NAMED} more`] : []),
+    ...(others ? [`${others} ${others === 1 ? "entry that isn't" : "entries that aren't"} shaped like a model id`] : []),
+  ].join(", ");
+}
+/** The refusal for panel entries that aren't in the approved pool. */
+export const notInPoolError = (bad: unknown[]): Error => new Error(`Not in the approved model pool: ${namesForRefusal(bad)}. GET /judge lists the pool and the opt-in models.`);
+
 /**
  * Pick a panel's models from a request. Throws a readable Error when a model isn't in the approved pool, and
  * PanelShortError when the pool can't supply enough companies.
@@ -309,7 +347,7 @@ export function choosePanel(req: PanelRequest, size: number, pool: string[], ran
     // random, and the seat order is shuffled so neither pick is always the panelist who sees the parties reversed.
     const picked = Object.values(req.picks);
     const bad = notInPool(picked);
-    if (bad.length) throw new Error(`Not in the approved model pool: ${[...new Set(bad)].join(", ")}. GET /judge lists the pool and the opt-in models.`);
+    if (bad.length) throw notInPoolError(bad);
     if (sameCompany(picked)) throw new Error("The two picks must come from different AI companies, so the drawn third judge can come from a third one.");
     const used = new Set(picked.map(companyOf));
     const rest = pool.filter((m) => !used.has(companyOf(m)));
@@ -342,13 +380,13 @@ export function choosePanel(req: PanelRequest, size: number, pool: string[], ran
   if ((req as unknown[]).every((x) => typeof x === "string")) {
     const ms = req as string[];
     const bad = notInPool(ms);
-    if (bad.length) throw new Error(`Not in the approved model pool: ${bad.join(", ")}. GET /judge lists the pool and the opt-in models.`);
+    if (bad.length) throw notInPoolError(bad);
     if (sameCompany(ms)) throw new Error(companyError);
     return { models: ms, selection: { mode: "custom" } };
   }
   const sets = req as string[][];
   const bad = sets.flatMap(notInPool);
-  if (bad.length) throw new Error(`Not in the approved model pool: ${[...new Set(bad)].join(", ")}. GET /judge lists the pool and the opt-in models.`);
+  if (bad.length) throw notInPoolError(bad);
   if (sets.some(sameCompany)) throw new Error(companyError);
   return { models: sets[randomIndex(sets.length, rand)], selection: { mode: "random_set", options: sets } };
 }

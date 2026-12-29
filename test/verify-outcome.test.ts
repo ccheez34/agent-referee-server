@@ -298,11 +298,12 @@ test("acks arrive step by step via onAck, survive a forfeit, and verify standalo
   // alpha commits and reveals; beta commits, then walks away before revealing
   await Promise.all([a.playRound("rock").catch(() => {}), (async () => {
     const { commitmentOf } = await import("../src/logic.ts");
-    const c = await x.call("commit", { seat: "beta", seat_token: b.token, commitment: await commitmentOf("paper", "p".repeat(32)) });
-    assert.ok(c.ack);
+    // Not by x.call: that starts the room afresh, and alpha's request, still running, would find it empty.
+    const c = await base.fetch(`https://ref.test/match/${id}/commit`, { method: "POST", body: JSON.stringify({ seat: "beta", seat_token: b.token, commitment: await commitmentOf("paper", "p".repeat(32)) }) });
+    assert.ok(((await c.json()) as any).ack);
   })(), (async () => {
-    // let alpha reveal, then advance the clock past the reveal deadline
-    for (let i = 0; i < 200 && a.acks.length < 3; i++) await new Promise((r) => setTimeout(r, 5));
+    // let alpha reveal (a slow machine gets ten seconds for it), then advance the clock past the reveal deadline
+    for (let i = 0; i < 2000 && a.acks.length < 3; i++) await new Promise((r) => setTimeout(r, 5));
     x.r.now = () => Date.now() + 11 * 60_000;
   })()]);
   const st = await x.call("status");

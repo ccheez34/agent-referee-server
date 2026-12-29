@@ -6,25 +6,27 @@ import { paymentMiddleware } from "x402-hono";
 import { KEY_RE, LIMITS, canonicalJson, failureKind, MEDIATOR, MAX_SERIES_GAMES, doublePrice, idForKey, isJudgeTier, keyId, ipv6Prefix64, payerFromPaymentHeader, randomToken, sha256Hex, validateCreate, type Tier, COMPARE_ALIASES, canonicalTier } from "./logic.ts";
 import { JUDGE_LEASE_MS, MatchRoom, judgePanelFor } from "./match.ts";
 import { Ledger, ledgerShardName, shardLimit } from "./ledger.ts";
-import { SCOPE_NOTE, landingHtml, llmsTxt, wantsHtml } from "./landing.ts";
+import { SCOPE_NOTE, landingHtml, llmsTxt, modelNames, wantsHtml } from "./landing.ts";
 import { newModelsProblems, priceCapProblems } from "./settings.ts";
-import { JUDGE_ADVISORY, JUDGE_FORMAT_VERSION_V2, JUDGE_HUMAN_REVIEW, decide, runOneJudge, votePick, type JudgeVote, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
+import { JUDGE_ADVISORY, JUDGE_FORMAT_VERSION_V2, JUDGE_HUMAN_REVIEW, decide, runOneJudge, votePick, type JudgeVote, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, sameModel, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
 import type { Env } from "./types.ts";
 import { payaiToken } from "./payai.ts";
 import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
+  CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
+import { AGREEMENT_TEXT } from "./agreement.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
 import { Health, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settledUp, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
 import { acquireSlots, gateStats, gatesOn, poolsOfProvider, quickBusy, resetPools, type SlotLease } from "./gateclient.ts";
 import { classifyPaidResponse, plausiblePayment, priceMicro, reviewBudget, reviewLimitRefusal } from "./paywatch.ts";
 import { fakeAiConfig } from "./fakeai.ts";
+import { adminNotOk, notOkEntries, noteHealthAnswer, publicNotOk } from "./health.ts";
 import type { AccountProblem } from "./providers.ts";
 import { PREJUDGE_BUDGET_MS, PREJUDGE_CALL_TIMEOUT_MS, checkPrejudge, chooseWriter, prejudgeConfig, prejudgeHow, prejudgeInfo, prejudgePayload, validatePrejudge, type PrejudgeDraft } from "./prejudge.ts";
-import { ADVICE_NOTE, ADVICE_TIER, adviceHow, advicePayload } from "./advice.ts";
+import { ADVICE_NOTE, ADVICE_TIER, DEFAULT_ADVICE_3_PRICE_USD, adviceHow, adviceModels, advicePayload } from "./advice.ts";
 import { recordCutOff } from "./cutoffs.ts";
 import { BASE_BLOCKED, blockedStat, countryStat, judgeRegionBlock, regionBlock, regionRefusal, regionRulesProblems, regionRulesWarnings, whereFrom } from "./regions.ts";
 import {
@@ -128,8 +130,8 @@ const REVIEW_3_PRO_NOT_OPEN = "review-3-pro isn't open yet: the service is testi
 const REVIEW_5_NOT_OPEN = "review-5 isn't open yet: the service is testing it first. Nothing was charged. POST /review-3 has three reviewers from three companies.";
 // Sealed review: one agent, one paid call, priced per review (not per seat).
 function reviewPrices(env: Env): Record<ReviewTier, string> {
-  // review-3-pro and review-5: his price sheet v3 (eba312e76372, Nov 28).
-  return { review: env.PRICE_REVIEW || "$0.05", "review-3": env.PRICE_REVIEW_3 || "$0.20", "review-3-pro": env.PRICE_REVIEW_3_PRO || "$0.75", "review-5": env.PRICE_REVIEW_5 || "$1.00" };
+  // The owner's price list of Nov 28, 2026.
+  return { review: env.PRICE_REVIEW || "$0.05", "review-3": env.PRICE_REVIEW_3 || "$0.30", "review-3-pro": env.PRICE_REVIEW_3_PRO || "$0.75", "review-5": env.PRICE_REVIEW_5 || "$1.00" };
 }
 /** review-3 with one model priced above Opus (review.ts reviewPriceBand; his 17:16 Nov 28; sheet v3: $0.50). */
 const reviewPlusPrice = (env: Env) => env.PRICE_REVIEW_3_PLUS || "$0.50";
@@ -259,7 +261,7 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
         },
       },
       outputSchema: {
-        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess (review-3 can also be split), plus the tally" },
+        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess (review-3 can also be split), plus the tally and how far the reviewers agreed" },
         votes: { type: "array", description: "Each reviewer's verdict, issues found, reasoning and scores" },
         receipt: { type: "object", description: "Ed25519-signed receipt with hashes of the task and output" },
       },
@@ -284,7 +286,7 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
         },
       },
       outputSchema: {
-        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess | split, plus the tally" },
+        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess | split, plus the tally and how far the reviewers agreed" },
         votes: { type: "array", description: "Each reviewer's verdict, issues found (each starting [piece N] or [all]), reasoning and scores" },
         receipt: { type: "object", description: "Ed25519-signed receipt (receipt_format review-multi-v1) with hashes of the task and each piece" },
       },
@@ -555,7 +557,7 @@ const PREJUDGE_WITH_PRESET = "prejudge and preset can't be sent together: a pres
 
 async function reviewGuard(c: any, next: any) {
   const path = routePath(c);
-  // The advice tier (advice.ts) runs on review-3's guard: its panel, consent, screens and slots.
+  // The advice tier (advice.ts) runs on review-3's guard (consent, screens, slots), with its own three advisors by default.
   const tier: ReviewTier = path === "/review-5" ? "review-5" : path === "/review-3-pro" ? "review-3-pro" : path === "/review-3" || path === "/advice-3" ? "review-3" : "review";
   const team = c.get("team") as TeamCaller | undefined;
   const t0 = Date.now();
@@ -581,7 +583,7 @@ async function reviewGuard(c: any, next: any) {
   let band: "standard" | "plus" | "medium" | "high";
   try {
     // A team-allowance call may name a new model before they're open to everyone (review.ts, judge.ts newModelsOpen).
-    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { team: !!team, preset: !!v.value.preset }, v.value.prejudge ? [v.value.prejudge.writer] : []);
+    commitment = await reviewCommitment(tier, path === "/advice-3" ? { ...c.env, REVIEW_3_MODELS: adviceModels(c.env).join(",") } : c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { team: !!team, preset: !!v.value.preset }, v.value.prejudge ? [v.value.prejudge.writer] : []);
     band = tier === "review" ? effortBand(v.value.effort, usualEffort(commitment.models[0])) : reviewPriceBand(tier, v.value.panel);
   } catch (e: any) {
     return err(400, `${String(e?.message ?? e)} Nothing was charged.`);
@@ -919,6 +921,7 @@ function docPrices(env: Env): Record<string, string> {
   return {
     ...prices(env),
     ...reviewPrices(env),
+    review_3_names: modelNames(reviewModels("review-3", env as any)),
     free_reviews: freeReviewsLabel(env),
     ...(multiOnForAll(env) ? { ...multiPrices(env), multi_reviews: "on" } : {}),
     ...(multiJudgeOnForAll(env) ? { multi_judges: "on" } : {}),
@@ -972,7 +975,7 @@ app.get("/", (c) => {
       "6 judge-2": { tier: "judge-2", seats: 2, price_per_seat: p["judge-2"], what: "Two independent AI judges from different companies decide in parallel, neither seeing the other's verdict. Both must agree, otherwise it's a mistrial. For decisions where a wrong winner costs more than a do-over." },
       "7 judge-3": { tier: "judge-3", seats: 2, price_per_seat: p["judge-3"], what: "Three independent AI judges from three different companies decide in parallel; majority wins. Every vote, including dissent, is in the signed receipt, and anyone can recompute the decision from the votes.", ...(judgeTierClosed(c.env, "judge-3") ? { default_panel: judgeTierClosed(c.env, "judge-3") } : {}) },
       "8 review": { tier: "review", seats: 1, price: `${reviewPrices(c.env).review} per review`, what: "Sealed review, no second agent needed: one AI reviewer checks your agent's output against its task and returns pass, needs_changes, fail or cannot_assess, the problems found, and a signed receipt. POST /review." },
-      "9 review-3": { tier: "review-3", seats: 1, price: `${reviewPrices(c.env)["review-3"]} per review`, what: "Sealed review by three independent AI reviewers from three different companies; majority verdict, every vote in the signed receipt. POST /review-3." },
+      "9 review-3": { tier: "review-3", seats: 1, price: `${reviewPrices(c.env)["review-3"]} per review`, what: `Sealed review by three independent AI reviewers from three different companies (by default ${modelNames(reviewModels("review-3", c.env as any))}); majority verdict, every vote in the signed receipt. POST /review-3.` },
       ...(multiOnForAll(c.env)
         ? {
             "10 review-3x2": { tier: "review-3x2", seats: 1, price: `${multiPrices(c.env)["review-3x2"]} per review`, what: `Multi-part review: work in 2 pieces (up to ${MULTI_LIMITS.maxPiece} characters each), three reviewers from three companies each read both pieces in one call. Paid only. POST /review-3x2.` },
@@ -1059,6 +1062,7 @@ app.get("/health", async (c) => {
   const pools = gatesOn(env) ? [...new Set([...poolsOfProvider(env, "anthropic"), "openrouter"])] : [];
   const gates = pools.length ? await gateStats(env, pools) : {};
   let storeError = false;
+  const notOk = notOkEntries(env).catch(() => null); // what it was before: never a reason of its own
   const events = await healthEvents(env).catch(() => ((storeError = !!env.HEALTH), []));
   const unjudged = await listUnjudged(env).catch(() => []);
   const verdict = evaluateHealth({ gates, events, ledger: records, unjudgedOpen: unjudged.filter((u) => !u.refunded).length, regionProblems: regionRulesProblems(env as any), regionWarnings: regionRulesWarnings(env as any), storeError });
@@ -1091,8 +1095,14 @@ app.get("/health", async (c) => {
         Object.entries(gates).map(([p, g]: [string, any]) => [p, g?.error ? "unreachable" : g?.tripped ? "capped" : g?.full ? "full" : g?.throttled_until ? "throttled" : "ok"]),
       ),
     },
+    // When this page wasn't "ok" in the last 7 days, so that an outside monitor's alert can be matched to a cause. null:
+    // that can't be read right now. No entry ever holds "status":"ok", the words that monitors look for.
+    not_ok_last_7_days: await notOk.then((list) => list && publicNotOk(list)).catch(() => null),
     time: new Date().toISOString(),
   };
+  // Noted with what the page shows outside its reasons too, so that every status has at least one.
+  const besides = [...(signing ? [] : ["signing_key_missing"]), ...(settingsProblems.length ? ["settings_problem"] : []), ...(paused ? ["paid_paused"] : []), ...(reviewsPaused ? ["reviews_paused"] : [])];
+  void inBackground(c, noteHealthAnswer(env, { at: Date.now(), status, reasons: [...body.reasons, ...besides] }));
   healthCaches.set(env, { at: Date.now(), body, status: ok ? 200 : 503 });
   return c.json(body, ok ? 200 : 503);
 });
@@ -1212,14 +1222,16 @@ app.get("/admin/stats", async (c) => {
   const events = await healthEvents(c.env).catch(() => ((healthStoreError = true), []));
   const legal = [...legalDetail(events, regionRulesProblems(c.env as any)), ...(healthStoreError ? [{ code: "health_store_unreachable", from: "error" as const }] : [])];
   const regionDetail = regionRulesWarnings(c.env as any);
-  if (!c.env.LEDGER) return c.json({ error: "Stats need the ledger.", legal_now: legal, region_settings_detail: regionDetail }, 503);
+  // When /health wasn't "ok" in the last 7 days, in full. Shown when the stats fail too; null: the store can't be read.
+  const notOk = await notOkEntries(c.env).then(adminNotOk).catch(() => null);
+  if (!c.env.LEDGER) return c.json({ error: "Stats need the ledger.", legal_now: legal, region_settings_detail: regionDetail, health_not_ok_last_7_days: notOk }, 503);
   let s: any;
   try {
     s = await ledgerJson(c.env, undefined, "stats", {});
     if (!Array.isArray(s?.days) || !s.days.length) throw new Error("unexpected answer");
   } catch (e: any) {
     console.error(`admin stats: ${String(e?.message ?? e).slice(0, 200)}`);
-    return c.json({ error: "Stats can't be read right now; try again in a minute.", legal_now: legal, region_settings_detail: regionDetail }, 503);
+    return c.json({ error: "Stats can't be read right now; try again in a minute.", legal_now: legal, region_settings_detail: regionDetail, health_not_ok_last_7_days: notOk }, 503);
   }
   const usd = (micro: unknown) => (Number.isFinite(micro) ? Math.round((micro as number) / 10_000) / 100 : 0);
   const pub = freeReviewConfig(c.env);
@@ -1255,6 +1267,7 @@ app.get("/admin/stats", async (c) => {
     // F10: the legal list's detail, which /health shows the public only as "alert", and the region lists' warnings.
     legal_now: legal,
     region_settings_detail: regionDetail,
+    health_not_ok_last_7_days: notOk,
     free_budget_today: {
       public: { spent_usd: usd(s.free_spent_micro?.public), budget_usd: usd(pub.budgetMicro) },
       ext: { spent_usd: usd(s.free_spent_micro?.ext), budget_usd: usd(ext.budgetMicro), note: "free reviews from the hosted MCP server (ChatGPT)" },
@@ -1352,7 +1365,7 @@ const OPT_IN_NOTE =
 // GET /reviewers keeps OPT_IN_NOTE byte for byte; the judges' pool can differ from the reviewers', so they get their own note.
 /** What GET /reviewers says about new_models (a field of its own, so opt_in_note and the lists keep their form). */
 const NEW_MODELS_NOTE =
-  "new_models are models from a company already in model_pool, too new to have a record here. While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment (on review-5, its own five are the exception: they're that tier's default, so naming one is taken as the default is). Once it's true, agents may name them on review and review-3 (an exact list, an agreed set or a pick) while each one's price is at or under the dearest model those tiers already take (on review-3, one priced above Opus's is taken at review-3's plus price instead). On review and review-3 they're never drawn by \"rotate\" and never a default (review-5 has its own default and \"rotate\" pool, which tiers[\"review-5\"] gives); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers until their live cost test.";
+  "new_models are models from a company already in model_pool, too new to have a record here. While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment (the ones on the default panel of review-3, review-3-pro or review-5 are the exception on that tier: naming one is taken as the default is). Once it's true, agents may name them on review and review-3 (an exact list, an agreed set or a pick) while each one's price is at or under the dearest model those tiers already take (on review-3, one priced above Opus's is taken at review-3's plus price instead). On review and review-3 they're never drawn by \"rotate\", and never a default except where the service decided it after its own trials (tiers[\"review-3\"].models gives review-3's default panel; review-5 has its own default and \"rotate\" pool, which tiers[\"review-5\"] gives); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers until their live cost test.";
 const JUDGE_NEW_MODELS_NOTE =
   "new_models here are the new models (GET /reviewers) that passed a judge trial: only they may judge. The others aren't offered as judges, named or drawn.";
 const JUDGE_OPT_IN_NOTE =
@@ -1500,12 +1513,11 @@ app.post("/review-5", (c) => handleReview(c, "review-5"));
 
 // ---------- the advice tier (advice.ts; DESIGN-v0.3): the team's route first ----------
 
-/** The advice tier's price for the team allowance until the pilot sets it: review-3's price times 1.5 (advice answers
- * run longer than review answers). ADVICE_3_PRICE_USD overrides it. */
+/** The advice tier's price for the team allowance: its own, whatever review-3 costs. ADVICE_3_PRICE_USD sets another. */
 function adviceCostMicro(env: Env): number {
-  const set = String(env.ADVICE_3_PRICE_USD ?? "").trim();
-  const usd = set !== "" && Number.isFinite(Number(set)) && Number(set) > 0 ? Number(set) : (priceMicro(reviewPrices(env)["review-3"]) * 1.5) / 1_000_000;
-  return Math.round(usd * 1_000_000);
+  // Judged in the unit that's charged: a price that rounds to nothing is no price, never a free tier.
+  const set = Math.round(Number(String(env.ADVICE_3_PRICE_USD ?? "").trim()) * 1_000_000);
+  return Number.isSafeInteger(set) && set > 0 ? set : Math.round(DEFAULT_ADVICE_3_PRICE_USD * 1_000_000);
 }
 
 /** Before anything is used: advice takes a review's body except criteria (advice scores nothing) and a pre-judge's
@@ -1522,7 +1534,7 @@ async function adviceGuard(c: any, next: any) {
   });
 }
 
-/** Advice: each of review-3's three models gives up to 5 suggestions, checked in code (advice.ts parseAdvice) and signed
+/** Advice: each of three models gives up to 5 suggestions, checked in code (advice.ts parseAdvice) and signed
  * side by side with no verdict. As with a review, a model that gives no usable answer fails the call: nothing is used. */
 async function handleAdvice(c: any) {
   const g = c.get("review") as
@@ -2464,6 +2476,7 @@ async function handlePrejudge(c: any) {
   console.log(`prejudge ok in ${Date.now() - started}ms: ${writer}`);
   const payload = await prejudgePayload({ id: randomToken(12), writer, ...(vote.model_reported ? { writerReported: String(vote.model_reported) } : {}), question: v.value.question, draft, network: c.env.NETWORK, allowanceRef: token, consentVersion: consentRecorded(c) });
   const receipt = await signReceipt(payload, c.env.SIGNING_KEY, c.env.PUBLIC_KEY);
+  const sameAsWriter = allowedModels(c.env).filter((m) => m !== writer && sameModel(m, writer)); // other names its model answers to
   return c.json({
     prejudge_id: payload.prejudge_id,
     brief: { task: draft.task, ...(draft.criteria ? { criteria: draft.criteria } : {}) },
@@ -2476,7 +2489,7 @@ async function handlePrejudge(c: any) {
     brief_sha256: payload.brief_sha256,
     receipt,
     free: { used_today: q.used, per_day: q.limit, left_today: Math.max(0, q.limit - q.used) },
-    next: `Read the brief, the changes and what to confirm. If it says what you meant, send its task and criteria unchanged as your review's task and criteria, with this receipt as prejudge (POST /review, /review-3, /free/review or /free/review-3; the multi-part tiers don't take a brief). The writer, ${writer}, can't sit on that review's panel: if the default panel holds it, name a panel without it, or use "rotate". If the brief isn't what you meant, change your question and ask again, or send your review without a brief.`,
+    next: `Read the brief, the changes and what to confirm. If it says what you meant, send its task and criteria unchanged as your review's task and criteria, with this receipt as prejudge (POST /review, /review-3, /free/review or /free/review-3; the multi-part tiers don't take a brief). The writer, ${writer}, can't sit on that review's panel${sameAsWriter.length ? `, and neither can ${sameAsWriter.join(", ")}, which the same model answers` : ""}: if the default panel holds ${sameAsWriter.length ? "one of them" : "it"}, name a panel without it, or use "rotate". If the brief isn't what you meant, change your question and ask again, or send your review without a brief.`,
   });
 }
 
@@ -2554,9 +2567,10 @@ app.get("/reviewers", async (c) => {
     what_a_receipt_proves: "That these models gave these verdicts about this exact task and output. The paying agent chose both the task and the output, so a receiver should check the task is the one it actually asked for. A review is one sample (re-running can differ), reviewers see only the text (no tools, web or code execution), and it is not a guarantee of correctness.",
     hashing: "task_sha256 and output_sha256 are sha256 of the exact UTF-8 text sent, with no trimming or normalization. Inputs over the limits are refused, never truncated.",
     reviewer_text: "Each vote keeps up to 300 characters of each issue and 2,000 of the reasoning. The service cuts a longer one, and a text it cut ends with \u2026 (U+2026), so a cut is never silent.",
-    timeouts: "Each reviewer call is limited to 100 seconds (the slower thinking models: Claude Fable, GPT-6 Astra, Gemini 4 Carbon, Grok 4.7, Qwen 3.8 Max, Kimi K3.1 Pro and K3, Mistral Large 4 and DeepSeek V4 Pro get one call of 235 seconds). If an AI provider is busy or returns an error, the call waits a few seconds and is tried again (up to 4 tries; a call that hangs or gives an unusable answer gets 2), and all tries end within about 240 seconds (no new try starts with less than 15 seconds left), so every review finishes or fails inside the 300-second payment authorization. Reviews usually take seconds; set your HTTP client timeout to at least 300 seconds so you never cut off a review you've paid for.",
+    timeouts: `Each reviewer call is limited to 100 seconds (Claude Opus gets ${CLAUDE_REVIEWER_SETTINGS["claude-opus-5-5"].callTimeoutMs / 1000}; the slower thinking models, Claude Fable, GPT-6 Astra, Gemini 4 Carbon, Grok 4.7, Qwen 3.8 Max, Kimi K3.1 Pro and K3, Mistral Large 4 and DeepSeek V4 Pro, get one call of 235 seconds). If an AI provider is busy or returns an error, the call waits a few seconds and is tried again (up to 4 tries; a call that hangs or gives an unusable answer gets 2, and one cut off at its length limit gets the second only when as much time is left as the first took), and all tries end within about 240 seconds (no new try starts with less than 15 seconds left), so every review finishes or fails inside the 300-second payment authorization. Reviews usually take seconds; set your HTTP client timeout to at least 300 seconds so you never cut off a review you've paid for.`,
     failed_review_limit: "Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour. If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.",
     if_your_connection_drops: "If your connection drops after a review completed and you were charged, email hello@agentreferee.ai with the transaction hash and the review will be re-run free. (A review that never completes is never charged.)",
+    how_far_they_agreed: AGREEMENT_TEXT,
     split: "split means no verdict got a majority (review-3, review-3-pro and review-5 only): the panel disagreed. If you need a single answer, treat it like cannot_assess and read each vote's issues. Re-running is a fresh sample, not a fix.",
     decoding: "Model weights and sampling are controlled by each AI provider and are not pinned. Everything the service controls (the prompt, the decision rule, the panel's models and structure) is pinned and recorded in the receipt.",
     limits_criteria: "Up to 8 criteria, names up to 60 characters, whole-number weights 1-100. Title up to 200 characters.",

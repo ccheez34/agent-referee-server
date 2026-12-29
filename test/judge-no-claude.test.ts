@@ -27,6 +27,7 @@ const b64 = (b: ArrayBuffer) => Buffer.from(b).toString("base64");
 const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privateKey)), PUBLIC_KEY: b64((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer) };
 
 const OPUS = "claude-opus-5-5", SONNET = "claude-sonnet-5-5", HAIKU = "claude-haiku-5-5";
+const SOL = "openai/gpt-6-sol", NEON = "google/gemini-4-neon"; // on review-3's default panel, never judges
 const LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", MISTRAL = "mistralai/mistral-large-4-0", KIMI = "moonshotai/kimi-k3";
 const GROK = "x-ai/grok-4.7";
 /** The judge settings wrangler.jsonc ships (live and staging), with the switch off. Grok 4.7 joined the judges' pool and
@@ -37,7 +38,7 @@ const SHIPPED = {
   JUDGE_EXCLUDE: MISTRAL,
   PANEL_2_MODELS: [LUNA, ARGON].join(","),
   PANEL_3_MODELS: [LUNA, FLASH, GROK].join(","),
-  REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(","),
+  REVIEW_3_MODELS: [OPUS, SOL, NEON].join(","),
 };
 /** The judge settings shipped from Oct 31 to Dec 12, 2026: OpenAI and Google only, so judge-3's default waited for a
  * third company. The tests of that wait use them. */
@@ -216,7 +217,7 @@ test("6. reviews are unchanged by the switch: review-3's default, rotate drawing
   const off = { ...SHIPPED };
   const on = { ...SHIPPED, CLAUDE_JUDGES_ENABLED: "true" };
   assert.deepEqual(reviewModels(off as any, "review-3"), reviewModels(on as any, "review-3"));
-  assert.deepEqual(reviewModels(off as any, "review-3"), [OPUS, LUNA, FLASH], "review-3's default is today's");
+  assert.deepEqual(reviewModels(off as any, "review-3"), [OPUS, SOL, NEON], "review-3's default, whatever the judges' switch says");
   assert.ok(multiModels(off as any).eligible.includes(SONNET), "multi-part reviews still draw Sonnet");
   assert.deepEqual(multiModels(off as any).eligible, multiModels(on as any).eligible);
 });
@@ -541,15 +542,16 @@ test("§10 item 6: reviews' commitments and prompt hash are main's, and review-3
   const one = await reviewCommitment("review", env);
   const three = await reviewCommitment("review-3", env);
   assert.deepEqual(one.models, [SONNET]);
-  assert.deepEqual(three.models, [OPUS, LUNA, FLASH]);
+  assert.deepEqual(three.models, [OPUS, SOL, NEON]);
   assert.equal(one.prompt_sha256, PROMPT);
   assert.equal(three.prompt_sha256, PROMPT);
   // Literals, not the constants (re-read R5): main 2aa89f2 shipped review-3 as PANEL_3_MODELS = Opus, Luna, Flash. Main's
-  // unconfigured fallback was three Claude sizes; the fixed list is by design (spec v2.1 §3 rule 5, 2.0-D304).
-  assert.deepEqual(DEFAULT_REVIEW_3_MODELS.split(","), [OPUS, LUNA, FLASH]);
-  assert.deepEqual((await reviewCommitment("review-3", {} as any)).models, [OPUS, LUNA, FLASH], "an unconfigured server");
+  // unconfigured fallback was three Claude sizes; the fixed list is by design (spec v2.1 §3 rule 5, 2.0-D304). Since the
+  // change of review-3's default panel (Dec 29) it is Opus, Sol, Neon.
+  assert.deepEqual(DEFAULT_REVIEW_3_MODELS.split(","), [OPUS, SOL, NEON]);
+  assert.deepEqual((await reviewCommitment("review-3", {} as any)).models, [OPUS, SOL, NEON], "an unconfigured server");
   const vars = await shippedVars();
-  assert.deepEqual((await reviewCommitment("review-3", vars)).models, [OPUS, LUNA, FLASH], "wrangler.jsonc's own setting");
+  assert.deepEqual((await reviewCommitment("review-3", vars)).models, [OPUS, SOL, NEON], "wrangler.jsonc's own setting");
   for (const [k, v] of Object.entries(SHIPPED)) assert.equal(vars[k], v, `this file's SHIPPED.${k} matches wrangler.jsonc`);
   for (let i = 0; i < 40; i++) {
     const r = await reviewCommitment("review-3", env, "rotate");
@@ -710,6 +712,10 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // Claude Fable at medium on review-5x3-max (Dec 18: at high, its 40,000 ran out in 405 s) changed one value,
   // tiers.review-5x3-max.efforts.claude-fable-5-2, and nothing else (checked key by key).
   // The evidence preset (Dec 22) added one entry at the end of presets.list, and nothing else (checked key by key).
+  // review-3's default panel and price (Dec 29: Opus, GPT-6 Sol and Gemini 4 Neon at $0.30) changed four values, tiers.review-3's
+  // price and its second and third model, and new_models_note (a default model of a tier may be named there); Opus's longer
+  // call changed one, timeouts. Nothing else (checked key by key).
+  // How far the reviewers agreed (Dec 29) added one key, how_far_they_agreed, and nothing else (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).
