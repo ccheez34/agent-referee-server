@@ -55,7 +55,7 @@ function service(extra: Record<string, unknown> = {}) {
   _resetHealthCaches();
   const e: any = {
     ...keys,
-    REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(","),
+    REVIEW_3_MODELS: [OPUS, SOL, NEON].join(","),
     PAY_TO: "0x0000000000000000000000000000000000000001", NETWORK: "base-sepolia", PAYMENTS_ENABLED: "false", STAGING: "true",
     FAKE_AI: "true", FAKE_AI_DELAY_MS: "1-5", ANTHROPIC_API_KEY: "fake", OPENROUTER_API_KEY: "fake",
     FREE_REVIEW_DAILY_BUDGET_USD: "3.00",

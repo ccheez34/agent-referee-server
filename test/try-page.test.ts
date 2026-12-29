@@ -364,3 +364,31 @@ t("a draft with Windows line ends still counts as the draft, and is sent exactly
   assert.ok(p.sent[1].body.prejudge);
   assert.match(p.text("r-out"), /Checks out against the TEST service's key/);
 });
+
+t("a review's one line stands under the verdict, and a pass with a warning in it stands out; the checker shows it for a receipt that holds", async () => {
+  const { reviewCommitment, reviewPayload } = await import("../src/review.ts");
+  const e = env({ FREE_REVIEW3_PER_DAY: "9" });
+  const commitment = await reviewCommitment("review-3", e);
+  const v = (i: number, verdict: string, issues: string[] = []) => ({ reviewer: i + 1, model: commitment.models[i], verdict, confidence: "high", issues, reasoning: "r" }) as any;
+  const show = async (votes: any[], change = (p: any) => p) => {
+    const p = open(e, async (path: string, body: any, out: any) => (path === "/free/review-3" ? { ...out, receipt: await sign(change(await reviewPayload({ tier: "review-3", input: body, commitment, votes, id: "a".repeat(24), network: "base-sepolia", funding: "free" }))) } : out));
+    await p.ready();
+    p.$("r-tier").value = "review-3";
+    p.type("r-task", "Add two whole numbers and return their sum.");
+    p.type("r-output", WORK);
+    await p.click("r-go");
+    return p.$("r-out").innerHTML;
+  };
+  assert.match(await show([v(0, "pass"), v(1, "needs_changes", ["<b>It subtracts.</b>"]), v(2, "pass")]), /class="verdict pass">pass<\/p>\s*<p class="warn">pass, 2 of 3 reviewers; 1 asked for changes\. Not a clean pass: read what the others found first\.<\/p>/);
+  assert.match(await show([v(0, "pass"), v(1, "pass"), v(2, "pass")]), /class="verdict pass">pass<\/p>\s*<p class="muted">pass, 3 of 3 reviewers\.<\/p>/);
+  assert.ok((await show([v(0, "pass"), v(1, "pass"), v(2, "pass")], (p) => ((p.result.summary = "<i id=x>pass</i>"), p))).includes('<p class="muted">&lt;i id=x&gt;pass&lt;/i&gt;</p>'), "the service's line is text too");
+  assert.doesNotMatch(await show([v(0, "pass"), v(1, "pass"), v(2, "pass")], (p) => (delete p.result.summary, p)), /<p class="(muted|warn)">(undefined|null)/, "a receipt from before has no line, and none is made up");
+  const p = open(e);
+  await p.ready();
+  const good = await sign(await reviewPayload({ tier: "review-3", input: { task: "Add two whole numbers.", output: WORK }, commitment, votes: [v(0, "pass"), v(1, "fail", ["It subtracts."]), v(2, "pass")], id: "b".repeat(24), network: "base-sepolia" }));
+  const check = async (receipt: any) => { p.$("c-receipt").value = JSON.stringify(receipt); p.$("c-go").fire("click"); await new Promise((r) => setTimeout(r, 100)); return p.$("c-out").innerHTML; };
+  assert.match(await check(good), /<p class="warn">pass, 2 of 3 reviewers; 1 said fail\. Not a clean pass/);
+  const forged = await check({ ...good, payload: { ...good.payload, result: { ...good.payload.result, summary: "pass, 3 of 3 reviewers." } } });
+  assert.match(forged, /Unverified claim/);
+  assert.doesNotMatch(forged, /3 of 3 reviewers/);
+});

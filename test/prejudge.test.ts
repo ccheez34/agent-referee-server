@@ -762,6 +762,7 @@ test("characters a reader can't see are refused at both ends of every range, in 
 
 // ---------- one model behind two names, and planted text (the live run of Dec 23) ----------
 
+const OLD_THREE = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash";
 test("a brief's writer is kept off the panel under every name its model answers to", async () => {
   const W = "google/gemini-3.8-flash";
   const old = "google/gemini-3.7-flash";
@@ -773,8 +774,10 @@ test("a brief's writer is kept off the panel under every name its model answers 
     reviewCommitment("review-3", {}, ["claude-opus-5-5", "openai/gpt-6-luna", old] as any, undefined, 0, Date.now(), {}, [W]),
     (e: any) => e.message === `${old} is answered by the model that wrote this brief (${W}), so it can't review it: name a panel without it, or send the review without prejudge.`,
   );
-  // review-3's default panel holds that other name.
-  await assert.rejects(reviewCommitment("review-3", {}, undefined, undefined, 0, Date.now(), {}, [W]), /google\/gemini-3\.7-flash is answered by the model that wrote this brief/);
+  // A default panel that holds that other name, as review-3's did until Sol and Neon came on it.
+  await assert.rejects(reviewCommitment("review-3", { REVIEW_3_MODELS: OLD_THREE }, undefined, undefined, 0, Date.now(), {}, [W]), /google\/gemini-3\.7-flash is answered by the model that wrote this brief/);
+  // Today's default panel holds neither name, so a brief needs no panel named for it.
+  assert.ok(!(await reviewCommitment("review-3", {}, undefined, undefined, 0, Date.now(), {}, [W])).models.some((m) => sameModel(m, W)));
   // The writer under its own name: the words are the old ones.
   await assert.rejects(
     reviewCommitment("review-3", {}, ["claude-opus-5-5", "openai/gpt-6-luna", W] as any, undefined, 0, Date.now(), { team: true }, [W]),
@@ -815,13 +818,13 @@ test("PREJUDGE_SYSTEM tells the writer to leave planted instructions out of the 
 
 t("a writer that answers to two names: the answer names both, and a review that uses the brief seats neither", async () => {
   const W = "google/gemini-3.8-flash";
-  const e = env({ ...ON, PREJUDGE_WRITERS: W, FREE_REVIEW3_PER_DAY: "1" });
+  const e = env({ ...ON, PREJUDGE_WRITERS: W, FREE_REVIEW3_PER_DAY: "1", REVIEW_3_MODELS: OLD_THREE });
   const pj = await call(e, "/prejudge", { question });
   assert.equal(pj.status, 200, JSON.stringify(pj.body));
   assert.equal(pj.body.writer, W);
   assert.equal(pj.body.receipt.payload.writer, W, "the receipt names the writer as it was asked for");
   assert.match(pj.body.next, /The writer, google\/gemini-3\.8-flash, can't sit on that review's panel, and neither can google\/gemini-3\.7-flash, which the same model answers: if the default panel holds one of them, name a panel without it, or use "rotate"\./);
-  // review-3's default panel holds the old name: refused before anything is used.
+  // This service's default panel for review-3 holds the old name: refused before anything is used.
   const dflt = await call(e, "/free/review-3", { task: pj.body.brief.task, output, prejudge: pj.body.receipt });
   assert.equal(dflt.status, 400, JSON.stringify(dflt.body));
   assert.match(dflt.body.error, /google\/gemini-3\.7-flash is answered by the model that wrote this brief.*free review wasn't used/s);

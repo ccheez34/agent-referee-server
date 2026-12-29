@@ -72,12 +72,14 @@ test("a Claude reviewer gets the level as output_config.effort, over its usual s
   assert.equal(hi.limit, 200_000);
   // Review bb696773b8f9 (Opus, point 2): the Claude models' call limits at medium and high too.
   const opusMed = await sent(OPUS, { ...WORK, effort: "medium" });
-  assert.deepEqual([opusMed.body.output_config, opusMed.body.max_tokens, opusMed.limit], [{ effort: "medium" }, 16_000, 150_000]);
+  assert.deepEqual([opusMed.body.output_config, opusMed.body.max_tokens, opusMed.limit], [{ effort: "medium" }, 16_000, 150_000], "the level's call limit is the longer one");
   const sonnetHi = await sent(SONNET, { ...WORK, effort: "high" });
   assert.deepEqual([sonnetHi.body.output_config, sonnetHi.body.max_tokens, sonnetHi.limit], [{ effort: "high" }, 24_000, 200_000]);
   const plain = await sent(OPUS, WORK);
   assert.equal(plain.body.output_config, undefined, "Opus keeps its own default when no effort is asked");
-  assert.equal(plain.body.max_tokens, REVIEWER_MAX_TOKENS);
+  assert.deepEqual([plain.body.max_tokens, plain.limit], [16_000, 130_000], "with its own room and call limit (CLAUDE_REVIEWER_SETTINGS)");
+  const sonnet = await sent(SONNET, WORK);
+  assert.deepEqual([sonnet.body.output_config, sonnet.body.max_tokens, sonnet.limit], [undefined, REVIEWER_MAX_TOKENS, 100_000]);
   const fableLow = await sent(FABLE, { ...WORK, effort: "low" });
   assert.deepEqual(fableLow.body.output_config, { effort: "low" });
   assert.equal(fableLow.body.max_tokens, 10_000);
