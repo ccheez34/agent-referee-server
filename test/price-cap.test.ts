@@ -14,7 +14,7 @@ import { MODEL_PRICES } from "../src/prices.ts";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FABLE = "claude-fable-5-2", GROK = "x-ai/grok-4.7", KIMI = "moonshotai/kimi-k3.1-pro", CARBON = "google/gemini-4-carbon";
-const ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol";
+const NEON = "google/gemini-4-neon", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol";
 type Cap = { prompt: number; completion: number } | null;
 /** Runs fn with some caps set (null: none), then puts the tables back. The caps that change on a day are taken out for these
  * models meanwhile: from that day on they win over the ones set here (the Flash models' do from Jan 1, 2027). */
@@ -180,7 +180,7 @@ function shippedSettings(): Record<string, Record<string, string>> {
   return sets;
 }
 const UNCAPPED = "openai/unlisted-model-1";
-const MODEL_SETTINGS = ["MODEL_POOL", "OPT_IN_MODELS", "NEW_MODELS", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_3_PRO_MODELS", "REVIEW_5_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL", "TRIALED_JUDGES"];
+const MODEL_SETTINGS = ["MODEL_POOL", "OPT_IN_MODELS", "NEW_MODELS", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_3_PRO_MODELS", "REVIEW_5_MODELS", "ADVICE_3_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL", "TRIALED_JUDGES"];
 
 test("the service's own lists: the code's defaults and every shipped setting name no model without a cap", () => {
   assert.deepEqual(priceCapProblems({}), [], "the code's defaults");
@@ -194,12 +194,16 @@ test("each setting that names models: an uncapped OpenRouter model there is a pr
     const problems = priceCapProblems({ [key]: UNCAPPED });
     assert.ok(problems.some((p) => p.startsWith(`${key} gives ${UNCAPPED}, which goes through OpenRouter with no price cap`)), `${key}: ${problems.join(" | ")}`);
   }
+  // ... past the panel's size too: a model too many is named here as well
+  for (const [key, whole] of [["REVIEW_3_MODELS", ["claude-opus-5-5", SOL, NEON]], ["REVIEW_3_PRO_MODELS", [FABLE, SOL, NEON]], ["REVIEW_5_MODELS", [FABLE, SOL, NEON, "x-ai/grok-4.7", "moonshotai/kimi-k3.1-pro"]]] as [string, string[]][])
+    assert.deepEqual(priceCapProblems({ [key]: [...whole, UNCAPPED].join(",") }).map((p) => p.split(", which")[0]), [`${key} gives ${UNCAPPED}`], key);
   assert.deepEqual(priceCapProblems({ REVIEW_MODEL: "claude-unlisted-9", MODEL_POOL: `${FABLE},${SOL}` }), []);
   // A shipped model whose row is taken out: every setting that gives it is named.
   await withCaps({ [FLASH]: null }, () => {
     const keys = priceCapProblems(shippedSettings().top).map((p) => p.split(" gives ")[0]);
-    for (const key of ["MODEL_POOL", "JUDGE_MODEL", "JUDGE_MODEL_POOL", "REVIEW_3_MODELS", "PANEL_3_MODELS"]) assert.ok(keys.includes(key), `${key} in ${keys.join(", ")}`);
+    for (const key of ["MODEL_POOL", "JUDGE_MODEL", "JUDGE_MODEL_POOL", "PANEL_3_MODELS"]) assert.ok(keys.includes(key), `${key} in ${keys.join(", ")}`);
   });
+  await withCaps({ [NEON]: null }, () => assert.deepEqual(priceCapProblems(shippedSettings().top).map((p) => p.split(" gives ")[0]), ["REVIEW_3_MODELS", "NEW_MODELS"]));
 });
 
 let app: any = null;

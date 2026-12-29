@@ -273,10 +273,11 @@ export async function reviewCommitment(
   }
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
   // gets the same answer. They're off for the public until NEW_MODELS_ENABLED; a team-allowance call may name one.
-  // On review-5, its own five are its default by his decision (Astra and Carbon are new models), so naming one is taken as
-  // the default is: no open-switch or price check for those (found by the review-3 of Nov 28, part A). Other new models
-  // named on review-5 are checked as on every tier.
-  const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !r5.includes(m)))];
+  // The new models on a tier's own default panel are the exception: the owner put them there after their trials (Astra and
+  // Carbon on review-5 and review-3-pro, Sol and Neon on review-3), so naming one is taken as the default is, with no
+  // open-switch or price check. Other new models are checked as on every tier.
+  const own = tier === "review" ? [] : reviewModels(tier, env);
+  const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !own.includes(m)))];
   if (news.length && !newModelsOpen(env) && caller.team !== true) throw new Error(newModelsNotOpen(news));
   // And each is taken only while its price is at or under the dearest model this request could take: the pool, without
   // the light models on a long input (a model the request can't name can't be the one that covers the new model's price).
@@ -298,9 +299,12 @@ export async function reviewCommitment(
   };
 }
 
-/** review-3's default panel when REVIEW_3_MODELS isn't set: the list review-3 used before the judge settings changed
- * (judge-tier spec v2.1, §3 rule 5). A fixed constant, never the judge settings, so judge changes can't move reviews. */
-export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash";
+/** review-3's default panel when REVIEW_3_MODELS isn't set: Claude Opus 5.5, GPT-6 Sol and Gemini 4 Neon, at $0.30 (the
+ * owner's decision of Nov 28, after the two newer models' trials). Until then it was Opus, GPT-6 Luna and Gemini 3.7
+ * Flash, at $0.20. Sol and Neon are new models (judge.ts NEW_MODELS): "rotate" and the multi-part tiers still don't draw
+ * them, and settings.ts lets exactly the new models named here be review-3's default. A fixed constant, never the judge
+ * settings, so judge changes can't move reviews (judge-tier spec v2.1, §3 rule 5). */
+export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-sol,google/gemini-4-neon";
 /** review-5's default panel when REVIEW_5_MODELS isn't set: five AI companies, his choice (Nov 27, 21:35 MST, 5.0's chat:
  * "Fable, Luna, Carbon, Deepseek, Mistral agreed"), with GPT-6 Astra for Luna on his word of Nov 28, 07:05 (the strongest
  * five: "yes do that"). None of them is in model_pool: Claude Fable (in no list but this one), GPT-6 Astra and
@@ -535,13 +539,25 @@ export const REVIEWER_MAX_TRIES = 4;
  * (Oct 28, twice), so it's 8,000. Unused tokens cost nothing, and a cut-off answer wastes everything it used. */
 export const REVIEWER_MAX_TOKENS = 8000;
 
-/** Per-model settings for Claude reviewers on the single-piece tiers (his 09:15 Nov 29: "C now, then A"). Claude Fable 5.2
- * thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran out of room on
- * 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a 200-second call: at
- * the speed measured (about 107 tokens a second) 16,000 tokens take about 150 seconds, past the usual 100. One such try
- * fits in REVIEWER_BUDGET_MS. Models not listed keep their defaults (no effort sent, REVIEWER_MAX_TOKENS, 100 s).
+/** Per-model settings for Claude reviewers on the single-piece tiers: more room, a longer call, and an effort where the
+ * model's own default isn't the one wanted. Unused room costs nothing.
+ *
+ * Claude Opus 5.5 runs at its own default effort ("medium"; none is sent), and its thinking counts toward max_tokens. At
+ * 8,000, 6 of 103 calls on real work were cut off (Dec 28), and one piece got no answer in four tries, every token spent
+ * on thinking. Such a review ends without a verdict and uncharged, at about $0.39 of AI cost. So it gets 16,000 tokens:
+ * with that room the same piece was answered three times of three, with 6,900 to 9,600 tokens in 71 to 95 seconds, at
+ * about $0.21 (Dec 29). A call may take 130 seconds: that holds the longest of those answers with a third to spare, and
+ * when a call hangs, 110 of the 240 seconds are left for a second one. An answer cut off at the full room isn't asked
+ * for again when less time is left than it took (runOneReviewer).
+ *
+ * Claude Fable 5.2 thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran
+ * out of room on 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a longer
+ * call: at the speed measured (about 107 tokens a second) 16,000 tokens take about 150 seconds, past the usual 100. 200
+ * seconds here; REVIEWER_CALL_LIMIT_MS gives it 235 since Dec 9, and the longer one holds. One such try fits in
+ * REVIEWER_BUDGET_MS. Models not listed keep their defaults (no effort sent, REVIEWER_MAX_TOKENS, 100 s).
  * The multi-part tiers pass their own settings ("how") and don't use these. */
-export const CLAUDE_REVIEWER_SETTINGS: Readonly<Record<string, { effort: "low" | "medium" | "high"; maxTokens: number; callTimeoutMs: number }>> = {
+export const CLAUDE_REVIEWER_SETTINGS: Readonly<Record<string, { effort?: "low" | "medium" | "high"; maxTokens: number; callTimeoutMs: number }>> = {
+  "claude-opus-5-5": { maxTokens: 16_000, callTimeoutMs: 130_000 },
   "claude-fable-5-2": { effort: "medium", maxTokens: 16_000, callTimeoutMs: 200_000 },
 };
 
@@ -573,7 +589,8 @@ export async function runOneReviewer(
   const user = how?.user ?? buildReviewMessage(input.task, input.output, input.title, input.criteria, input.preset?.focus);
   const tuned = how ? undefined : CLAUDE_REVIEWER_SETTINGS[model];
   // The team's effort test (validateReview lets only POST /team/review carry it): one level for this reviewer, with that
-  // level's room and call limit, over the usual settings (Fable's included). The multi-part tiers ("how") never take it.
+  // level's room and call limit, over the usual settings (Fable's included). The multi-part tiers ("how") never take it;
+  // review-5x3-max names a level of its own (how.openRouterEffort), which also lengthens its calls to that level's limit.
   const effort = how ? how.openRouterEffort : input.effort;
   const effortSet = effort ? EFFORT_SETTINGS[effort] : undefined;
   const anthropicMaxTokens = how?.anthropicMaxTokens ?? effortSet?.maxTokens ?? tuned?.maxTokens ?? REVIEWER_MAX_TOKENS;
@@ -639,6 +656,7 @@ export async function runOneReviewer(
       continue;
     }
     observe({ kind: "ok", status: res.status, rate: rateInfo(res.headers) });
+    let cutOffAfterMs = 0; // how long this call took, when its answer was cut off at the token limit and couldn't be read
     try {
       const data: any = await res.json().catch((e: any) => {
         call({ outcome: "unreadable", status: res.status });
@@ -654,8 +672,10 @@ export async function runOneReviewer(
       try {
         v = parse(answerText(model, data));
       } catch (pe: any) {
-        if (cutOff)
+        if (cutOff) {
+          cutOffAfterMs = now() - callStart;
           opts.onCutOff?.({ where: label, model, max_tokens: answerTokens(model, anthropicMaxTokens, openRouterMaxTokens), prompt_chars: system.length + user.length, try_number: tryNumber });
+        }
         throw new Error(cutOff ? "reviewer ran out of tokens before finishing its answer" : pe?.message ?? "reviewer returned unusable output");
       }
       const vote: ReviewVote = { reviewer, model, ...v };
@@ -667,6 +687,8 @@ export async function runOneReviewer(
       lastErr = e?.message ?? "reviewer returned unusable output";
       console.error(`${label} ${model} reviewer ${reviewer} (try ${tryNumber}): unusable or cut-off answer`);
       if (++hangsOrBadAnswers >= 2) break;
+      // The same question used up all its room once: with less time than that took, asking it again would only cost more.
+      if (cutOffAfterMs > deadline - now()) break;
     }
   }
   // Name the reviewer, so whoever reads the error knows which AI company's model failed.

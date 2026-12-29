@@ -232,7 +232,8 @@ export function allowedModels(env: { MODEL_POOL?: string; OPT_IN_MODELS?: string
  * New models: from a company already in the pool, too new for a record here. Agents may name them on review and review-3
  * (an exact list, an agreed set, or a pick) once they're open (newModelsOpen, below; the owner's own sessions before
  * that), while their price is at or under the dearest model those tiers already take (newModelPriceProblem). They're
- * never drawn ("rotate" draws from modelPool only), never a default, never a judge until
+ * never drawn ("rotate" draws from modelPool only), a default only where the code decides it after their trials (review-3,
+ * review-3-pro and review-5; settings.ts), never a judge until
  * a judge trial puts them in TRIALED_JUDGES, and in this version never on the multi-part tiers.
  */
 // GPT-6 Sol and Astra (his 07:05 Nov 28: "we need Sol and Astra"): OpenAI is in the pool, so they come in as new models.
