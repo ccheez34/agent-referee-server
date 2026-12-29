@@ -7,7 +7,7 @@
 // JUDGE_MODEL_POOL or a panel's list stops the service, rather than quietly making it a judge.
 
 import { DEFAULT_MODEL_POOL, companyOf, modelPool, newModels, optInModels, panelModels, priceCapChecked, tierModels, trialedJudges, type JudgeEnv } from "./judge.ts";
-import { reviewModels } from "./review.ts";
+import { DEFAULT_REVIEW_3_MODELS, reviewModels } from "./review.ts";
 import { hasPriceRows } from "./prices.ts";
 
 export type SettingsEnv = JudgeEnv & { REVIEW_MODEL?: string; REVIEW_3_MODELS?: string; REVIEW_3_PRO_MODELS?: string; REVIEW_5_MODELS?: string };
@@ -62,8 +62,11 @@ export function newModelsProblems(env: SettingsEnv): string[] {
   // review-3-pro the same way (his 17:19 Nov 28: Fable, Astra and Carbon by default; two of them are new models).
   const pro = env.REVIEW_3_PRO_MODELS ? split(env.REVIEW_3_PRO_MODELS) : reviewModels("review-3-pro", env);
   if (pro.length !== 3 || new Set(pro.map(companyOf)).size !== 3) out.push(`REVIEW_3_PRO_MODELS gives ${pro.join(", ")}: review-3-pro takes three models from three different companies.`);
+  // review-3's default may hold the new models that the code's own default names (review.ts DEFAULT_REVIEW_3_MODELS, decided
+  // after their trials), and no other: a setting alone can't put an untried model on it.
+  const decided: Record<string, (m: string) => boolean> = { REVIEW_5_MODELS: () => true, REVIEW_3_PRO_MODELS: () => true, REVIEW_3_MODELS: (m) => split(DEFAULT_REVIEW_3_MODELS).includes(m) };
   for (const [key, models] of Object.entries(defaultModelsBySetting(env)))
-    for (const m of new Set(models)) if (key !== "REVIEW_5_MODELS" && key !== "REVIEW_3_PRO_MODELS" && news.includes(m)) out.push(`${key} gives ${m}, a new model (NEW_MODELS): a new model is never drawn and never a default. Change ${key}, or take ${m} out of NEW_MODELS once its trials are done.`);
+    for (const m of new Set(models)) if (news.includes(m) && !decided[key]?.(m)) out.push(`${key} gives ${m}, a new model (NEW_MODELS): a new model is never drawn and never a default. Change ${key}, or take ${m} out of NEW_MODELS once its trials are done.`);
   for (const m of trialedJudges(env)) if (!news.includes(m)) out.push(`TRIALED_JUDGES: ${m} isn't in NEW_MODELS. TRIALED_JUDGES lists only new models that passed a judge trial.`);
   return out;
 }

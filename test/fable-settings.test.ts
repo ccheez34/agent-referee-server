@@ -1,5 +1,6 @@
 // Claude Fable on the reviews (his 09:15 Nov 29, "C now, then A"): held from public review-3 until its fix is measured; a
 // team call may still name it. Fable's calls send effort "medium", 16,000 tokens of room and a 200-second limit.
+// Claude Opus gets the room too (Dec 29), and a call of up to 180 seconds, with no effort sent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MatchRoom } from "../src/match.ts";
@@ -7,7 +8,7 @@ import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Gate } from "../src/gate.ts";
 import { Ledger } from "../src/ledger.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
-import { CLAUDE_REVIEWER_SETTINGS, REVIEW_3_HELD_MODELS, REVIEWER_MAX_TOKENS, runOneReviewer } from "../src/review.ts";
+import { CLAUDE_REVIEWER_SETTINGS, REVIEW_3_HELD_MODELS, REVIEWER_BUDGET_MS, REVIEWER_MAX_TOKENS, runOneReviewer } from "../src/review.ts";
 
 let app: any = null;
 try {
@@ -20,12 +21,12 @@ const ctx = { waitUntil() {}, passThroughOnException() {} };
 const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
 const b64 = (b: ArrayBuffer) => Buffer.from(b).toString("base64");
 const keys = { SIGNING_KEY: b64(await crypto.subtle.exportKey("pkcs8", kp.privateKey)), PUBLIC_KEY: b64((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer) };
-const OPUS = "claude-opus-5-5", LUNA = "openai/gpt-6-luna", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol", NEON = "google/gemini-4-neon", FABLE = "claude-fable-5-2", ASTRA = "openai/gpt-6-astra";
+const SONNET = "claude-sonnet-5-5", OPUS = "claude-opus-5-5", LUNA = "openai/gpt-6-luna", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol", NEON = "google/gemini-4-neon", FABLE = "claude-fable-5-2", ASTRA = "openai/gpt-6-astra";
 const WORK = { task: "Write a function that adds two integers and returns the sum.", output: "function add(a, b) { return a + b; }" };
 
-test("Fable's reviewer call: effort medium, 16,000 tokens, up to 200 s; other Claude models unchanged (no effort sent, 8,000)", async () => {
+test("Fable's reviewer call: effort medium, 16,000 tokens, up to 200 s; Opus the same room with no effort sent; other Claude models unchanged (8,000)", async () => {
   assert.deepEqual(REVIEW_3_HELD_MODELS, [FABLE]);
-  assert.deepEqual(CLAUDE_REVIEWER_SETTINGS[FABLE], { effort: "medium", maxTokens: 16_000, callTimeoutMs: 200_000 });
+  assert.deepEqual(CLAUDE_REVIEWER_SETTINGS, { [OPUS]: { maxTokens: 16_000, callTimeoutMs: 180_000 }, [FABLE]: { effort: "medium", maxTokens: 16_000, callTimeoutMs: 200_000 } });
   const orig = globalThis.fetch;
   const seen: any[] = [];
   globalThis.fetch = (async (_u: any, i: any) => {
@@ -38,18 +39,21 @@ test("Fable's reviewer call: effort medium, 16,000 tokens, up to 200 s; other Cl
     assert.equal(seen[0].body.max_tokens, 16_000);
     assert.equal(seen[0].body.temperature, undefined, "Fable refuses sampling parameters");
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, WORK, undefined, { sleep: async () => {} });
-    assert.equal(seen[1].body.output_config, undefined);
-    assert.equal(seen[1].body.max_tokens, REVIEWER_MAX_TOKENS);
+    assert.equal(seen[1].body.output_config, undefined, "Opus runs at its own default effort, as before");
+    assert.equal(seen[1].body.max_tokens, 16_000);
     // the multi-part tiers' own settings ("how") win: no Fable tuning there
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, FABLE, 1, WORK, undefined, { sleep: async () => {}, how: { system: "s", user: "u", anthropicMaxTokens: 12_000, openRouterMaxTokens: 12_000, maxTries: 2, minTryMs: 60_000, callMarginMs: 5_000, parse: () => ({ verdict: "pass", confidence: "high", issues: [], reasoning: "ok" }) } as any });
     assert.equal(seen[2].body.output_config, undefined);
     assert.equal(seen[2].body.max_tokens, 12_000);
+    await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, SONNET, 1, WORK, undefined, { sleep: async () => {} });
+    assert.equal(seen[3].body.output_config, undefined);
+    assert.equal(seen[3].body.max_tokens, REVIEWER_MAX_TOKENS);
   } finally {
     globalThis.fetch = orig;
   }
 });
 
-test("Fable's long call (235 s): a call that would take 150 s isn't cut at 100 s", async () => {
+test("the long calls: Fable's 235 s and Opus's 180 s, so a call that would take 150 s isn't cut at 100 s; Sonnet keeps 100 s", async () => {
   const orig = globalThis.fetch;
   let t = 0;
   globalThis.fetch = (async () => {
@@ -62,8 +66,30 @@ test("Fable's long call (235 s): a call that would take 150 s isn't cut at 100 s
   try {
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, FABLE, 1, WORK, undefined, { sleep: async () => {}, now: () => t });
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, WORK, undefined, { sleep: async () => {}, now: () => t });
-    // Fable's call gets 235 s (the 240 s budget less 5 s); Opus's keeps 100 s
-    assert.deepEqual(limits, [235_000, 100_000]);
+    await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, SONNET, 1, WORK, undefined, { sleep: async () => {}, now: () => t });
+    // Fable's call gets 235 s (the 240 s budget less 5 s), Opus's 180 s; Sonnet's keeps 100 s
+    assert.deepEqual(limits, [235_000, 180_000, 100_000]);
+  } finally {
+    globalThis.fetch = orig;
+    (AbortSignal as any).timeout = origTimeout;
+  }
+});
+
+test("Opus cut off at its full room: the try after it gets what is left of the budget, and all tries end inside it", async () => {
+  const orig = globalThis.fetch, origTimeout = AbortSignal.timeout, limits: number[] = [], cuts: any[] = [];
+  let t = 0, calls = 0;
+  const reply = (text: string, stop: string) => new Response(JSON.stringify({ content: [{ type: "text", text }], stop_reason: stop, usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { "content-type": "application/json" } });
+  globalThis.fetch = (async () => {
+    calls++;
+    if (calls === 1) return (t += 170_000), reply("", "max_tokens"); // 16,000 tokens of thinking at the speed measured, and no answer
+    return (t += 34_000), reply(JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fine." }), "end_turn");
+  }) as any;
+  (AbortSignal as any).timeout = (ms: number) => (limits.push(ms), origTimeout.call(AbortSignal, ms));
+  try {
+    const v = await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, WORK, undefined, { sleep: async () => {}, now: () => t, onCutOff: (c) => cuts.push(c) });
+    assert.equal(v.verdict, "pass");
+    assert.deepEqual(limits, [180_000, REVIEWER_BUDGET_MS - 170_000], "180 s, then the 70 s left");
+    assert.deepEqual(cuts.map((c) => [c.model, c.max_tokens, c.try_number]), [[OPUS, 16_000, 1]]);
   } finally {
     globalThis.fetch = orig;
     (AbortSignal as any).timeout = origTimeout;
@@ -82,7 +108,7 @@ function service(extra: Record<string, unknown> = {}) {
   _resetHealthCaches();
   const e: any = {
     ...keys,
-    REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(","),
+    REVIEW_3_MODELS: [OPUS, SOL, NEON].join(","),
     PAY_TO: "0x0000000000000000000000000000000000000001", NETWORK: "base-sepolia", PAYMENTS_ENABLED: "false", STAGING: "true",
     FAKE_AI: "true", FAKE_AI_DELAY_MS: "1-5", ANTHROPIC_API_KEY: "fake", OPENROUTER_API_KEY: "fake",
     FREE_REVIEW_DAILY_BUDGET_USD: "3.00",

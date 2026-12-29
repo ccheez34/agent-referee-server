@@ -45,7 +45,7 @@ export const REVIEW_PRESETS: readonly ReviewPreset[] = Object.freeze([
       { name: "tests", weight: 10 },
       { name: "clarity", weight: 10 },
     ],
-    // Gemini 4 Argon for Gemini 3.7 Flash, review-3's default light model: a stronger Google model for code, in model_pool.
+    // Chosen when review-3's default panel had Gemini 3.7 Flash: Gemini 4 Argon is the stronger Google model for code in model_pool.
     panel_review_3: ["claude-opus-5-5", "openai/gpt-6-luna", "google/gemini-4-argon"],
   },
   {

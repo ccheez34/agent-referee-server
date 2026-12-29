@@ -242,7 +242,7 @@ routeTest("POST /team/advice-3: three advisors side by side, checked and signed,
   }
   assert.ok(!("result" in p) && !("verdict" in p));
   assert.equal(await verifyReceipt(r.body.receipt, keys.PUBLIC_KEY), true);
-  assert.equal(r.body.team.member_spent_today, "$0.30");
+  assert.equal(r.body.team.member_spent_today, "$0.45", "review-3's price times 1.5");
   assert.equal(r.body.calls.length >= 3, true);
 });
 

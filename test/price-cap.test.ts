@@ -14,7 +14,7 @@ import { MODEL_PRICES } from "../src/prices.ts";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FABLE = "claude-fable-5-2", GROK = "x-ai/grok-4.7", KIMI = "moonshotai/kimi-k3.1-pro", CARBON = "google/gemini-4-carbon";
-const ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol";
+const NEON = "google/gemini-4-neon", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", SOL = "openai/gpt-6-sol";
 type Cap = { prompt: number; completion: number } | null;
 /** Runs fn with some caps set (null: none), then puts the tables back. The caps that change on a day are taken out for these
  * models meanwhile: from that day on they win over the ones set here (the Flash models' do from Jan 1, 2027). */
@@ -198,8 +198,9 @@ test("each setting that names models: an uncapped OpenRouter model there is a pr
   // A shipped model whose row is taken out: every setting that gives it is named.
   await withCaps({ [FLASH]: null }, () => {
     const keys = priceCapProblems(shippedSettings().top).map((p) => p.split(" gives ")[0]);
-    for (const key of ["MODEL_POOL", "JUDGE_MODEL", "JUDGE_MODEL_POOL", "REVIEW_3_MODELS", "PANEL_3_MODELS"]) assert.ok(keys.includes(key), `${key} in ${keys.join(", ")}`);
+    for (const key of ["MODEL_POOL", "JUDGE_MODEL", "JUDGE_MODEL_POOL", "PANEL_3_MODELS"]) assert.ok(keys.includes(key), `${key} in ${keys.join(", ")}`);
   });
+  await withCaps({ [NEON]: null }, () => assert.deepEqual(priceCapProblems(shippedSettings().top).map((p) => p.split(" gives ")[0]), ["REVIEW_3_MODELS", "NEW_MODELS"]));
 });
 
 let app: any = null;

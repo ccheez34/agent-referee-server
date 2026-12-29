@@ -274,9 +274,10 @@ export async function reviewCommitment(
   // New models (judge.ts). Every model the request names is checked, not only a drawn set, so the same request always
   // gets the same answer. They're off for the public until NEW_MODELS_ENABLED; a team-allowance call may name one.
   // On review-5, its own five are its default by his decision (Astra and Carbon are new models), so naming one is taken as
-  // the default is: no open-switch or price check for those (found by the review-3 of Nov 28, part A). Other new models
-  // named on review-5 are checked as on every tier.
-  const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !r5.includes(m)))];
+  // the default is: no open-switch or price check for those (found by the review-3 of Nov 28, part A). The same goes for
+  // review-3-pro's three and review-3's own (Sol and Neon are new models). Other new models are checked as on every tier.
+  const own = tier === "review" ? [] : reviewModels(tier, env as any);
+  const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !own.includes(m)))];
   if (news.length && !newModelsOpen(env) && caller.team !== true) throw new Error(newModelsNotOpen(news));
   // And each is taken only while its price is at or under the dearest model this request could take: the pool, without
   // the light models on a long input (a model the request can't name can't be the one that covers the new model's price).
@@ -298,9 +299,12 @@ export async function reviewCommitment(
   };
 }
 
-/** review-3's default panel when REVIEW_3_MODELS isn't set: the list review-3 used before the judge settings changed
- * (judge-tier spec v2.1, §3 rule 5). A fixed constant, never the judge settings, so judge changes can't move reviews. */
-export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash";
+/** review-3's default panel when REVIEW_3_MODELS isn't set: Claude Opus 5.5, GPT-6 Sol and Gemini 4 Neon, at $0.30 (the
+ * owner's decision of Nov 28, after the two newer models' trials). Until then it was Opus, GPT-6 Luna and Gemini 3.7
+ * Flash, at $0.20. Sol and Neon are new models (judge.ts NEW_MODELS): "rotate" and the multi-part tiers still don't draw
+ * them, and settings.ts lets exactly the new models named here be review-3's default. A fixed constant, never the judge
+ * settings, so judge changes can't move reviews (judge-tier spec v2.1, §3 rule 5). */
+export const DEFAULT_REVIEW_3_MODELS = "claude-opus-5-5,openai/gpt-6-sol,google/gemini-4-neon";
 /** review-5's default panel when REVIEW_5_MODELS isn't set: five AI companies, his choice (Nov 27, 21:35 MST, 5.0's chat:
  * "Fable, Luna, Carbon, Deepseek, Mistral agreed"), with GPT-6 Astra for Luna on his word of Nov 28, 07:05 (the strongest
  * five: "yes do that"). None of them is in model_pool: Claude Fable (in no list but this one), GPT-6 Astra and
@@ -535,13 +539,23 @@ export const REVIEWER_MAX_TRIES = 4;
  * (Oct 28, twice), so it's 8,000. Unused tokens cost nothing, and a cut-off answer wastes everything it used. */
 export const REVIEWER_MAX_TOKENS = 8000;
 
-/** Per-model settings for Claude reviewers on the single-piece tiers (his 09:15 Nov 29: "C now, then A"). Claude Fable 5.2
+/** Per-model settings for Claude reviewers on the single-piece tiers: more room, a longer call, and an effort where the
+ * model's own default isn't the one wanted. Unused room costs nothing.
+ *
+ * Claude Opus 5.5 runs at its own default effort ("medium"; none is sent), and its thinking counts toward max_tokens. At
+ * 8,000, 6 of 103 calls on real work were cut off (Dec 28), and one piece got no answer in four tries, every token spent
+ * on thinking. Such a review ends without a verdict and uncharged, at about $0.39 of AI cost. So it gets 16,000 tokens.
+ * At the speed measured (94 to 98 tokens a second) those take up to 170 seconds, so a call may take 180. That leaves a
+ * minute of REVIEWER_BUDGET_MS for a second try, enough for an answer of the usual length (about 3,300 tokens).
+ *
+ * Claude Fable 5.2 (his 09:15 Nov 29: "C now, then A")
  * thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran out of room on
  * 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a 200-second call: at
  * the speed measured (about 107 tokens a second) 16,000 tokens take about 150 seconds, past the usual 100. One such try
  * fits in REVIEWER_BUDGET_MS. Models not listed keep their defaults (no effort sent, REVIEWER_MAX_TOKENS, 100 s).
  * The multi-part tiers pass their own settings ("how") and don't use these. */
-export const CLAUDE_REVIEWER_SETTINGS: Readonly<Record<string, { effort: "low" | "medium" | "high"; maxTokens: number; callTimeoutMs: number }>> = {
+export const CLAUDE_REVIEWER_SETTINGS: Readonly<Record<string, { effort?: "low" | "medium" | "high"; maxTokens: number; callTimeoutMs: number }>> = {
+  "claude-opus-5-5": { maxTokens: 16_000, callTimeoutMs: 180_000 },
   "claude-fable-5-2": { effort: "medium", maxTokens: 16_000, callTimeoutMs: 200_000 },
 };
 

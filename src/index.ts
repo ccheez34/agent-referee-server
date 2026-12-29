@@ -6,7 +6,7 @@ import { paymentMiddleware } from "x402-hono";
 import { KEY_RE, LIMITS, canonicalJson, failureKind, MEDIATOR, MAX_SERIES_GAMES, doublePrice, idForKey, isJudgeTier, keyId, ipv6Prefix64, payerFromPaymentHeader, randomToken, sha256Hex, validateCreate, type Tier, COMPARE_ALIASES, canonicalTier } from "./logic.ts";
 import { JUDGE_LEASE_MS, MatchRoom, judgePanelFor } from "./match.ts";
 import { Ledger, ledgerShardName, shardLimit } from "./ledger.ts";
-import { SCOPE_NOTE, landingHtml, llmsTxt, wantsHtml } from "./landing.ts";
+import { SCOPE_NOTE, landingHtml, llmsTxt, modelNames, wantsHtml } from "./landing.ts";
 import { newModelsProblems, priceCapProblems } from "./settings.ts";
 import { JUDGE_ADVISORY, JUDGE_FORMAT_VERSION_V2, JUDGE_HUMAN_REVIEW, decide, runOneJudge, votePick, type JudgeVote, JUDGE_MESSAGE_FORMAT, JUDGE_SYSTEM, allowedModels, claudeJudgesOn, commitsClaudeWhileOff, judgeAllowed, judgeCommitment, judgeExcludedList, judgePool, judgeTierClosed, judgeTierWaitsForCompany, missingJudgeKey, modelPool, isNewModel, namedModels, newModels, newModelsOpen, optInModels, panelModels, tierCommitment, tierModels, type JudgeTierName } from "./judge.ts";
 import type { Env } from "./types.ts";
@@ -130,7 +130,7 @@ const REVIEW_5_NOT_OPEN = "review-5 isn't open yet: the service is testing it fi
 // Sealed review: one agent, one paid call, priced per review (not per seat).
 function reviewPrices(env: Env): Record<ReviewTier, string> {
   // review-3-pro and review-5: his price sheet v3 (eba312e76372, Nov 28).
-  return { review: env.PRICE_REVIEW || "$0.05", "review-3": env.PRICE_REVIEW_3 || "$0.20", "review-3-pro": env.PRICE_REVIEW_3_PRO || "$0.75", "review-5": env.PRICE_REVIEW_5 || "$1.00" };
+  return { review: env.PRICE_REVIEW || "$0.05", "review-3": env.PRICE_REVIEW_3 || "$0.30", "review-3-pro": env.PRICE_REVIEW_3_PRO || "$0.75", "review-5": env.PRICE_REVIEW_5 || "$1.00" };
 }
 /** review-3 with one model priced above Opus (review.ts reviewPriceBand; his 17:16 Nov 28; sheet v3: $0.50). */
 const reviewPlusPrice = (env: Env) => env.PRICE_REVIEW_3_PLUS || "$0.50";
@@ -920,6 +920,7 @@ function docPrices(env: Env): Record<string, string> {
   return {
     ...prices(env),
     ...reviewPrices(env),
+    review_3_names: modelNames(reviewModels("review-3", env as any)),
     free_reviews: freeReviewsLabel(env),
     ...(multiOnForAll(env) ? { ...multiPrices(env), multi_reviews: "on" } : {}),
     ...(multiJudgeOnForAll(env) ? { multi_judges: "on" } : {}),
@@ -973,7 +974,7 @@ app.get("/", (c) => {
       "6 judge-2": { tier: "judge-2", seats: 2, price_per_seat: p["judge-2"], what: "Two independent AI judges from different companies decide in parallel, neither seeing the other's verdict. Both must agree, otherwise it's a mistrial. For decisions where a wrong winner costs more than a do-over." },
       "7 judge-3": { tier: "judge-3", seats: 2, price_per_seat: p["judge-3"], what: "Three independent AI judges from three different companies decide in parallel; majority wins. Every vote, including dissent, is in the signed receipt, and anyone can recompute the decision from the votes.", ...(judgeTierClosed(c.env, "judge-3") ? { default_panel: judgeTierClosed(c.env, "judge-3") } : {}) },
       "8 review": { tier: "review", seats: 1, price: `${reviewPrices(c.env).review} per review`, what: "Sealed review, no second agent needed: one AI reviewer checks your agent's output against its task and returns pass, needs_changes, fail or cannot_assess, the problems found, and a signed receipt. POST /review." },
-      "9 review-3": { tier: "review-3", seats: 1, price: `${reviewPrices(c.env)["review-3"]} per review`, what: "Sealed review by three independent AI reviewers from three different companies; majority verdict, every vote in the signed receipt. POST /review-3." },
+      "9 review-3": { tier: "review-3", seats: 1, price: `${reviewPrices(c.env)["review-3"]} per review`, what: `Sealed review by three independent AI reviewers from three different companies (by default ${modelNames(reviewModels("review-3", c.env as any))}); majority verdict, every vote in the signed receipt. POST /review-3.` },
       ...(multiOnForAll(c.env)
         ? {
             "10 review-3x2": { tier: "review-3x2", seats: 1, price: `${multiPrices(c.env)["review-3x2"]} per review`, what: `Multi-part review: work in 2 pieces (up to ${MULTI_LIMITS.maxPiece} characters each), three reviewers from three companies each read both pieces in one call. Paid only. POST /review-3x2.` },
@@ -1363,7 +1364,7 @@ const OPT_IN_NOTE =
 // GET /reviewers keeps OPT_IN_NOTE byte for byte; the judges' pool can differ from the reviewers', so they get their own note.
 /** What GET /reviewers says about new_models (a field of its own, so opt_in_note and the lists keep their form). */
 const NEW_MODELS_NOTE =
-  "new_models are models from a company already in model_pool, too new to have a record here. While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment (on review-5, its own five are the exception: they're that tier's default, so naming one is taken as the default is). Once it's true, agents may name them on review and review-3 (an exact list, an agreed set or a pick) while each one's price is at or under the dearest model those tiers already take (on review-3, one priced above Opus's is taken at review-3's plus price instead). On review and review-3 they're never drawn by \"rotate\" and never a default (review-5 has its own default and \"rotate\" pool, which tiers[\"review-5\"] gives); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers until their live cost test.";
+  "new_models are models from a company already in model_pool, too new to have a record here. While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment (the ones on the default panel of review-3, review-3-pro or review-5 are the exception on that tier: naming one is taken as the default is). Once it's true, agents may name them on review and review-3 (an exact list, an agreed set or a pick) while each one's price is at or under the dearest model those tiers already take (on review-3, one priced above Opus's is taken at review-3's plus price instead). On review and review-3 they're never drawn by \"rotate\", and never a default except where the service decided it after its own trials (tiers[\"review-3\"].models gives review-3's default panel; review-5 has its own default and \"rotate\" pool, which tiers[\"review-5\"] gives); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers until their live cost test.";
 const JUDGE_NEW_MODELS_NOTE =
   "new_models here are the new models (GET /reviewers) that passed a judge trial: only they may judge. The others aren't offered as judges, named or drawn.";
 const JUDGE_OPT_IN_NOTE =
@@ -2552,7 +2553,7 @@ app.get("/reviewers", async (c) => {
     what_a_receipt_proves: "That these models gave these verdicts about this exact task and output. The paying agent chose both the task and the output, so a receiver should check the task is the one it actually asked for. A review is one sample (re-running can differ), reviewers see only the text (no tools, web or code execution), and it is not a guarantee of correctness.",
     hashing: "task_sha256 and output_sha256 are sha256 of the exact UTF-8 text sent, with no trimming or normalization. Inputs over the limits are refused, never truncated.",
     reviewer_text: "Each vote keeps up to 300 characters of each issue and 2,000 of the reasoning. The service cuts a longer one, and a text it cut ends with \u2026 (U+2026), so a cut is never silent.",
-    timeouts: "Each reviewer call is limited to 100 seconds (the slower thinking models: Claude Fable, GPT-6 Astra, Gemini 4 Carbon, Grok 4.7, Qwen 3.8 Max, Kimi K3.1 Pro and K3, Mistral Large 4 and DeepSeek V4 Pro get one call of 235 seconds). If an AI provider is busy or returns an error, the call waits a few seconds and is tried again (up to 4 tries; a call that hangs or gives an unusable answer gets 2), and all tries end within about 240 seconds (no new try starts with less than 15 seconds left), so every review finishes or fails inside the 300-second payment authorization. Reviews usually take seconds; set your HTTP client timeout to at least 300 seconds so you never cut off a review you've paid for.",
+    timeouts: "Each reviewer call is limited to 100 seconds (Claude Opus gets 180; the slower thinking models, Claude Fable, GPT-6 Astra, Gemini 4 Carbon, Grok 4.7, Qwen 3.8 Max, Kimi K3.1 Pro and K3, Mistral Large 4 and DeepSeek V4 Pro, get one call of 235 seconds). If an AI provider is busy or returns an error, the call waits a few seconds and is tried again (up to 4 tries; a call that hangs or gives an unusable answer gets 2), and all tries end within about 240 seconds (no new try starts with less than 15 seconds left), so every review finishes or fails inside the 300-second payment authorization. Reviews usually take seconds; set your HTTP client timeout to at least 300 seconds so you never cut off a review you've paid for.",
     failed_review_limit: "Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour. If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.",
     if_your_connection_drops: "If your connection drops after a review completed and you were charged, email hello@agentreferee.ai with the transaction hash and the review will be re-run free. (A review that never completes is never charged.)",
     split: "split means no verdict got a majority (review-3, review-3-pro and review-5 only): the panel disagreed. If you need a single answer, treat it like cannot_assess and read each vote's issues. Re-running is a fresh sample, not a fix.",

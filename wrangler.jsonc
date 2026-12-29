@@ -59,7 +59,7 @@
     "PRICE_JUDGE_3": "$0.35",
     // Sealed review, per review (one agent pays)
     "PRICE_REVIEW": "$0.05",
-    "PRICE_REVIEW_3": "$0.20",
+    "PRICE_REVIEW_3": "$0.30",
     // Panel judges, panelist 1 first, from different companies so a panel isn't one model family agreeing with itself.
     // Plain Claude ids go to Anthropic (ANTHROPIC_API_KEY); "provider/model" ids go through OpenRouter (OPENROUTER_API_KEY).
     // judge-3's default needs a third company that has passed a judge trial; with two companies it's closed (agents can
@@ -67,12 +67,15 @@
     // after its judge trial (README, "Judge trials"; Dec 12, 2026: ten cases, two at full size with weighted criteria).
     "PANEL_2_MODELS": "openai/gpt-6-luna,google/gemini-4-argon",
     "PANEL_3_MODELS": "openai/gpt-6-luna,google/gemini-3.7-flash,x-ai/grok-4.7",
-    // review-3's own default, apart from the judge settings: the list it used before (reviews may still use Claude).
-    "REVIEW_3_MODELS": "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash",
+    // review-3's own default, apart from the judge settings (reviews may still use Claude): Opus, GPT-6 Sol and Gemini 4
+    // Neon at $0.30, the owner's decision of Nov 28. Sol and Neon are new models; src/settings.ts lets review-3's default
+    // hold them because the code's own default names them (src/review.ts, DEFAULT_REVIEW_3_MODELS).
+    "REVIEW_3_MODELS": "claude-opus-5-5,openai/gpt-6-sol,google/gemini-4-neon",
     // The new Google models (NEW_MODELS, judge.ts: Carbon, Neon, Hydrogen and 3.8 Flash) open to every caller on review
     // and review-3, after the team's trials of Nov 24 (ccheez34, Nov 25, 20:44 MST in 5.0's chat: "ok lets switch the
     // google models on"). Each only while its price is at or under the dearest model those tiers take (judge.ts); never
-    // drawn by "rotate", never a default, never a judge or a multi-part seat until their own trials. Off: remove this line
+    // drawn by "rotate", a default only where the code decides it (review-3, review-3-pro, review-5), never a judge or a
+    // multi-part seat until their own trials. Off: remove this line
     // (or any value but "true"), then deploy.
     "NEW_MODELS_ENABLED": "true",
     // The consent step (src/consent.ts; 4.0's 1250, 5.0's 1557): "true" answers a model-bound call without the current
@@ -100,7 +103,7 @@
     // all: 22 planned runs and room for three repeats. Nothing else spends from it, and a call under this name can't touch the other pools.
     "TEAM_GROUPS": "S1-run1=S1:25.00;T3-run1=T3:25.00;T4-run1=T4:25.00;T5-run1=T5:25.00;core-decisions=1.0,2.0,3.0,4.0,5.0,6.0:490.00;S1Test-run1=S1Test:1.00;S1TestPool-run1=S1TestPool:0.30;restart-1.0=1.0-r:15.00;restart-2.0=2.0-r:15.00;restart-3.0=3.0-r:15.00;restart-4.0=4.0-r:15.00;restart-5.0=5.0-r:15.00;restart-6.0=6.0-r:15.00;exp2-runs=E2:15.00",
     // Free sealed reviews (the operator pays): 3 single + 1 review-3 per address per UTC day, all inside one
-    // daily budget counted at list price ($3.00 = at most 60 single or 15 review-3 a day). "0" turns them off.
+    // daily budget counted at list price ($3.00 = at most 60 single or 10 review-3 a day). "0" turns them off.
     "FREE_REVIEW_DAILY_BUDGET_USD": "3.00",
     "FREE_REVIEWS_PER_DAY": "3",
     "FREE_REVIEW3_PER_DAY": "1",
@@ -110,7 +113,7 @@
     "PREJUDGE_ENABLED": "false",
     "PREJUDGE_WRITERS": "google/gemini-3.7-flash",
     // Free reviews sent by the hosted MCP server (ChatGPT), with their own budget so they can't use up the public
-    // one: $1.00 = at most 20 single or 5 review-3 a day. Only used once the INTERNAL_TOKEN secret is set.
+    // one: $1.00 = at most 20 single or 3 review-3 a day. Only used once the INTERNAL_TOKEN secret is set.
     "EXT_FREE_DAILY_BUDGET_USD": "1.00",
     "EXT_FREE_REVIEWS_PER_DAY": "3",
     "EXT_FREE_REVIEW3_PER_DAY": "1"
@@ -143,7 +146,7 @@
         "PRICE_JUDGE_2": "$0.20",
         "PRICE_JUDGE_3": "$0.35",
         "PRICE_REVIEW": "$0.05",
-        "PRICE_REVIEW_3": "$0.20",
+        "PRICE_REVIEW_3": "$0.30",
         "STAGING": "true",
         "FAKE_AI": "true",
         "FAKE_AI_DELAY_MS": "2000-30000",
@@ -156,7 +159,7 @@
         "REVEAL_WINDOW_SECONDS": "600",
         "PANEL_2_MODELS": "openai/gpt-6-luna,google/gemini-4-argon",
         "PANEL_3_MODELS": "openai/gpt-6-luna,google/gemini-3.7-flash,x-ai/grok-4.7",
-        "REVIEW_3_MODELS": "claude-opus-5-5,openai/gpt-6-luna,google/gemini-3.7-flash",
+        "REVIEW_3_MODELS": "claude-opus-5-5,openai/gpt-6-sol,google/gemini-4-neon",
         "GATE_SLOTS_ANTHROPIC_CLAUDE_SONNET_5_5": "20",
         "GATE_SLOTS_ANTHROPIC_CLAUDE_OPUS_5_5": "10",
         "TEAM_MEMBERS": "S1,T3,T4,T5,1.0,2.0,3.0,4.0,5.0,6.0,S1Test:0.30,S1TestPool:1.00,1.0-r:15.00,2.0-r:15.00,3.0-r:15.00,4.0-r:15.00,5.0-r:15.00,6.0-r:15.00,E2:15.00",

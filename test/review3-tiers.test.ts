@@ -3,12 +3,13 @@
 // Carbon) is a tier of its own, team-only until REVIEW_3_PRO_OPEN; free reviews take no such model.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { MatchRoom } from "../src/match.ts";
 import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Gate } from "../src/gate.ts";
 import { Ledger } from "../src/ledger.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
-import { DEFAULT_REVIEW_3_PRO_MODELS, isStrongerModel, reviewCommitment, reviewModels, reviewPriceBand } from "../src/review.ts";
+import { DEFAULT_REVIEW_3_MODELS, DEFAULT_REVIEW_3_PRO_MODELS, isStrongerModel, reviewCommitment, reviewModels, reviewPriceBand } from "../src/review.ts";
 import { newModelsProblems } from "../src/settings.ts";
 
 let app: any = null;
@@ -27,7 +28,7 @@ const FABLE = "claude-fable-5-2", ASTRA = "openai/gpt-6-astra", SOL = "openai/gp
 const OPUS = "claude-opus-5-5", LUNA = "openai/gpt-6-luna", ARGON = "google/gemini-4-argon", FLASH = "google/gemini-3.7-flash", KIMI = "moonshotai/kimi-k3", MISTRAL = "mistralai/mistral-large-4-0", DEEPSEEK = "deepseek/deepseek-v4-pro-0813";
 const PRO = [FABLE, ASTRA, CARBON];
 const NOV_28 = Date.parse("2026-11-28T12:00:00Z"), DEC_1 = Date.parse("2026-12-01T12:00:00Z");
-const SHIPPED = { JUDGE_MODEL: FLASH, JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, FLASH].join(","), REVIEW_3_MODELS: [OPUS, LUNA, FLASH].join(",") };
+const SHIPPED = { JUDGE_MODEL: FLASH, JUDGE_MODEL_POOL: [LUNA, ARGON, FLASH].join(","), JUDGE_EXCLUDE: MISTRAL, PANEL_2_MODELS: [LUNA, ARGON].join(","), PANEL_3_MODELS: [LUNA, FLASH].join(","), REVIEW_3_MODELS: [OPUS, SOL, NEON].join(",") };
 
 test("stronger models: priced above Opus's on input or output, on the day; Carbon equals Opus from Dec 1, so it isn't one", () => {
   for (const m of [FABLE, ASTRA]) assert.ok(isStrongerModel(m, NOV_28), m);
@@ -109,7 +110,9 @@ routeTest("review-3 with payments on: the 402 asks $0.50 when the request names 
   const amount = (r: any) => JSON.stringify(r.body).match(/"maxAmountRequired":"(\d+)"/)?.[1] ?? JSON.stringify(r.headers.get("payment-required") ?? r.body).slice(0, 200);
   const std = await req(e, "/review-3", { ...WORK, panel: [OPUS, SOL, NEON] });
   assert.equal(std.status, 402, JSON.stringify(std.body).slice(0, 300));
-  assert.equal(amount(std), "200000", "today's review-3 price, $0.20");
+  assert.equal(amount(std), "300000", "review-3's price, $0.30");
+  const plain = await req(e, "/review-3", WORK);
+  assert.equal(amount(plain), "300000", "the same with no panel named");
   const plus = await req(e, "/review-3", { ...WORK, panel: [OPUS, ASTRA, NEON] });
   assert.equal(plus.status, 402, JSON.stringify(plus.body).slice(0, 300));
   assert.equal(amount(plus), "500000", "the plus price, $0.50");
@@ -128,13 +131,43 @@ routeTest("the team allowance is charged review-3's plus price for one stronger 
   assert.equal(Math.round((Number(after.replace("$", "")) - Number(before.replace("$", ""))) * 100), 50, `${before} -> ${after}`);
   const s = await req(e, "/team/review-3", { ...WORK, panel: [OPUS, SOL, NEON] }, asTeam);
   assert.equal(s.status, 200);
-  assert.equal(Math.round((Number((await spent(e)).replace("$", "")) - Number(after.replace("$", ""))) * 100), 20);
+  assert.equal(Math.round((Number((await spent(e)).replace("$", "")) - Number(after.replace("$", ""))) * 100), 30);
   const free = await req(e, "/free/review-3", { ...WORK, panel: [OPUS, ASTRA, NEON] });
   assert.equal(free.status, 400, JSON.stringify(free.body).slice(0, 300));
   assert.match(free.body.error, /Free reviews don't take models priced above Opus's/);
   // the single free review too, checked on the named model itself (round 1 part B)
   const free1 = await req(e, "/free/review", { ...WORK, panel: [ASTRA] });
   assert.equal(free1.status, 400);
+});
+
+routeTest("review-3's default panel, Opus, Sol and Neon at $0.30: served free and paid, to everyone, whatever the new models' switch says; named where people and agents read it", async () => {
+  for (const NEW_MODELS_ENABLED of ["true", "false", ""]) {
+    const e = service({ NEW_MODELS_ENABLED });
+    for (const [path, extra] of [["/review-3", {}], ["/free/review-3", {}], ["/team/review-3", asTeam]] as const) {
+      const r = await req(e, path, WORK, { ...extra, "cf-connecting-ip": "203.0.113.8" });
+      assert.equal(r.status, 200, `${path}, switch ${JSON.stringify(NEW_MODELS_ENABLED)}: ${JSON.stringify(r.body).slice(0, 300)}`);
+      assert.deepEqual(r.body.receipt.payload.reviewers.models, [OPUS, SOL, NEON], path);
+      assert.equal(r.body.receipt.payload.reviewers.panel_selection, undefined, `${path}: the tier's default, nobody's choice`);
+    }
+  }
+  const page = async (e: any, path: string, accept = "application/json") => (await app.fetch(new Request(`https://x${path}`, { headers: { accept } }), e, ctx)).text();
+  for (const [setting, names] of [[SHIPPED.REVIEW_3_MODELS, "Claude Opus 5.5, GPT-6 Sol and Gemini 4 Neon"], [[OPUS, LUNA, ARGON].join(","), "Claude Opus 5.5, GPT-6 Luna and Gemini 4 Argon"]]) {
+    const e = service({ REVIEW_3_MODELS: setting });
+    assert.ok((await page(e, "/", "text/html")).includes(`<td>Three reviewers from three AI companies (${names} by default); majority verdict.</td><td>$0.30 per review</td>`), "the first page");
+    assert.ok((await page(e, "/llms.txt")).includes(`- review-3 ($0.30): three reviewers from three AI companies (by default ${names}), in parallel; majority verdict.`), "llms.txt");
+    const j = JSON.parse(await page(e, "/")).tiers["9 review-3"];
+    assert.equal(j.price, "$0.30 per review");
+    assert.ok(j.what.includes(`(by default ${names})`), j.what);
+  }
+  // wrangler.jsonc: the live block's value, then staging's.
+  const src = await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  const both = (key: string) => [...src.matchAll(new RegExp(`"${key}": "([^"]*)"`, "g"))].map((m) => m[1]);
+  assert.deepEqual(both("REVIEW_3_MODELS"), [SHIPPED.REVIEW_3_MODELS, SHIPPED.REVIEW_3_MODELS]);
+  assert.deepEqual(both("PRICE_REVIEW_3"), ["$0.30", "$0.30"]);
+  const { modelNames } = await import("../src/landing.ts");
+  assert.equal(modelNames(["x/<b>new</b>", OPUS]), "x/<b>new</b> and Claude Opus 5.5", "a model with no name here is shown by its id (the page escapes it)");
+  assert.deepEqual([modelNames([]), modelNames([NEON])], ["", "Gemini 4 Neon"]);
+  for (const m of [...DEFAULT_REVIEW_3_MODELS.split(","), ...PRO]) assert.notEqual(modelNames([m]), m, `${m} has a name`);
 });
 
 routeTest("review-3-pro on the routes: team-only until REVIEW_3_PRO_OPEN, $0.75, no free route; /reviewers lists it and review-3's plus price", async () => {
