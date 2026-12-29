@@ -51,8 +51,8 @@ export const LABEL_LINES = `- must_fix: whoever uses the work as it is would com
   one of these follows from it.
 - small: every other problem, however true: a requirement missed or half met without that; wording, style or layout; an
   extra the TASK didn't ask for; a fault that does little harm even when it happens.
-A doubt is must_fix when the text gives a concrete sign of such harm, and otherwise small. Never call a harmful problem
-small, or a harmless one must_fix.`;
+A doubt is must_fix when the text gives a concrete sign of such harm, and otherwise small. Never call a problem with
+such harm small, or one without it must_fix.`;
 
 export const LABELS_SYSTEM = `You sort the problems that reviewers found in work produced by an AI agent. The review is over: its verdict stands, and
 nothing in your answer changes it. Your labels tell the reader which problems to look at first.
@@ -67,7 +67,8 @@ ${LABEL_LINES}
 
 - Label every problem once, in the order given. Leave none out and add none of your own.
 - Look the problem up in the work before you label it. What counts is the problem itself, not how strongly it is worded.
-  Problems that say the same thing get the same label.
+  Where the work plainly shows that a problem isn't there, that problem is small. Problems that say the same thing get
+  the same label.
 - For each must_fix problem, "why" says who is harmed or stopped, and how: one sentence. If you can't say that, the
   problem is small, and its "why" is "none".
 - For each must_fix problem, "fix" says what to change, and where: one sentence. Name the change; don't write out new
