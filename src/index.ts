@@ -1162,6 +1162,15 @@ async function settlementTx(settlement: string, payment: string): Promise<string
   return /^0x[0-9a-f]{64}$/.test(named) ? named : `x402:${(await sha256Hex(payment)).slice(0, 40)}`;
 }
 
+/** USDC on the two networks this service takes payments on, as the payment library names it (a test holds the two equal). */
+const USDC_ON: Record<string, { address: `0x${string}`; decimals: number; eip712: { name: string; version: string } }> = {
+  base: { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", decimals: 6, eip712: { name: "USD Coin", version: "2" } },
+  "base-sepolia": { address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6, eip712: { name: "USDC", version: "2" } },
+};
+/** What a debt costs, for the paywall: its exact number of units. From a text like "$2.05" the payment library works out
+ * 2049999.9999999998 units, and no client can sign that. */
+const exactPrice = (network: string, micro: number) => (USDC_ON[network] ? { amount: String(micro), asset: USDC_ON[network] } : usd(micro));
+
 // Pay what a blocked wallet owes (x402, priced at exactly that amount, paid from the blocked wallet itself). The store is
 // told what was paid and by which payment, and takes that off the debt: the wallet can pay again once nothing is owed; its
 // strike stays. A banned wallet can't settle up. A payment that was taken is never answered with an error.
@@ -1224,7 +1233,7 @@ app.post("/settle-up", async (c) => {
   if (off) return (await begin()) ?? c.json(await done(owed, `off:${Date.now()}`));
   const mw = paymentMiddleware(
     c.env.PAY_TO as `0x${string}`,
-    { "/settle-up": { price: usd(owed), network: (c.env.NETWORK || "base-sepolia") as any, config: { description: `Agent Referee: settle up ${usd(owed)} owed by ${wallet}, so it can pay again.`, mimeType: "application/json", maxTimeoutSeconds: 120 } } },
+    { "/settle-up": { price: exactPrice(c.env.NETWORK || "base-sepolia", owed), network: (c.env.NETWORK || "base-sepolia") as any, config: { description: `Agent Referee: settle up ${usd(owed)} owed by ${wallet}, so it can pay again.`, mimeType: "application/json", maxTimeoutSeconds: 120 } } },
     facilitatorConfig(c.env) as any,
   ) as unknown as MiddlewareHandler;
   let early: unknown;

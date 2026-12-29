@@ -390,3 +390,18 @@ t("a payment that signs for more than the wallet owes is refused before any mone
     assert.equal((await call(w.e, "/settle-up", { wallet: W }, pay)).body.unblocked, true, "and the right amount goes through at once");
   } finally { f.restore(); }
 });
+
+t("every debt is asked for in whole units, in the payment library's own coin for the network", async () => {
+  const { getDefaultAsset } = (await import("x402/shared")) as any;
+  for (const network of ["base", "base-sepolia"]) {
+    const w = world({ NETWORK: network }), W2 = "0x" + "6".repeat(40), coin = getDefaultAsset(network);
+    let owed = 0;
+    // $2.05, $4.10, $8.30 and $0.523905 are sums that come out broken when a price text is multiplied.
+    for (const upTo of [50_000, 523_905, 2_050_000, 4_100_000, 8_300_000, 8_300_001]) {
+      while (owed < upTo) { const micro = Math.min(5_000_000, upTo - owed); await w.ask("settle-failure", { wallet: W2, micro, strike: false, detail: "x", pause_after: 99 }); owed += micro; }
+      const asked = (await call(w.e, "/settle-up", { wallet: W2 })).body.accepts[0];
+      assert.equal(asked.maxAmountRequired, String(upTo), network);
+      assert.deepEqual([asked.asset, asked.extra, coin.decimals, asked.network, asked.payTo], [coin.address, coin.eip712, 6, network, PAYEE], network);
+    }
+  }
+});
