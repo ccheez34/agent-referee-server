@@ -18,7 +18,7 @@ import {
   REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
-import { Health, type SettleBegin, type WalletStanding, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settleBegin, settleEnd, settledUp, settledUpLater, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
+import { Health, type WalletStanding, adminOk, evaluateHealth, healthEvents, legalDetail, listUnjudged, publicWarnings, markRefunded, pauseState, publicLegal, recordAccountProblem, recordEvent, recordSettleFailure, setPause, listBlocked, settleBegin, settleEnd, settledUp, settledUpLater, unblockWallet, walletBlocked, walletStanding } from "./health.ts";
 import { acquireSlots, gateStats, gatesOn, poolsOfProvider, quickBusy, resetPools, type SlotLease } from "./gateclient.ts";
 import { classifyPaidResponse, plausiblePayment, priceMicro, reviewBudget, reviewLimitRefusal } from "./paywatch.ts";
 import { fakeAiConfig } from "./fakeai.ts";
@@ -1175,21 +1175,32 @@ app.post("/settle-up", async (c) => {
   const sanctioned = regionCheck(c, [], "Nothing was charged.");
   if (sanctioned) return sanctioned;
   const header = c.req.header("x-payment");
-  // A request that carries a payment marks the wallet's record in the step that reads what is owed, so a second settle-up
-  // for the same wallet waits and one debt isn't paid twice. The first request of x402 carries none: it only asks the price.
   const off = c.env.PAYMENTS_ENABLED === "false";
-  const wrongPayer = !!header && payerFromPaymentHeader(header) !== wallet;
-  const paying = !wrongPayer && (off || !!header);
-  const s: SettleBegin | WalletStanding = paying ? await settleBegin(c.env, wallet) : await walletStanding(c.env, wallet);
-  if (!s.blocked) return err(400, "This wallet isn't blocked; there's nothing to settle. Nothing was charged.");
-  if (s.permanent || !s.owed_micro) return err(403, "This wallet can't settle up: it's banned for good, or has no amount on file. Contact hello@agentreferee.ai with the wallet address. Nothing was charged.");
-  if (wrongPayer) return err(400, "Pay from the blocked wallet itself. Nothing was charged.");
-  const begun = paying ? (s as SettleBegin) : null;
-  if (begun && !begun.go) {
-    const wait = begun.retry_after_s ?? 30;
-    return new Response(JSON.stringify({ error: `A settle-up for this wallet is under way. Try again in ${wait} seconds. Nothing was charged.` }), { status: 409, headers: { "content-type": "application/json", "retry-after": String(wait) } });
-  }
-  const owed = s.owed_micro as number, mark = begun?.mark;
+  const refused = (s: WalletStanding): Response | null => {
+    if (!s.blocked) return err(400, "This wallet isn't blocked; there's nothing to settle. Nothing was charged.");
+    if (s.permanent || !s.owed_micro) return err(403, "This wallet can't settle up: it's banned for good, or has no amount on file. Contact hello@agentreferee.ai with the wallet address. Nothing was charged.");
+    return null;
+  };
+  const s = await walletStanding(c.env, wallet);
+  const no = refused(s);
+  if (no) return no;
+  if (header && payerFromPaymentHeader(header) !== wallet) return err(400, "Pay from the blocked wallet itself. Nothing was charged.");
+  const owed = s.owed_micro as number, signed = paymentMicro(header);
+  // A payment marks the wallet's record in the step that reads what is owed, so a second settle-up for the same wallet
+  // waits and one debt isn't paid twice. The mark is set only once the payment service has checked the payment (below): a
+  // payment header only claims who sends it, and nobody may hold the mark for a wallet that isn't theirs.
+  let mark: number | undefined;
+  const begin = async (): Promise<Response | null> => {
+    const b = await settleBegin(c.env, wallet);
+    if (!b.go) {
+      if (!b.busy) return refused(b);
+      const wait = b.retry_after_s ?? 30;
+      return new Response(JSON.stringify({ error: `A settle-up for this wallet is under way. Try again in ${wait} seconds. Nothing was charged.` }), { status: 409, headers: { "content-type": "application/json", "retry-after": String(wait) } });
+    }
+    mark = b.mark;
+    if (off || signed <= b.owed_micro!) return null;
+    return err(400, `This payment signs for ${usd(signed)}, and the wallet owes ${usd(b.owed_micro!)}. Ask for the price again (POST /settle-up without a payment) and pay exactly that. Nothing was charged.`);
+  };
   const done = async (paid_micro: number, tx: string) => {
     const r = await settledUp(c.env, wallet, paid_micro, tx, mark);
     const base = { settled: true, wallet, paid: usd(paid_micro), transaction: tx };
@@ -1210,7 +1221,7 @@ app.post("/settle-up", async (c) => {
     if (r.permanent) return { ...rest, note: "The payment is on record, and this wallet can't pay here: another payment failed in the meantime and it is banned for good, or its record can't be read. Contact hello@agentreferee.ai with the wallet address and this transaction." };
     return { ...rest, note: `The payment is on record. Another payment failed in the meantime, so the wallet still owes ${usd(r.owed_micro ?? 0)}: pay it the same way.` };
   };
-  if (off) return c.json(await done(owed, `off:${Date.now()}`));
+  if (off) return (await begin()) ?? c.json(await done(owed, `off:${Date.now()}`));
   const mw = paymentMiddleware(
     c.env.PAY_TO as `0x${string}`,
     { "/settle-up": { price: usd(owed), network: (c.env.NETWORK || "base-sepolia") as any, config: { description: `Agent Referee: settle up ${usd(owed)} owed by ${wallet}, so it can pay again.`, mimeType: "application/json", maxTimeoutSeconds: 120 } } },
@@ -1219,7 +1230,8 @@ app.post("/settle-up", async (c) => {
   let early: unknown;
   try {
     early = await mw(c, async () => {
-      c.res = new Response(JSON.stringify({ settling: true }), { status: 200, headers: { "content-type": "application/json" } });
+      // The payment service has looked at the payment by now: it is signed by the wallet itself, and it pays the price.
+      c.res = (await begin()) ?? new Response(JSON.stringify({ settling: true }), { status: 200, headers: { "content-type": "application/json" } });
     });
   } catch (e) {
     await settleEnd(c.env, wallet, mark);

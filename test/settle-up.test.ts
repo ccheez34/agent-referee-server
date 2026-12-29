@@ -221,16 +221,15 @@ t("the mark: a request that only asks the price sets none; a payment that fails 
     assert.equal(w.record().settling, undefined, "and is off again");
     assert.deepEqual([w.blocked(), w.record().owed_micro, settledEntries(w.record())], [[W], 50_000, []]);
   } finally { fail.restore(); }
-  // A payment that the payment step refuses before any money moves takes its mark off too.
+  // A payment that the payment step refuses before any money moves never sets one: its sender hasn't been checked.
   const invalid = fakeFacilitator("ok", "invalid");
   try {
-    let seen: unknown;
-    w.health.before = (action) => { if (action === "settle-end") seen = w.record().settling; };
+    let begun = 0;
+    w.health.before = (action) => { if (action === "settle-begin") begun++; };
     const p = await call(w.e, "/settle-up", { wallet: W }, pay);
     assert.equal(p.status, 402, JSON.stringify(p.body));
     assert.deepEqual([invalid.calls.verify, invalid.calls.settle], [1, 0]);
-    assert.equal(typeof seen, "number", "the mark was on while the payment was looked at");
-    assert.equal(w.record().settling, undefined, "and is off again");
+    assert.deepEqual([begun, w.record().settling], [0, undefined], "no mark, not even while the payment was looked at");
   } finally { invalid.restore(); }
   const ok = fakeFacilitator("ok");
   try {
@@ -349,4 +348,45 @@ t("a settlement that names no transaction: each payment still gets a name of its
     assert.notEqual(q.body.transaction, p.body.transaction, "two payments, two names");
     assert.deepEqual([w.blocked(), w.record().owed_micro, settledEntries(w.record())], [[], 0, [[60_000, p.body.transaction], [40_000, q.body.transaction]]]);
   } finally { globalThis.fetch = orig; }
+});
+
+t("a stranger's payment, which only names the wallet as its sender, holds nobody up: the wallet's own payment goes through while the stranger's is being looked at", async () => {
+  const w = await owing(), orig = globalThis.fetch;
+  const forged = payHeader(W, "50000", 7);
+  let looking = () => {}, answer = () => {}, settled = 0;
+  const lookedAt = new Promise<void>((r) => (looking = r)), held = new Promise<void>((r) => (answer = r));
+  globalThis.fetch = (async (u: any, init: any) => {
+    const url = String(u), a = init?.body ? JSON.parse(init.body)?.paymentPayload?.payload?.authorization : undefined;
+    const say = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+    if (url.endsWith("/verify")) {
+      if (a.nonce !== "0x" + "7".repeat(64)) return say({ isValid: true, payer: a.from });
+      looking();
+      await held;
+      return say({ isValid: false, invalidReason: "invalid_exact_evm_payload_signature", payer: a.from });
+    }
+    if (url.endsWith("/settle")) return say({ success: true, transaction: tx(++settled), network: "base-sepolia", payer: a.from });
+    return orig(u, init);
+  }) as any;
+  try {
+    const stranger = call(w.e, "/settle-up", { wallet: W }, { "x-payment": forged });
+    await lookedAt;
+    const own = await call(w.e, "/settle-up", { wallet: W }, pay);
+    answer();
+    assert.deepEqual([own.status, own.body.unblocked], [200, true], JSON.stringify(own.body));
+    assert.equal((await stranger).status, 402);
+    assert.deepEqual([settled, w.blocked(), settledEntries(w.record())], [1, [], [[50_000, tx(1)]]]);
+  } finally { globalThis.fetch = orig; }
+});
+
+t("a payment that signs for more than the wallet owes is refused before any money moves, and leaves no mark", async () => {
+  const w = await owing(), f = fakeFacilitator("ok");
+  try {
+    for (const value of ["50001", "100000", "2000000000"]) {
+      const p = await call(w.e, "/settle-up", { wallet: W }, { "x-payment": payHeader(W, value) });
+      assert.equal(p.status, 400, `${value}: ${JSON.stringify(p.body)}`);
+      assert.match(p.body.error, /^This payment signs for \$[\d.]+, and the wallet owes \$0\.05\. .*Nothing was charged\.$/);
+    }
+    assert.deepEqual([f.calls.settle, w.record().settling, w.record().owed_micro, w.blocked()], [0, undefined, 50_000, [W]]);
+    assert.equal((await call(w.e, "/settle-up", { wallet: W }, pay)).body.unblocked, true, "and the right amount goes through at once");
+  } finally { f.restore(); }
 });
