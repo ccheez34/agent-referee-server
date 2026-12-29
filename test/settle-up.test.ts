@@ -68,8 +68,9 @@ const call = async (e: any, path: string, body?: unknown, headers: Record<string
   const res = await app.fetch(new Request(`https://x${path}`, body === undefined ? { headers } : { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7", ...headers }, body: JSON.stringify(body) }), e, ctx);
   return { status: res.status, headers: res.headers, body: (await res.json().catch(() => null)) as any };
 };
-const payHeader = (from: string, value = "50000", nonce = 1) =>
-  Buffer.from(JSON.stringify({ x402Version: 1, scheme: "exact", network: "base-sepolia", payload: { signature: "0x" + "ab".repeat(65), authorization: { from, to: PAYEE, value, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 300), nonce: "0x" + String(nonce).repeat(64) } } })).toString("base64");
+/** A payment, good for as long as the payment library's own client signs one: the 120 seconds that the price asks for. */
+const payHeader = (from: string, value = "50000", nonce = 1, goodForS = 120) =>
+  Buffer.from(JSON.stringify({ x402Version: 1, scheme: "exact", network: "base-sepolia", payload: { signature: "0x" + "ab".repeat(65), authorization: { from, to: PAYEE, value, validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + goodForS), nonce: "0x" + String(nonce).repeat(64) } } })).toString("base64");
 const pay = { "x-payment": payHeader(W) };
 /** The facilitator: verify says valid; settle does what `settle` says, and each payment it takes gets a transaction of its own. */
 function fakeFacilitator(settle: "ok" | "fail", verify: "ok" | "invalid" = "ok") {
@@ -537,4 +538,42 @@ t("a store that says neither yes nor why: no mark, so no payment goes on", async
     assert.deepEqual([f.calls.settle, w.blocked(), w.record().owed_micro], [0, [W], 50_000]);
     assert.equal((await call(w.e, "/settle-up", { wallet: W }, pay)).body.unblocked, true, "and with a store that answers it goes through");
   } finally { f.restore(); (w.h as any).fetch = real; }
+});
+
+t("a payment that is good for longer than the mark is refused before any money moves: after a lost answer it could still go through beside a second one", async () => {
+  const w = await owing(), f = fakeFacilitator("ok");
+  try {
+    for (const s of [300, 86_400]) {
+      const p = await call(w.e, "/settle-up", { wallet: W }, { "x-payment": payHeader(W, "50000", 1, s) });
+      assert.equal(p.status, 400, JSON.stringify(p.body));
+      assert.match(p.body.error, /^This payment is good for too long: sign one that is good for 120 seconds.*Nothing was charged\.$/);
+    }
+    assert.deepEqual([f.calls.settle, w.record().settling, w.record().owed_micro, w.blocked()], [0, undefined, 50_000, [W]]);
+    const asked = (await call(w.e, "/settle-up", { wallet: W })).body.accepts[0].maxTimeoutSeconds;
+    assert.equal((await call(w.e, "/settle-up", { wallet: W }, { "x-payment": payHeader(W, "50000", 1, asked) })).body.unblocked, true, "as long as the price asks for is fine");
+  } finally { f.restore(); }
+});
+
+t("a payment of nothing pays no debt", async () => {
+  const w = await owing(), f = fakeFacilitator("ok");
+  try {
+    const p = await call(w.e, "/settle-up", { wallet: W }, { "x-payment": payHeader(W, "0") });
+    assert.ok(p.status === 400 || p.status === 402, JSON.stringify(p.body));
+    assert.deepEqual([f.calls.settle, w.record().settling, w.record().owed_micro, w.blocked()], [0, undefined, 50_000, [W]]);
+  } finally { f.restore(); }
+});
+
+t("a store that can't be reached: before the payment is looked at and after, the answer is a refusal in words, and nothing is charged", async () => {
+  for (const down of ["wallet", "settle-begin"]) {
+    const w = await owing(), f = fakeFacilitator("ok");
+    try {
+      w.health.before = (action) => { if (action === down) throw new Error("the store is away"); };
+      const p = await call(w.e, "/settle-up", { wallet: W }, pay);
+      assert.equal(p.status, 503, `${down}: ${JSON.stringify(p.body)}`);
+      assert.match(p.body.error, /Nothing was charged; try again in a minute\.$/);
+      w.health.before = null;
+      assert.deepEqual([f.calls.settle, w.blocked(), w.record().owed_micro], [0, [W], 50_000], down);
+      assert.equal((await call(w.e, "/settle-up", { wallet: W }, pay)).body.unblocked, true, "and once it is back the payment goes through");
+    } finally { f.restore(); }
+  }
 });
