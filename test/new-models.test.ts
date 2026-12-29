@@ -186,7 +186,7 @@ test("new models: each bad setting is a problem that names its entry", () => {
   // no price row
   assert.match(p({ NEW_MODELS: "google/gemini-5-unpriced" }), /NEW_MODELS: google\/gemini-5-unpriced has no row in the price table/);
   // a default of any tier: each setting that picks default models, a list or a single model
-  for (const key of ["REVIEW_3_MODELS", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"])
+  for (const key of ["REVIEW_3_MODELS", "ADVICE_3_MODELS", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"])
     assert.match(p({ [key]: `${LUNA},${HYDROGEN}` }), new RegExp(`${key} gives google/gemini-4-hydrogen, a new model \\(NEW_MODELS\\)`), key);
   for (const key of ["REVIEW_MODEL", "JUDGE_MODEL"]) assert.match(p({ [key]: HYDROGEN }), new RegExp(`${key} gives google/gemini-4-hydrogen, a new model`), key);
   // ... and the code's own defaults count: a default reviewer or judge listed as new, with a pool that doesn't hold it
@@ -197,7 +197,7 @@ test("new models: each bad setting is a problem that names its entry", () => {
   assert.match(p({ REVIEW_3_MODELS: [OPUS, ASTRA, NEON].join(",") }), /^REVIEW_3_MODELS gives openai\/gpt-6-astra, a new model [^|]*$/);
   for (const key of ["REVIEW_MODEL", "JUDGE_MODEL", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL", "MODEL_POOL"]) assert.match(p({ [key]: key === "MODEL_POOL" ? `${DEFAULT_MODEL_POOL},${SOL}` : SOL }), new RegExp(`${key} gives openai/gpt-6-sol, a new model`), `${key}: the exception is review-3's alone`);
   assert.match(p({ MODEL_POOL: [OPUS, LUNA, ARGON].join(","), NEW_MODELS: HAIKU }), /JUDGE_MODEL gives claude-haiku-5-5, a new model/);
-  assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_3_PRO_MODELS", "REVIEW_5_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);
+  assert.deepEqual(Object.keys(defaultModelsBySetting({})), ["MODEL_POOL", "REVIEW_MODEL", "REVIEW_3_MODELS", "REVIEW_3_PRO_MODELS", "REVIEW_5_MODELS", "ADVICE_3_MODELS", "JUDGE_MODEL", "PANEL_MODELS", "PANEL_2_MODELS", "PANEL_3_MODELS", "JUDGE_MODEL_POOL"]);
   // review-5's panel may hold a new model (his decision of Nov 27: Carbon is in its default), but it needs five companies
   assert.equal(p({}), "", "the shipped defaults, review-5's Carbon included, are fine");
   assert.equal(p({ REVIEW_5_MODELS: `claude-fable-5-2,${LUNA},${HYDROGEN},deepseek/deepseek-v4-pro-0813,${MISTRAL}` }), "", "another new model in review-5's five is fine too");

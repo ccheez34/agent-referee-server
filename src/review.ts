@@ -547,8 +547,9 @@ export const REVIEWER_MAX_TOKENS = 8000;
  * 8,000, 6 of 103 calls on real work were cut off (Dec 28), and one piece got no answer in four tries, every token spent
  * on thinking. Such a review ends without a verdict and uncharged, at about $0.39 of AI cost. So it gets 16,000 tokens:
  * with that room the same piece was answered three times of three, with 6,900 to 9,600 tokens in 71 to 95 seconds, at
- * about $0.21 (Dec 29). 16,000 tokens take up to 170 seconds, so a call may take 180. An answer cut off even there isn't
- * asked for again: the time left would be too short (runOneReviewer).
+ * about $0.21 (Dec 29). A call may take 130 seconds: that holds the longest of those answers with a third to spare, and
+ * when a call hangs, 110 of the 240 seconds are left for a second one. An answer cut off at the full room isn't asked
+ * for again when less time is left than it took (runOneReviewer).
  *
  * Claude Fable 5.2 thinks adaptively at effort "high" by default, and thinking counts toward max_tokens: at 8,000 it ran
  * out of room on 6 of 6 calls (Nov 29). So it gets effort "medium" (Opus 5.5's own default), 16,000 tokens, and a 200-second call: at
@@ -556,7 +557,7 @@ export const REVIEWER_MAX_TOKENS = 8000;
  * fits in REVIEWER_BUDGET_MS. Models not listed keep their defaults (no effort sent, REVIEWER_MAX_TOKENS, 100 s).
  * The multi-part tiers pass their own settings ("how") and don't use these. */
 export const CLAUDE_REVIEWER_SETTINGS: Readonly<Record<string, { effort?: "low" | "medium" | "high"; maxTokens: number; callTimeoutMs: number }>> = {
-  "claude-opus-5-5": { maxTokens: 16_000, callTimeoutMs: 180_000 },
+  "claude-opus-5-5": { maxTokens: 16_000, callTimeoutMs: 130_000 },
   "claude-fable-5-2": { effort: "medium", maxTokens: 16_000, callTimeoutMs: 200_000 },
 };
 

@@ -1,6 +1,6 @@
 // Claude Fable on the reviews (his 09:15 Nov 29, "C now, then A"): held from public review-3 until its fix is measured; a
 // team call may still name it. Fable's calls send effort "medium", 16,000 tokens of room and a 200-second limit.
-// Claude Opus gets the room too (Dec 29), and a call of up to 180 seconds, with no effort sent.
+// Claude Opus gets the room too (Dec 29), and a call of up to 130 seconds, with no effort sent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MatchRoom } from "../src/match.ts";
@@ -26,7 +26,7 @@ const WORK = { task: "Write a function that adds two integers and returns the su
 
 test("Fable's reviewer call: effort medium, 16,000 tokens, up to 200 s; Opus the same room with no effort sent; other Claude models unchanged (8,000)", async () => {
   assert.deepEqual(REVIEW_3_HELD_MODELS, [FABLE]);
-  assert.deepEqual(CLAUDE_REVIEWER_SETTINGS, { [OPUS]: { maxTokens: 16_000, callTimeoutMs: 180_000 }, [FABLE]: { effort: "medium", maxTokens: 16_000, callTimeoutMs: 200_000 } });
+  assert.deepEqual(CLAUDE_REVIEWER_SETTINGS, { [OPUS]: { maxTokens: 16_000, callTimeoutMs: 130_000 }, [FABLE]: { effort: "medium", maxTokens: 16_000, callTimeoutMs: 200_000 } });
   const orig = globalThis.fetch;
   const seen: any[] = [];
   globalThis.fetch = (async (_u: any, i: any) => {
@@ -53,11 +53,11 @@ test("Fable's reviewer call: effort medium, 16,000 tokens, up to 200 s; Opus the
   }
 });
 
-test("the long calls: Fable's 235 s and Opus's 180 s, so a call that would take 150 s isn't cut at 100 s; Sonnet keeps 100 s", async () => {
+test("the long calls: Fable's 235 s and Opus's 130 s, so a call that would take 120 s isn't cut at 100 s; Sonnet keeps 100 s", async () => {
   const orig = globalThis.fetch;
   let t = 0;
   globalThis.fetch = (async () => {
-    t += 150_000; // a fake clock: each call "takes" 150 s
+    t += 120_000; // a fake clock: each call "takes" 120 s
     return new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fine." }) }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { "content-type": "application/json" } });
   }) as any;
   const origTimeout = AbortSignal.timeout;
@@ -67,8 +67,8 @@ test("the long calls: Fable's 235 s and Opus's 180 s, so a call that would take 
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, FABLE, 1, WORK, undefined, { sleep: async () => {}, now: () => t });
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, WORK, undefined, { sleep: async () => {}, now: () => t });
     await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, SONNET, 1, WORK, undefined, { sleep: async () => {}, now: () => t });
-    // Fable's call gets 235 s (the 240 s budget less 5 s), Opus's 180 s; Sonnet's keeps 100 s
-    assert.deepEqual(limits, [235_000, 180_000, 100_000]);
+    // Fable's call gets 235 s (the 240 s budget less 5 s), Opus's 130 s; Sonnet's keeps 100 s
+    assert.deepEqual(limits, [235_000, 130_000, 100_000]);
   } finally {
     globalThis.fetch = orig;
     (AbortSignal as any).timeout = origTimeout;
@@ -89,15 +89,41 @@ test("cut off at the token limit: asked again only while as much time is left as
   };
   const RAN_OUT = (m: string) => `${m}: reviewer ran out of tokens before finishing its answer`;
   try {
-    // 16,000 tokens of thinking at the speed measured, and no answer: 70 s are left of 240, so it isn't asked again.
-    assert.deepEqual(await run(OPUS, 170), { got: RAN_OUT(OPUS), calls: 1, limits: [180_000], cuts: [[OPUS, 16_000, 1]] });
+    // 16,000 tokens of thinking on a fast day, and no answer: 115 s are left of 240, so it isn't asked again.
+    assert.deepEqual(await run(OPUS, 125), { got: RAN_OUT(OPUS), calls: 1, limits: [130_000], cuts: [[OPUS, 16_000, 1]] });
     // 8,000 tokens in 85 s, as before: 155 s are left, so it is.
     assert.deepEqual(await run(SONNET, 85), { got: "pass", calls: 2, limits: [100_000, 100_000], cuts: [[SONNET, REVIEWER_MAX_TOKENS, 1]] });
     // The line between them: exactly as much time left as the call took, and a second less.
     assert.equal((await run(OPUS, REVIEWER_BUDGET_MS / 2000)).got, "pass");
     assert.equal((await run(OPUS, REVIEWER_BUDGET_MS / 2000 + 1)).got, RAN_OUT(OPUS));
     // An unreadable answer that wasn't cut off still gets its second try, in the time that is left.
-    assert.deepEqual(await run(OPUS, 170, ["not JSON", "end_turn"]), { got: "pass", calls: 2, limits: [180_000, REVIEWER_BUDGET_MS - 170_000], cuts: [] });
+    assert.deepEqual(await run(OPUS, 125, ["not JSON", "end_turn"]), { got: "pass", calls: 2, limits: [130_000, REVIEWER_BUDGET_MS - 125_000], cuts: [] });
+  } finally {
+    globalThis.fetch = orig;
+    (AbortSignal as any).timeout = origTimeout;
+  }
+});
+
+test("when Opus's first call hangs, enough time is left for an answer as long as its longest so far", async () => {
+  const orig = globalThis.fetch, origTimeout = AbortSignal.timeout;
+  // The first call never answers and ends at its limit; the second takes `second` seconds, or ends at its own limit.
+  const run = async (second: number) => {
+    let t = 0, limit = 0, calls = 0;
+    (AbortSignal as any).timeout = (ms: number) => ((limit = ms), new AbortController().signal);
+    globalThis.fetch = (async () => {
+      const takes = ++calls === 1 ? Infinity : second * 1000;
+      t += Math.min(takes, limit);
+      if (takes > limit) throw new DOMException("timed out", "TimeoutError");
+      return new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify({ verdict: "pass", confidence: "high", issues: [], reasoning: "Fine." }) }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { "content-type": "application/json" } });
+    }) as any;
+    const got = await runOneReviewer({ ANTHROPIC_API_KEY: "a" }, OPUS, 1, WORK, undefined, { sleep: async () => {}, now: () => t }).then((v) => v.verdict, (e) => e.message);
+    return { got, calls, seconds: t / 1000 };
+  };
+  try {
+    assert.deepEqual(await run(20), { got: "pass", calls: 2, seconds: 150 });
+    assert.deepEqual(await run(95), { got: "pass", calls: 2, seconds: 225 });
+    assert.deepEqual(await run(110), { got: "pass", calls: 2, seconds: 240 });
+    assert.deepEqual(await run(111), { got: `${OPUS}: reviewer timed out after 110s`, calls: 2, seconds: 240 });
   } finally {
     globalThis.fetch = orig;
     (AbortSignal as any).timeout = origTimeout;

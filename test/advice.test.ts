@@ -233,7 +233,7 @@ routeTest("POST /team/advice-3: three advisors side by side, checked and signed,
   const p = r.body.receipt.payload;
   assert.equal(p.type, "advice");
   assert.equal(p.funding, "team");
-  assert.deepEqual(p.advisors.models, shipped("REVIEW_3_MODELS")[0].split(","));
+  assert.deepEqual(p.advisors.models, ["claude-opus-5-5", "openai/gpt-6-luna", "google/gemini-3.7-flash"]);
   assert.equal(p.advice.length, 3);
   for (const a of p.advice) {
     assert.equal(a.suggestions.length, 3);
@@ -242,8 +242,22 @@ routeTest("POST /team/advice-3: three advisors side by side, checked and signed,
   }
   assert.ok(!("result" in p) && !("verdict" in p));
   assert.equal(await verifyReceipt(r.body.receipt, keys.PUBLIC_KEY), true);
-  assert.equal(r.body.team.member_spent_today, "$0.45", "review-3's price times 1.5");
+  assert.equal(r.body.team.member_spent_today, "$0.30");
   assert.equal(r.body.calls.length >= 3, true);
+});
+
+routeTest("the advice tier has its own advisors and price: review-3's default panel and price move neither, its own settings and a named panel do", async () => {
+  const ask = async (set: Record<string, string>, body: Record<string, unknown> = {}) => {
+    const r = await req(Object.assign(service(), set), "/team/advice-3", { ...BODY, ...body }, as("5.0"));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return [r.body.receipt.payload.advisors.models, r.body.team.member_spent_today];
+  };
+  const OWN = ["claude-opus-5-5", "openai/gpt-6-luna", "google/gemini-3.7-flash"];
+  const OTHER = ["claude-sonnet-5-5", "openai/gpt-6-luna", "google/gemini-4-argon"];
+  assert.deepEqual(await ask({ REVIEW_3_MODELS: OTHER.join(","), PRICE_REVIEW_3: "$2.00" }), [OWN, "$0.30"]);
+  assert.deepEqual(await ask({ ADVICE_3_MODELS: OTHER.join(","), ADVICE_3_PRICE_USD: "0.15" }), [OTHER, "$0.15"]);
+  assert.deepEqual(await ask({}, { panel: OTHER }), [OTHER, "$0.30"]);
+  for (const bad of ["", " ", "free", "-1", "0"]) assert.deepEqual(await ask({ ADVICE_3_PRICE_USD: bad }), [OWN, "$0.30"], `a price of ${JSON.stringify(bad)} is none`);
 });
 
 routeTest("advice refuses criteria and a pre-judge's brief before anything is used", async () => {

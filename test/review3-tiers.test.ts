@@ -75,6 +75,12 @@ test("review-3-pro: Fable, Astra, Carbon by default, majority, three companies; 
   assert.equal(newModelsProblems(SHIPPED).join(" | "), "");
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_3_PRO_MODELS: [FABLE, OPUS, CARBON].join(",") }).join(" | "), /review-3-pro takes three models from three different companies/);
   assert.match(newModelsProblems({ ...SHIPPED, REVIEW_3_PRO_MODELS: [...PRO, KIMI].join(",") }).join(" | "), /review-3-pro takes three/);
+  // review-3's own list and the advice tier's the same way: fewer reviewers, or one company twice, never at the full price
+  for (const key of ["REVIEW_3_MODELS", "ADVICE_3_MODELS"])
+    for (const bad of [[OPUS], [OPUS, SOL], [OPUS, SOL, SOL], [OPUS, FABLE, SOL], [OPUS, SOL, NEON, KIMI]])
+      assert.match(newModelsProblems({ ...SHIPPED, [key]: bad.join(",") }).join(" | "), new RegExp(`${key} gives [^|]*: (review-3|the advice tier) takes three models from three different companies`), `${key}: ${bad.join(",")}`);
+  // the advice tier's default can't be a new model either
+  assert.match(newModelsProblems({ ...SHIPPED, ADVICE_3_MODELS: [OPUS, SOL, NEON].join(",") }).join(" | "), /ADVICE_3_MODELS gives openai\/gpt-6-sol, a new model/);
   // review-3's stronger models don't depend on review-3-pro's setting (round 1 part A)
   assert.deepEqual((await reviewCommitment("review-3", { REVIEW_3_PRO_MODELS: [OPUS, SOL, NEON].join(","), NEW_MODELS_ENABLED: "true" }, [OPUS, ASTRA, NEON], undefined, 0, NOV_28)).models, [OPUS, ASTRA, NEON]);
 });
