@@ -20,6 +20,7 @@
 // fresh reads' F1 and N1, Nov 21).
 
 import { LIMITS, canonicalJson, sha256Hex, validateCriteria } from "./logic.ts";
+import { readAnswer } from "./answer-json.ts";
 import { verifyReceipt, type Receipt } from "./receipt.ts";
 import { allowedModels, viaOpenRouter, type Criterion } from "./judge.ts";
 import { companiesFor } from "./consent.ts";
@@ -128,7 +129,7 @@ export type PrejudgeDraft = { task: string; criteria?: Criterion[]; changes: str
 export function parsePrejudge(text: string): PrejudgeDraft {
   let p: any;
   try {
-    p = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+    p = readAnswer(text, "task", "the pre-judge's writer");
   } catch {
     throw new Error("the pre-judge's writer returned unusable output");
   }

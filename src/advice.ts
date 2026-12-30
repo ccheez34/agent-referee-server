@@ -8,6 +8,7 @@
 // parser and receipt, so a review receipt and an advice receipt can never be taken for each other.
 
 import { randomToken, sha256Hex } from "./logic.ts";
+import { readObject } from "./answer-json.ts";
 import type { ReviewInput, ReviewerHow } from "./review.ts";
 
 // v2 (Dec 15): the WORK sits between two boundary lines carrying a random token, its closing line the message's last,
@@ -113,16 +114,15 @@ const snippetSize = (s: string) => {
 const own = (o: object, k: string): unknown => (Object.prototype.hasOwnProperty.call(o, k) ? (o as any)[k] : undefined);
 
 /** The JSON object of an answer: the whole answer, or the whole answer inside one markdown code fence. Anything else
- * around it (prose, an array around the object) means the answer can't be used. */
+ * around it (prose, an array around the object) means the answer can't be used. Code quoted inside a string in a way
+ * JSON doesn't allow (a pattern like \d, a raw line break) is read as the model wrote it. */
 function answerObject(text: string): any {
   const i = text.indexOf("{"), j = text.lastIndexOf("}");
   const before = i < 0 ? "" : text.slice(0, i).trim(), after = j < 0 ? "" : text.slice(j + 1).trim();
   if (i < 0 || j < i || !["", "```", "```json"].includes(before.toLowerCase()) || !["", "```"].includes(after)) throw new Error("advisor returned unparseable output");
-  try {
-    return JSON.parse(text.slice(i, j + 1));
-  } catch {
-    throw new Error("advisor returned unparseable output");
-  }
+  const object = readObject(text.slice(i, j + 1));
+  if (!object.ok) throw new Error("advisor returned unparseable output");
+  return object.value;
 }
 
 const TEXT_FIELDS = [
