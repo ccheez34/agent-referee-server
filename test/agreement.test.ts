@@ -93,6 +93,8 @@ test("a reviewer that gave no answer is never counted as one that couldn't judge
   const four = [vote(0, "cannot_assess"), vote(1, "cannot_assess"), vote(2, "cannot_assess"), vote(3, "cannot_assess", [], "co3/m"), missingVote(5, "co4/m", new Error("reviewer timed out after 235s"), false)];
   assert.equal(say(four), "cannot_assess, 4 of 5 reviewers; 1 gave no answer.");
   assert.match(AGREEMENT_TEXT, /any that gave no answer, which never counts as agreeing/);
+  // "unanimous" is what released clients work out from the votes, so it keeps its meaning, and the page says which.
+  assert.match(AGREEMENT_TEXT, /result\.unanimous only compares the verdicts as they stand in the votes, where a reviewer that gave no answer has cannot_assess: agree and of say how many really answered\./);
 });
 
 test("a receipt with the line checks out with a client that has never heard of it, single and in pieces", async () => {

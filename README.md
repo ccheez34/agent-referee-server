@@ -109,7 +109,7 @@ Your instance signs with **your** key, so its receipts are yours, not the offici
 
 ## Reporting problems
 
-Report security issues privately through GitHub's "Report a vulnerability" button on this repo or on [agent-referee-client](https://github.com/ccheez34/agent-referee-client), or email hello@agentreferee.ai. Bugs and questions: open an issue. Pull requests are welcome; for anything larger than a fix, open an issue first so we can agree on the approach.
+Report security issues privately: [SECURITY.md](SECURITY.md) says how. Bugs and questions: open an issue. Pull requests are welcome; for anything larger than a fix, open an issue first so we can agree on the approach.
 
 ## License
 
