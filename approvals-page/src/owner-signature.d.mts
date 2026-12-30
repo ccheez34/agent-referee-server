@@ -1,0 +1,27 @@
+// The types of owner-signature.mjs. That file is plain JavaScript because two of the three places it stands in run it as it is.
+export declare const APPROVAL: "agent-referee-owner-approval-v3";
+export declare const REVOCATION: "agent-referee-owner-revocation-v3";
+export declare const NO_FILE: string;
+export declare const NO_VERSION: string;
+export type CardFile = { name: string; size: number; version: string | null };
+export type ApprovalFields = { step: string; target: string; file: CardFile | null; sha256: string | null; seats: string[]; policy: string; made: string; ends: string; number: string };
+export type RevocationFields = { made: string; numbers: string[] };
+export type Card = ({ kind: "approval" } & ApprovalFields) | ({ kind: "revocation" } & RevocationFields);
+export type Signature = { key: string; authenticator_data: string; client_data: string; signature: string };
+export type SignedRecord = { card: string; signature: Signature };
+export type Key = { name: string; key: CryptoKey };
+export type Page = { origin: string; host: string };
+export type Marks = { syncs: boolean; backed_up: boolean };
+export declare function approvalCard(a: ApprovalFields): string;
+export declare function revocationCard(r: RevocationFields): string;
+export declare function readCard(card: string): Card;
+export declare function toText(bytes: Uint8Array): string;
+export declare function toBytes(text: string): Uint8Array;
+export declare function cardName(card: string): Promise<string>;
+export declare function cardChallenge(card: string): Promise<Uint8Array>;
+export declare function readPage(page: string): Page;
+export declare function readKey(text: string): Promise<Key>;
+export declare function checkSignature(card: string, signature: Signature, key: Key, page: Page): Promise<Marks>;
+export declare function readRecord(record: unknown, keys: readonly string[], page: string): Promise<Card & Marks & { name: string; key: string }>;
+export declare function whyNotStep(approval: Card, want: { step: string; target: string; file: CardFile | null; sha256: string | null; seat: string }): string | null;
+export declare function whyNotNow(approval: Card, want: { policy: string; now: number; skew_ms: number; most_ms: number }): string | null;

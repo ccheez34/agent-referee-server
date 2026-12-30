@@ -10,5 +10,5 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["src", "owner-approvals/src"]
+  "include": ["src", "owner-approvals/src", "approvals-page/src"]
 }
