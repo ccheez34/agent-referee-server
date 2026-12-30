@@ -73,6 +73,9 @@
     "REVIEW_3_MODELS": "claude-opus-5-5,openai/gpt-6-sol,google/gemini-4-neon",
     // review-3-pro ($0.75) is open to everyone. Off: any value but "true", then deploy; the team allowance keeps its route.
     "REVIEW_3_PRO_OPEN": "true",
+    // review-5 ($1.00) is open to everyone. It sends the work to xAI and Moonshot AI as well, so the privacy notice names both
+    // before this goes out. Off: any value but "true", then deploy; the team allowance keeps its route.
+    "REVIEW_5_OPEN": "true",
     // The new Google models (NEW_MODELS, judge.ts: Carbon, Neon, Hydrogen and 3.8 Flash) open to every caller on review
     // and review-3, after the team's trials of Nov 24 (ccheez34, Nov 25, 20:44 MST in 5.0's chat: "ok lets switch the
     // google models on"). Each only while its price is at or under the dearest model those tiers take (judge.ts); never
@@ -152,6 +155,7 @@
         "PRICE_REVIEW": "$0.05",
         "PRICE_REVIEW_3": "$0.30",
         "REVIEW_3_PRO_OPEN": "true",
+        "REVIEW_5_OPEN": "true",
         "STAGING": "true",
         "FAKE_AI": "true",
         "FAKE_AI_DELAY_MS": "2000-30000",
