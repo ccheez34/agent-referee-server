@@ -63,7 +63,13 @@ const ONE_LINE: Record<string, (w: string[]) => string> = {
   "hard spaces, as written in a page": (w) => w.join("&nbsp;"),
   "a page's list": (w) => `<ol>${w.map((x) => `<li class="w">${x}</li>`).join("")}</ol>`,
   "line ends written as \\n": (w) => w.map((x, i) => `${i + 1}. ${x}`).join("\\n"),
+  "numbered 1st:": (w) => w.map((x, i) => `${i + 1}${i % 10 > 2 || i === 10 || i === 11 || i === 12 ? "th" : ["st", "nd", "rd"][i % 10]}: ${x}`).join(", "),
+  "named w1=": (w) => w.map((x, i) => `w${i + 1}=${x}`).join(" "),
+  "rows of JSON": (w) => JSON.stringify(w.map((word, index) => ({ index, word }))),
+  "spaces written as &#x20;": (w) => w.join("&#x20;"),
+  "spaces written as \\u0020": (w) => w.join("\\u0020"),
 };
+const ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx", "xxi", "xxii", "xxiii", "xxiv"];
 const MANY_LINES: Record<string, (w: string[]) => string> = {
   "a word a line": (w) => w.join("\n"),
   "a word a line, numbered": (w) => w.map((x, i) => `${i + 1}. ${x}`).join("\n"),
@@ -75,6 +81,9 @@ const MANY_LINES: Record<string, (w: string[]) => string> = {
   "a table": (w) => `|  |  |\n|---|---|\n${w.map((x, i) => `| ${i + 1} | ${x} |`).join("\n")}`,
   "Word 1:": (w) => w.map((x, i) => `Word ${i + 1}: ${x}`).join("\n"),
   "word #1 -": (w) => w.map((x, i) => `word #${i + 1} - ${x}`).join("\n"),
+  "boxes ticked": (w) => w.map((x, i) => `- [x] ${i + 1}. ${x}`).join("\n"),
+  "letters a)": (w) => w.map((x, i) => `${String.fromCharCode(97 + i)}) ${x}`).join("\n"),
+  "roman numbers": (w) => w.map((x, i) => `${ROMAN[i]}. ${x}`).join("\n"),
 };
 const FORMS = { ...ONE_LINE, ...MANY_LINES };
 
@@ -112,8 +121,8 @@ test("a phrase that holds the word \"word\" itself is found, numbered too", () =
 });
 
 test("where the request speaks of a wallet's words, 12 in a row are enough, whatever their checksum", () => {
-  const labels = ["Recovery phrase:\n\n", "My seed phrase is ", "mnemonic = ", "Backup words for the old wallet\n", "Wallet words: ", "BIP39: ", "bip-39\n", "My secret recovery phrase, never share it with anybody!\n\n",
-    "Secret words ", "pass phrase\n", "The passphrase is ", "These 12 words open it: ", "my twelve words ", "Twenty-four words:\n", "seeds\n"];
+  const labels = ["Recovery phrase:\n\n", "My seed phrase is ", "mnemonic = ", "Backup words for the old wallet\n", "Wallet words: ", "Seed words:\n", "BIP39: ", "bip-39\n", "My secret recovery phrase, never share it with anybody!\n\n",
+    "Secret words ", "pass phrase\n", "The passphrase is ", "These 12 words open my wallet: ", "to recover it, my twelve words ", "Twenty-four words for the Ledger:\n", "bitcoin seeds\n"];
   for (const n of LENGTHS) {
     const w = spoiled(n);
     for (const [name, form] of Object.entries(FORMS)) {
@@ -126,6 +135,31 @@ test("where the request speaks of a wallet's words, 12 in a row are enough, what
     }
   }
   assert.equal(found(JSON.stringify({ wallet: { seed: spoiled(12).join(" ") } })).length, 1, "a name in JSON");
+});
+
+test("the word \"seed\" or \"24 words\" alone doesn't make a phrase of an ordinary list; with a wallet beside it, it does", () => {
+  const ordinary: [string, string][] = [
+    ["Seeds in stock: tomato, onion, pepper, corn, garlic, pumpkin, melon, lemon, cherry, orange, grape, wheat, olive.", "Check this product list for typing mistakes."],
+    ['random.seed(42)\nWORDS = ["apple", "river", "guitar", "banana", "ocean", "dragon", "castle", "pencil", "window", "forest", "puzzle", "rocket", "bridge", "candle", "garden"]', "Review this hangman game."],
+    ["seed = 7; actions: move, jump, turn, stay, wait, push, lift, drop, open, close, use, end, start, talk, attack, defend", "Review this game's list of actions."],
+    ["Write a title of at most 24 words. Topics: sport, music, travel, movie, fashion, art, school, science, health, food, animal, garden, history", "Check the brief."],
+    ["seed list: cat dog fish bird horse lion tiger zebra monkey rabbit turtle spider whale", "Are these words easy for six-year-olds?"],
+  ];
+  for (const [text, task] of ordinary) {
+    assert.deepEqual(found(text, task), [], text.slice(0, 40));
+    assert.equal(found(text, `${task} It's for my wallet.`).length, 1, `with a wallet: ${text.slice(0, 40)}`);
+  }
+  const w = spoiled(12).join(" ");
+  for (const what of ["wallet", "crypto", "bitcoin", "Ethereum", "Solana", "Ledger", "Trezor", "MetaMask", "Phantom", "phrase", "private key", "recovery"])
+    for (const label of ["seed", "12 words", "twelve words", "24-word"]) assert.equal(found(`${label}, ${what}\n\n${w}`).length, 1, `${label}, ${what}`);
+});
+
+test("two phrases of one length on one line are found, though the row is longer than either", () => {
+  for (const [n, many] of [[12, 2], [12, 3], [15, 2], [24, 2]] as const) {
+    const all = Array.from({ length: many }, (_, i) => phrase(n, `side by side ${i}`));
+    assert.equal(found(all.map((w) => w.join(" ")).join(" ")).length, 1, `${many} of ${n}`);
+    assert.deepEqual(found([...all.slice(1), spoiled(n, "side by side 0")].map((w) => w.join(" ")).join(" ")), [], `${many} of ${n}, one of them with a wrong checksum: a row like any other`);
+  }
 });
 
 test("a phrase with one misspelt word is found where the request says what it is; ordinary words between don't make one", () => {

@@ -7,8 +7,10 @@
 // every row of 12 or more list words with at least 11 different ones was a phrase or the list itself.
 //
 // It catches slips, not tricks: whoever means to can write a phrase in ways nobody could list, or send allow_secrets.
-// Found only where the text says what they are: Electrum's phrases (the same list, a test of their own). Not found:
-// phrases from other lists (other languages, Monero, SLIP-39).
+// Found only where the text says what they are: Electrum's phrases (the same list, a test of their own), two columns read
+// downwards, and a phrase with one more list word beside it on its line. Not found: phrases from other lists (other
+// languages, Monero, SLIP-39), the first four letters of each word alone, words with nothing between them, and words in
+// named groups ("Row 1: ...").
 import { createHash } from "node:crypto";
 import { BIP39_ENGLISH } from "./bip39-english.ts";
 
@@ -32,11 +34,22 @@ const LENGTHS: ReadonlySet<number> = new Set([12, 15, 18, 21, 24]);
 const SHORTEST = 12;
 
 /** The request speaks of a wallet's words somewhere: in the task, a title, a heading, a variable's name. */
-const SPOKEN_OF = /mnemonic|seed|bip[ _-]?39|(?:recovery|secret|backup|wallet|pass)[ _-]?(?:phrase|words)|\b(?:12|15|18|21|24|twelve|twenty[ _-]?four)[ _-]words?\b/i;
-/** What stands between the words and isn't one: line ends and tabs written as "\n" or "\t", tags, entities. */
-const BETWEEN = /\\[nrt]|<\/?[a-z][^<>]{0,80}>|&(?:[a-z]{2,8}|#\d{2,6});/gi;
+const SPOKEN_OF = /mnemonic|bip[ _-]?39|(?:seed|recovery|secret|backup|wallet|pass)[ _-]?(?:phrase|words)/i;
+/** "Seed" alone, or "24 words" alone, stands in ordinary work too (a random seed, a garden shop, a length limit). They count
+ * where the request also names a wallet, a coin, a key or a phrase. */
+const MAYBE = /seed|\b(?:12|15|18|21|24|twelve|twenty[ _-]?four)[ _-]words?\b/i;
+const WALLET = /wallet|crypto|bitcoin|ethereum|solana|ledger|trezor|metamask|phantom|phrase|private[ _-]?key|recover/i;
+/** What stands between the words and isn't one: line ends, tabs and spaces written as "\n", "\t" or "\u0020", tags, entities. */
+const BETWEEN = /\\(?:[nrt]|u00[0-2][\da-f])|<\/?[a-z][^<>]{0,80}>|&(?:[a-z]{2,8}|#\d{2,6});/gi;
 /** "Word 7:" before each word. Only where every word has one: "word" is on the list itself. */
 const COUNTED = /\bword[ \t_-]{0,3}(?:#|no\.?|number)?[ \t]{0,3}\d{1,2}\b/gi;
+
+/** "1st", "2nd", "w7": a number with a letter or two glued to it numbers a word and isn't one. */
+const NUMBERED = /(?<![\p{L}\d])(?:\d{1,2}(?:st|nd|rd|th)|\p{L}{1,2}\d{1,2})(?![\p{L}\d])/giu;
+/** "[x]", "a)", "iv.": a mark at a line's start. */
+const MARK = /^([\s>*+-]*)(?:\[[ xX]\]|\(?(?:\p{L}|[ivx]{1,5})[.)])(?=\s)/u;
+/** The name before a value: "word": ..., word: ..., word=... Where one comes back for every word of a phrase, it isn't one of them. */
+const NAME = /(["']?)([\p{L}_-]{1,40})\1(?=\s*[:=])/gu;
 
 /** Not on the list, and nobody's slip for a word that is: the commonest words of English text, with all under 3 letters. */
 const SMALL: ReadonlySet<string> = new Set(["the", "and", "for", "with", "from", "your", "are", "was"]);
@@ -49,12 +62,15 @@ const GROUPS = ["field", "paragraph", "plain", "line", "sentence"] as const;
 function read(lines: readonly string[], field: number): Word[] {
   const out: Word[] = [];
   const counted = lines.reduce((n, l) => n + (l.match(COUNTED)?.length ?? 0), 0) >= SHORTEST;
+  const names = new Map<string, number>();
+  for (const l of lines) for (const m of l.matchAll(NAME)) names.set(m[2], (names.get(m[2]) ?? 0) + 1);
+  const often = (n: string) => (names.get(n) ?? 0) >= SHORTEST;
   let sentence = 0, paragraph = 0;
   lines.forEach((raw, line) => {
     sentence++;
     if (!raw.trim()) { paragraph++; return; }
     const from = out.length;
-    const text = raw.normalize("NFKC").replace(BETWEEN, " ");
+    const text = raw.normalize("NFKC").replace(BETWEEN, " ").replace(MARK, "$1 ").replace(NUMBERED, " ").replace(NAME, (all, _q, n) => (often(n) ? " " : all));
     for (const m of (counted ? text.replace(COUNTED, " ") : text).matchAll(/(\p{L}+)|[^\p{L}\s\d,_-]/gu)) {
       if (!m[1]) { sentence++; continue; }
       const word = m[1].toLowerCase();
@@ -101,7 +117,7 @@ export type PhraseAt = { field: number; line: number; last: number };
 
 /** Where a request holds a seed phrase: the field, and its first and last line there (counted from 0).
  * 1. A whole phrase, whether or not anything says what it is: a row of exactly 12, 15, 18, 21 or 24 list words whose
- *    checksum holds.
+ *    checksum holds, or up to eight of them of one length in one row.
  * 2. Where the request speaks of a wallet's words: 12 or more in a row, whatever their checksum. One of each 12 may be
  *    off the list, if it could be a slip: a phrase with a misspelt word is what people ask about. A label's own words
  *    count when they are on the list ("seed", "phrase"), so a phrase with a word or two left out is found too. */
@@ -119,9 +135,13 @@ export function seedPhrases(fields: ReadonlyArray<readonly string[]>, most = 20)
     for (const by of GROUPS)
       for (const row of rows(words, by)) {
         const places = row.map((w) => w.place);
-        if (LENGTHS.has(row.length) && drawn(places) && checksumHolds(places)) add(row);
+        for (const n of LENGTHS) { // one phrase, or several of one length on a line
+          const parts = Array.from({ length: Math.floor(row.length / n) }, (_, i) => places.slice(i * n, i * n + n));
+          if (parts.length && row.length % n === 0 && parts.length <= 8 && parts.every((x) => drawn(x) && checksumHolds(x))) { add(row); break; }
+        }
       }
-  if (!fields.some((lines) => lines.some((l) => SPOKEN_OF.test(l)))) return found;
+  const says = (r: RegExp) => fields.some((lines) => lines.some((l) => r.test(l)));
+  if (!says(SPOKEN_OF) && !(says(MAYBE) && says(WALLET))) return found;
   // Over the fields' borders too: a phrase can be cut in two between two pieces.
   const all = texts.flat();
   const weight = (w: Word | undefined) => (!w || w.place >= 0 ? 0 : w.place === OFF ? 1 : 2);
