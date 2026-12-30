@@ -1,0 +1,12 @@
+// The approvals page: a Worker of the owner's own. The owner's key is a passkey on their phone, never in here.
+// One secret, set by the owner in Cloudflare's dashboard and used once: SETUP_TOKEN.
+// The phone's key works at one address only, so the name below, which is part of the address, stays as it is for good.
+{
+  "name": "approvals-page",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "ApprovalsStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ApprovalsStore"] }]
+}
