@@ -1,9 +1,8 @@
-// The owner's one-page form (his phone). No outside scripts, styles or fonts; the token is never stored by the page.
+// The owner's one-page form, made for a phone. No outside scripts, styles or fonts; the page never stores the token.
 // Answers are shown as plain text (textContent), never as HTML. While a request is out every button is off, and a
-// repeated "Sign" sends the same request id, so a double tap can't make a second approval (fresh read of c3b0b64, #3);
-// changing any field makes a new id (part A review 1). v2 (Nov 3): the seat each approval is for, from the policy's
-// members (loaded with Show them), and how many approvals, since each is used once. The seats and the actions both come
-// from the stored policy; a load that changes the chosen one makes a new request id (review 2, Sonnet).
+// repeated "Sign" sends the same request id, so a double tap can't make a second approval; changing any field makes a new
+// id. The seats and the actions to choose from come from the stored policy ("Show them" loads them); a load that changes
+// the chosen one makes a new request id.
 export const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Owner approvals</title><style>
 :root{color-scheme:light dark}body{font:16px/1.4 system-ui,sans-serif;max-width:34rem;margin:1rem auto;padding:0 1rem}
