@@ -1,15 +1,14 @@
-// Owner approvals: "one place to say yes" (research\specs\rules-in-code-2026-10-31\DESIGN.md part A). A small Worker
-// apart from Agent Referee, with its own Ed25519 key and the owner's own token. The owner signs approvals here from his
-// phone; every gate, from any AI company's session, reads them and checks them against the pinned public key. Sessions
-// never hold the owner's token or the signing key, so they can't make one. The records are exactly the ones 3.0's gate
-// checks: `agent-referee-owner-approval-v2` (agent-referee-mcp 0.6.0, gate/README.md, "The approval record part A must
-// produce"): each approval names the seat it's for and is used once; several uses are several approvals.
-// Deploying it, and setting its token, is the owner's (installing a server is on his owner-only list).
+// Owner approvals: one place to say yes. A small Cloudflare Worker of the owner's own, with its own Ed25519 key and the
+// owner's own token. The owner signs approvals here, from a phone; every gate, whichever AI company's agent stands
+// behind it, reads them and checks them against the public key that its policy pins. The agents never hold the owner's
+// token or the signing key, so they can't make one. The records are exactly the ones that the gate in agent-referee-mcp
+// checks (`agent-referee-owner-approval-v2`; that package's gate/README.md describes them): each approval names the
+// seat it's for (an agent's name at its gate) and is used once; several uses are several approvals. Deploying this
+// Worker and setting its token are the owner's to do: whoever can deploy it can change what it signs.
 
 export const APPROVAL_FORMAT = "agent-referee-owner-approval-v2";
-// The seven actions every gate policy keeps owner-only (the gate won't start without them; publishing is on his list,
-// his "2. A", Oct 31, 12:16), and the default list: those plus tag, rollback and feature_on (3.0's policy template, Nov
-// 3). /policy sets the policy's own list.
+// The seven actions every gate policy keeps owner-only (the gate won't start without them), and the default list: those
+// plus tag, rollback and feature_on. /policy sets the policy's own list.
 export const BASELINE_ACTIONS = ["deploy", "publish", "payment", "delete", "secret", "install", "rule_change"];
 export const DEFAULT_ACTIONS = [...BASELINE_ACTIONS, "tag", "rollback", "feature_on"];
 export type Action = string;
@@ -19,7 +18,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const NONCE = /^[0-9a-f]{24,64}$/;
 const VERSION = /^[A-Za-z0-9._:-]{1,64}$/;
 const REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
-// Printable ASCII only, so a target can't hide characters or run right to left on his phone (fresh read of c3b0b64, #7).
+// Printable ASCII only, so a target can't hide characters or run right to left on the owner's phone.
 const TARGET = /^[\x20-\x7e]{1,200}$/;
 const MAX_COUNT = 20; // approvals signed at once, each used once with its own nonce
 const MAX_HOURS = 24; // at most a day here, even when the gate policy's approval_max_hours allows more
@@ -27,17 +26,18 @@ const KEEP_MS = 7 * 86_400_000; // approvals: 7 days past their expiry
 // Revocations: 8 days past issue. An approval lasts at most a day, so its revocation is always kept at least as long.
 const KEEP_REVOCATION_MS = 8 * 86_400_000;
 // The store refuses new approvals past this many records on file (a record is on file until its keep time ends), so a
-// revocation is never dropped to make room: the owner revokes or waits instead (review 2, Sonnet, Luna and Argon).
+// revocation is never dropped to make room: the owner revokes or waits instead.
 // Revocations aren't capped, but each needs an approval on file and an approval gets one revocation, so the list holds
 // at most twice this; at about 600 bytes a record that's about 1.2 MB, under a SQLite-backed Durable Object's 2 MiB
-// for one stored value (the re-check, Opus; the size is tested).
+// for one stored value (the size is tested).
 const MAX_RECORDS = 1000;
 const REQUEST_ID_MS = 86_400_000;
+const MIN_TOKEN = 32; // a shorter owner token is never accepted: it could be guessed, and there is no lockout
 
 export interface Env {
   APPROVALS: DurableObjectNamespace;
-  // Secret: 32 or more random characters, set from his phone in Cloudflare's dashboard; never typed on the PC where
-  // sessions run. There's no key secret: the signing key is made inside the Worker's own store (signer, below).
+  // Secret: 32 or more random characters, set from a phone in Cloudflare's dashboard; never typed on the computer
+  // where the agents run. There's no key secret: the signing key is made inside the Worker's own store (signer, below).
   OWNER_TOKEN?: string;
 }
 
@@ -71,8 +71,8 @@ const json = (status: number, body: unknown, extra: Record<string, string> = {})
 
 /**
  * The approvals key lives only in the store (one Durable Object), made there the first time it's needed: no key file,
- * no secret to paste, and the public key it signs with can't drift from the one it serves (fresh read of c3b0b64, #2
- * and #4). The store signs; the private key never leaves it, not even to the Worker (part A review 1, Sonnet and Luna).
+ * no secret to paste, and the public key it signs with can't drift from the one it serves.
+ * The store signs; the private key never leaves it, not even to the Worker.
  */
 async function storeKey(state: any): Promise<Signer> {
   const jwk = await state.blockConcurrencyWhile(async () => {
@@ -109,7 +109,7 @@ export async function verifyRecord(r: Envelope, pinnedPublicKeyB64: string): Pro
 /**
  * Checks an approval request against the policy; returns the fields to sign (without times, nonces and policy version)
  * or an error. The gate compares `target` and `target_sha256` exactly, so the exact version goes in one of them, for
- * example "agent-referee-server:production@<40-hex commit>", or a bundle's sha256 in target_sha256. An approval is used
+ * example "my-app:production@<40-hex commit>", or a bundle's sha256 in target_sha256. An approval is used
  * once: `count` asks for that many, each with its own nonce (a standing "at most 3" is three approvals).
  */
 export function parseApproval(body: any, policy: { members?: string[]; actions?: string[]; max_hours?: number } = {}): { ok: true; value: { action: Action; member: string; target: string; target_sha256: string | null; count: number; hours: number; request_id?: string } } | { ok: false; error: string } {
@@ -117,10 +117,10 @@ export function parseApproval(body: any, policy: { members?: string[]; actions?:
   const actions = policy.actions ?? DEFAULT_ACTIONS;
   if (typeof body.action !== "string" || !actions.includes(body.action)) return { ok: false, error: `action must be one of ${actions.join(", ")}.` };
   const member = typeof body.member === "string" ? body.member.trim() : "";
-  if (!MEMBER.test(member)) return { ok: false, error: "member: the seat it's for, as its gate names it (for example 3.0): letters, digits, . _ -, at most 40." };
+  if (!MEMBER.test(member)) return { ok: false, error: "member: the seat it's for, as its gate names it (for example builder): letters, digits, . _ -, at most 40." };
   if (policy.members && !policy.members.includes(member)) return { ok: false, error: `member must be one of the policy's seats: ${policy.members.join(", ")}.` };
   const target = typeof body.target === "string" ? body.target.trim() : "";
-  if (!TARGET.test(target)) return { ok: false, error: "target: the exact thing, in plain letters, digits and punctuation, at most 200, for example agent-referee-server:production@<40-hex commit>." };
+  if (!TARGET.test(target)) return { ok: false, error: "target: the exact thing, in plain letters, digits and punctuation, at most 200, for example my-app:production@<40-hex commit>." };
   let target_sha256: string | null = null;
   if (body.target_sha256 !== undefined && body.target_sha256 !== null && body.target_sha256 !== "") {
     const sha: string = typeof body.target_sha256 === "string" ? body.target_sha256.trim().toLowerCase() : "";
@@ -143,7 +143,7 @@ export function parsePolicy(body: any): { ok: true; value: Policy } | { ok: fals
   if (!VERSION.test(version)) return { ok: false, error: 'version must be the gate policy\'s "version": 1 to 64 letters, digits, or . _ : -' };
   const members = Array.isArray(body?.members) ? body.members.map((m: unknown) => (typeof m === "string" ? m.trim() : "")) : [];
   if (!members.length || members.length > 40 || members.some((m: string) => !MEMBER.test(m)) || new Set(members).size !== members.length)
-    return { ok: false, error: 'members must list every seat, as the gate policy\'s "members" does (for example ["1.0", "2.0", "3.0"]): letters, digits, . _ -, each once.' };
+    return { ok: false, error: 'members must list every seat, the same as in the gate\'s policy (for example: builder, reviewer). A name has letters, digits, . _ - and no spaces, and stands there once.' };
   let actions = DEFAULT_ACTIONS;
   if (body?.actions !== undefined) {
     if (!Array.isArray(body.actions) || !body.actions.length || body.actions.length > 40 || body.actions.some((a: unknown) => typeof a !== "string" || !ACTION_NAME.test(a)) || new Set(body.actions).size !== body.actions.length)
@@ -159,11 +159,21 @@ export function parsePolicy(body: any): { ok: true; value: Policy } | { ok: fals
 
 /** Constant-time check: both sides hashed, then compared byte by byte. No token configured means no access. */
 async function sameToken(configured: string | undefined, sent: string | undefined): Promise<boolean> {
-  if (!configured || configured.length < 32 || !sent) return false;
+  if (!configured || configured.length < MIN_TOKEN || !sent) return false;
   const [a, b] = await Promise.all([sha256Hex(configured), sha256Hex(sent)]);
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+/** Whether a text anywhere in what was sent holds 16 characters in a row of the token: a box cuts off a text that is too
+ * long for it, and what is left of a token is most of it. */
+const PIECE = 16;
+function holdsPieceOf(sent: unknown, token: string): boolean {
+  if (typeof sent === "string") {
+    for (let i = 0; i + PIECE <= token.length; i++) if (sent.includes(token.slice(i, i + PIECE))) return true;
+    return false;
+  }
+  return !!sent && typeof sent === "object" && Object.entries(sent).some(([name, x]) => holdsPieceOf(name, token) || holdsPieceOf(x, token));
 }
 const bearer = (req: Request) => (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "") || undefined;
 
@@ -182,8 +192,8 @@ export class ApprovalStore {
       list.filter((r) => (r.payload.type === "revocation" ? Date.parse(String(r.payload.issued_at)) > now - KEEP_REVOCATION_MS : Date.parse(String(r.payload.expires_at)) > now - KEEP_MS));
     if (action === "pubkey") return storeKey(this.state).then((s) => json(200, { public_key: s.publicKey }), (e) => json(503, { error: `Couldn't read the approvals key: ${String(e?.message ?? e).slice(0, 200)}.` }));
     // The store builds and signs every record itself: it never signs a payload it's handed, so no caller can get an
-    // approval past the limits, the freeze or the policy version (fresh read of 1091ea5, #3). Each action runs as one
-    // turn (blockConcurrencyWhile), so approvals, revocations and the freeze never interleave (#2). The key is fetched
+    // approval past the limits, the freeze or the policy version. Each action runs as one
+    // turn (blockConcurrencyWhile), so approvals, revocations and the freeze never interleave. The key is fetched
     // first, because storeKey takes a turn of its own. Nothing throws out of a turn: an error there would reset the store.
     if (action === "approve") {
       let signer: Signer;
@@ -196,7 +206,7 @@ export class ApprovalStore {
         try {
           if (await st.get("frozen")) return { status: 409, body: { error: "Approvals are frozen. Unfreeze them first. Nothing was approved." } };
           const policy: Policy | undefined = await st.get("policy");
-          if (!policy) return { status: 409, body: { error: "Set the policy first: POST /policy with the gate policy's version and members. Nothing was approved." } };
+          if (!policy) return { status: 409, body: { error: "Set the policy first, in the Policy box (POST /policy): the gate policy's version and members. Nothing was approved." } };
           // Checked against the stored policy, inside the turn that signs, so a policy change can't slip between them.
           const parsed = parseApproval(body, policy);
           if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
@@ -206,12 +216,12 @@ export class ApprovalStore {
           const rids: Record<string, { nonces?: string[]; nonce?: string; at: number }> = Object.fromEntries(Object.entries((await st.get("rids")) ?? {}).filter(([, x]: any) => now - x.at < REQUEST_ID_MS)) as any;
           const hit = v.request_id ? rids[v.request_id] : undefined;
           const firsts = (hit ? (hit.nonces ?? (hit.nonce ? [hit.nonce] : [])) : []).map((n) => list.find((r) => r.payload.type === "approval" && r.payload.nonce === n)).filter(Boolean) as Envelope[];
-          // A request id seen within the day whose approvals aren't on file any more never makes new ones (review 2).
+          // A request id seen within the day whose approvals aren't on file any more never makes new ones.
           if (hit && !firsts.length) return { status: 409, body: { error: "This request id was already used today and its approvals are no longer on file. Send a new request id. Nothing new was approved." } };
           if (firsts.length) {
             // The same request again (a double tap) gets the first approvals back, but only if every field, the seat,
             // the count, the length and the policy version match, and they're still live; otherwise nothing is
-            // approved (fresh read of 1091ea5, #1).
+            // approved.
             const p = firsts[0].payload;
             const same = firsts.length === v.count && p.member === v.member && p.action === v.action && p.target === v.target && p.target_sha256 === v.target_sha256 && Date.parse(String(p.expires_at)) - Date.parse(String(p.issued_at)) === Math.round(v.hours * 3_600_000) && p.policy_version === policy.version;
             if (!same) return { status: 409, body: { error: "This request id was already used for a different approval, or under another policy version. Nothing new was approved." } };
@@ -226,8 +236,7 @@ export class ApprovalStore {
           for (let i = 0; i < v.count; i++)
             records.push(await signRecord({ format: APPROVAL_FORMAT, type: "approval", member: v.member, action: v.action, target: v.target, target_sha256: v.target_sha256, policy_version: policy.version, issued_at, expires_at, nonce: hex(16), max_uses: 1 }, signer));
           // All signed before anything is stored, and the records and the request id stored in one atomic write: a
-          // failure stores none of them, so "Nothing was approved" is true and a retry can't mint a second set (the
-          // re-check, Opus and Luna).
+          // failure stores none of them, so "Nothing was approved" is true and a retry can't mint a second set.
           list.push(...records);
           await st.put({ records: list, rids: v.request_id ? { ...rids, [v.request_id]: { nonces: records.map((r) => String(r.payload.nonce)), at: now } } : rids });
           return { status: 200, body: { approval: records[0], approvals: records } };
@@ -238,7 +247,7 @@ export class ApprovalStore {
       return json(out.status, out.body);
     }
     // One nonce, or every live approval, revoked in one turn and stored in one write. An already-revoked approval gets
-    // its earlier revocation back (part A review 1). If signing fails partway, what was signed is kept and counted.
+    // its earlier revocation back. If signing fails partway, what was signed is kept and counted.
     if (action === "revoke") {
       const all = body?.all === true;
       const one = typeof body?.nonce === "string" ? body.nonce.trim().toLowerCase() : "";
@@ -286,7 +295,7 @@ export class ApprovalStore {
       return json(out.status, out.body);
     }
     // The gate reads {"approvals": [...]} and tells approvals and revocations apart by `type`.
-    // The reads and the two settings, each one turn, each answering instead of throwing (review 2, Sonnet).
+    // The reads and the two settings, each one turn, each answering instead of throwing.
     const turn = (what: string, f: () => Promise<{ status: number; body: unknown }>) =>
       this.state.blockConcurrencyWhile(() => f().catch((e: any) => ({ status: 503, body: { error: `Couldn't ${what}: ${String(e?.message ?? e).slice(0, 200)}.` } }))).then((o: { status: number; body: unknown }) => json(o.status, o.body));
     if (action === "list")
@@ -339,23 +348,29 @@ export async function handle(req: Request, env: Env, page: () => Response): Prom
     if (k.status !== 200) return json(k.status, k.body);
     return json(200, { public_key: k.body.public_key, key_id: await keyIdOf(k.body.public_key), algorithm: "Ed25519" }, { "access-control-allow-origin": "*" });
   }
-  // Anyone can read the records (DESIGN §3A): their signatures are what count, and gates send no token. While he has
-  // frozen approvals, this answers 423 with {"frozen": true}, so every gate refuses every owner-only step (they fail
-  // closed) and a gate that knows the answer (agent-referee-mcp 0.8.3) can say "frozen" rather than "can't be read"
-  // (T-20261205-051, 3.0's 1208 point 3). A gate that doesn't still reads any answer but 200 as "can't be read". A store
-  // that can't be read stays 503, "unavailable".
+  // Anyone can read the records: their signatures are what count, and gates send no token. While the owner has frozen
+  // approvals, this answers 423 with {"frozen": true}, so every gate refuses every owner-only step (they fail closed),
+  // and a gate that knows the answer (agent-referee-mcp 0.8.3 and later) can say "frozen" rather than "can't be read".
+  // An older gate reads any answer but 200 as "can't be read". A store that can't be read stays 503, "unavailable".
   if (req.method === "GET" && path === "/approvals") {
     const l = await ask(env, "list");
     if (l.status !== 200) return json(503, { error: "The approvals record can't be read right now; gates refuse until it can.", code: "unavailable" });
-    if (l.body.frozen) return json(423, { error: "frozen: the owner has frozen all approvals. Nothing is approved until he unfreezes them.", code: "frozen", frozen: true });
-    return json(200, { approvals: l.body.approvals }); // exactly what the gate reads (review 2, Sonnet)
+    if (l.body.frozen) return json(423, { error: "frozen: the owner has frozen all approvals. Nothing is approved until the owner unfreezes them.", code: "frozen", frozen: true });
+    return json(200, { approvals: l.body.approvals }); // exactly what the gate reads
   }
   if (req.method !== "POST" || !["/approve", "/revoke", "/policy", "/freeze", "/status"].includes(path)) return json(404, { error: "Not found." });
   // The owner's token, compared in constant time. No lockout: a token of 32 or more random characters can't be guessed,
-  // and a lockout let anyone stop him from revoking (fresh read of c3b0b64, #1).
-  if (!(await sameToken(env.OWNER_TOKEN, bearer(req)))) return json(401, { error: env.OWNER_TOKEN ? "That isn't the owner's token." : "No owner token is set on this service." });
+  // and a lockout would let anyone keep the owner from revoking.
+  if (!(await sameToken(env.OWNER_TOKEN, bearer(req)))) {
+    // A token that is set but too short opens nothing for anybody, so saying so gives nothing away.
+    const set = env.OWNER_TOKEN;
+    return json(401, { error: !set ? "No owner token is set on this service." : set.length < MIN_TOKEN ? `The owner token set on this service is shorter than ${MIN_TOKEN} characters, so it opens nothing. Set a longer one.` : "That isn't the owner's token." });
+  }
   const now = Date.now();
   const body: any = await req.json().catch(() => null);
+  // The token pasted into another box would be signed and stand in the public list with the approval, where a revocation
+  // doesn't take it away. So nothing that holds it, or a piece of it, is signed or stored.
+  if (holdsPieceOf(body, env.OWNER_TOKEN!)) return json(400, { error: "One of the boxes holds your owner token. Empty it. Nothing was signed or stored." });
   if (path === "/status") {
     const l = await ask(env, "list");
     if (l.status !== 200) return json(l.status, l.body);
@@ -373,7 +388,7 @@ export async function handle(req: Request, env: Env, page: () => Response): Prom
     if (!parsed.ok) return json(400, { error: parsed.error });
     return pass(env, "set-policy", parsed.value);
   }
-  // Revoking and approving are decided inside the store, in one turn each (fresh read of 1091ea5, #2 and #3).
+  // Revoking and approving are decided inside the store, in one turn each.
   if (path === "/revoke") return pass(env, "revoke", body);
   return pass(env, "approve", body);
 }

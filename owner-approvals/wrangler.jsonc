@@ -1,7 +1,7 @@
-// The owner-approvals Worker: apart from Agent Referee, with its own key and the owner's own token.
-// One secret, set by the owner from his phone (Cloudflare's dashboard), never in this file: OWNER_TOKEN.
+// The owner-approvals Worker: a page of the owner's own, with its own key and the owner's own token.
+// One secret, set by the owner from a phone (Cloudflare's dashboard), never in this file: OWNER_TOKEN.
 // The signing key is made inside the Worker's own store the first time it's needed; GET /pubkey shows its public half.
-// Deploying it is the owner's (installing a server is on his owner-only list).
+// Deploying it is the owner's to do: whoever can deploy it can change what it signs.
 {
   "name": "owner-approvals",
   "main": "src/index.ts",
