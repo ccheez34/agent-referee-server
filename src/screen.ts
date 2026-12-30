@@ -6,7 +6,7 @@
 //   strings slip a secret past the walk, and gave crafted long lines quadratic regex time (the fresh read, Nov 3).
 // - Only high-confidence kinds refuse. Four patterns are find's own (find/lib/scrub.mjs, the locked round 4 build), copied
 //   exactly; test/screen.test.ts checks them against a vendored copy. Three more are this server's: a wallet private
-//   key, a labelled seed phrase, and a base64-encoded PEM private key (what an agent holding an x402 wallet would leak).
+//   key, a seed phrase (seed-phrase.ts), and a base64-encoded PEM private key (what an agent holding an x402 wallet would leak).
 // - What decides a hit is stricter than find's printing scrub: a PEM header needs a key body after it, a URL
 //   "password" must be valid userinfo up to the first "@", and plain placeholders, repeated units and low-variety
 //   strings pass (documentation and tests are full of them).
@@ -15,6 +15,7 @@
 import { canonicalJson, sha256Hex } from "./logic.ts";
 import { signReceipt, type Receipt } from "./receipt.ts";
 import { BIP39_ENGLISH } from "./bip39-english.ts";
+import { PUBLISHED_PHRASES, seedPhrases } from "./seed-phrase.ts";
 
 export type ScreenMode = "off" | "shadow" | "enforce";
 
@@ -58,12 +59,6 @@ const WALLET_KEY = /(?<![0-9A-Za-z])(?:0x)?[0-9a-fA-F]{64}(?![0-9A-Za-z])/g;
 const WALLET_LABEL = /(public[ _-]?key|pub[ _-]?key)|(priv(?:ate)?[ _-]?key|secret[ _-]?key|signing[ _-]?key|wallet[ _-]?key|account[ _-]?key|deployer[ _-]?key|[a-z0-9]_key\b|wallet\s*\(|from_key|privatekeytoaccount|signer|mnemonic)|((?<![a-z])(?:tx|txid|tx_?hash|hash(?:es)?|digest|sha\d*|checksum|fingerprint|address|addr|salt|nonce|root|commitment|seed_hash)(?![a-z]))/gi;
 // Published development values, not secrets (two sources each: their projects' docs and the fresh reader's probes).
 const DEV_KEYS = new Set(["ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"]); // Hardhat/Anvil account #0
-const DEV_MNEMONICS = new Set([
-  "test test test test test test test test test test test junk", // Hardhat, Anvil
-  "candy maple cake sugar pudding cream honey rich smooth crumble sweet treat", // Truffle develop
-  "myth like bonus scare over problem client lizard pioneer submit female collect", // Ganache -d
-  "legal winner thank year wave sausage worth useful legal winner thank yellow", // a BIP39 test vector
-]);
 const PHRASE = /(?<![A-Za-z0-9])(mnemonic|seed|passphrase|pass[ _-]phrase|(?:seed|recovery)[ _-]?phrase)(["']?\s*[:=]\s*)(.{8,})$/i; // find's PHRASE, one match per line
 const URL_NO_USER = /\b[a-z][a-z0-9+.-]*:\/\/:([^\s@]+)@/gi; // "redis://:password@host", which find's pattern misses
 const B64_PEM = /(?<![A-Za-z0-9+/])LS0tLS1CRUdJTi[A-Za-z0-9+/]{50,}={0,2}/g; // base64 of "-----BEGIN" and more: 64+ characters, so a line wrapped at 64 or 76 counts
@@ -194,10 +189,10 @@ function urlScanLine(line: string): string | null {
 }
 
 /** 12 to 24 words, every one on the BIP39 English list (which leaves out "the", "and", "for", "with", so prose fails),
- * at least 8 different, and not a published dev mnemonic. */
+ * at least 8 different, and not a published test phrase. */
 function seedWords(text: string): boolean {
   const words = text.trim().replace(/^["'`]|["'`,;]+$/g, "").trim().split(/\s+/);
-  return [12, 15, 18, 21, 24].includes(words.length) && words.every((w) => BIP39_ENGLISH.has(w)) && new Set(words).size >= 8 && !DEV_MNEMONICS.has(words.join(" "));
+  return [12, 15, 18, 21, 24].includes(words.length) && words.every((w) => BIP39_ENGLISH.has(w)) && new Set(words).size >= 8 && !PUBLISHED_PHRASES.has(words.join(" "));
 }
 
 function serverHits(line: string, prev: string): string[] {
@@ -209,7 +204,8 @@ function serverHits(line: string, prev: string): string[] {
     const near = labels[labels.length - 1];
     if (near && near[2] && !near[1] && !near[3]) { kinds.push("wallet_key"); break; }
   }
-  // A seed phrase: find's labelled form, a label then ":" or "=" anywhere before the words, or the label on the line above.
+  // A labelled seed phrase on one line: find's form, a label then ":" or "=" anywhere before the words, or the label on the
+  // line above. The other forms: seedPhrases, below.
   const p = PHRASE.exec(line);
   const quoted = /["'`]([a-z ]{20,})["'`]/.exec(line)?.[1];
   const afterSep = /[:=]\s*(.+)$/.exec(line)?.[1];
@@ -257,14 +253,20 @@ export function intakeCheck(fields: unknown): IntakeHit[] {
       for (const kind of kinds) hits.push({ field, line: i + 1, kind });
     }
   }
-  return hits.slice(0, MAX_HITS);
+  // Seed phrases in every other form: read by the word, over the whole request (seed-phrase.ts).
+  for (const { field: f, line, last } of seedPhrases(fieldLines, MAX_HITS)) {
+    const field = all[f][0];
+    if (!hits.some((h) => h.kind === "seed_phrase" && h.field === field && h.line > line && h.line <= last + 1)) hits.push({ field, line: line + 1, kind: "seed_phrase" });
+  }
+  const order = new Map(all.map(([name], i) => [name, i]));
+  return hits.sort((a, b) => order.get(a.field)! - order.get(b.field)! || a.line - b.line).slice(0, MAX_HITS);
 }
 
 export const REFUSAL_RECEIPT_FORMAT = "refusal-v1";
 
 /** The policy 2a enforces, as data: its sha256 is what a refusal receipt signs when no terms hash is configured. */
 export const BUILT_IN_POLICY = {
-  version: "2a-v1",
+  version: "2a-v2", // v2: a seed phrase in any form it is usually written down
   refuses: [...INTAKE_PATTERNS.map((p) => p.kind), ...Object.keys(SERVER_KINDS)],
   request_rule: REQUEST_RULE,
   submit_rule: SUBMIT_RULE,
