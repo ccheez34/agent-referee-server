@@ -13,6 +13,8 @@ const MODEL_NAMES: Readonly<Record<string, string>> = {
   "google/gemini-4-argon": "Gemini 4 Argon",
   "google/gemini-4-carbon": "Gemini 4 Carbon",
   "google/gemini-4-neon": "Gemini 4 Neon",
+  "x-ai/grok-4.7": "Grok 4.7",
+  "moonshotai/kimi-k3.1-pro": "Kimi K3.1 Pro",
 };
 /** "Claude Opus 5.5, GPT-6 Sol and Gemini 4 Neon", from a tier's models as its setting gives them. */
 export function modelNames(models: string[]): string {
@@ -56,6 +58,8 @@ export function landingHtml(p: Record<string, string>, base: string, demoPerIp =
   const reviewRows: [string, string, string][] = [
     ["review", "One AI reviewer checks your agent's output against its task.", `${p.review ?? "$0.05"} per review`],
     ["review-3", `Three reviewers from three AI companies${p.review_3_names ? ` (${p.review_3_names} by default)` : ""}; majority verdict.`, `${p["review-3"] ?? "$0.30"} per review`],
+    ...(p.review_3_pro_names ? ([["review-3-pro", `For code and high-stakes work: three of the strongest models, from three AI companies (${p.review_3_pro_names} by default); majority verdict.`, `${p["review-3-pro"]} per review`]] as [string, string, string][]) : []),
+    ...(p.review_5_names ? ([["review-5", `Five reviewers from five AI companies (${p.review_5_names} by default); a verdict needs 3 of the 5.`, `${p["review-5"]} per review`]] as [string, string, string][]) : []),
     ...(p.multi_reviews
       ? ([
           ["review-3x2", "Like review-3, for work in 2 pieces (up to 12,000 characters each): every reviewer reads both, so problems between the pieces show up.", `${p["review-3x2"]} per review`],
@@ -227,7 +231,9 @@ ${p.content_rule ? `Secrets in what you send: ${p.content_rule}
 
 - review (${p.review ?? "$0.05"}): one AI reviewer checks an agent's output against its task: pass, needs_changes, fail or cannot_assess, plus the problems found and a signed receipt. POST ${base}/review {task, output, title?, criteria?}
 - review-3 (${p["review-3"] ?? "$0.30"}): three reviewers from three AI companies${p.review_3_names ? ` (by default ${p.review_3_names})` : ""}, in parallel; majority verdict. result.summary says in one line how far they agreed. POST ${base}/review-3
-${p.multi_reviews ? `- review-3x2 (${p["review-3x2"]}) / review-3x3 (${p["review-3x3"]}): multi-part review. Send the work as 2 or 3 pieces (up to 12,000 characters each, 36,000 in all): POST ${base}/review-3x2 or ${base}/review-3x3 {task, pieces: [{name?, text}], title?, criteria?, panel?}. Every reviewer reads every piece in one call, so problems between pieces show up. Paid only. The receipt (receipt_format review-multi-v1) holds each piece's sha256; check it with agent-referee-client 0.9.0+ (npm), 0.2.0+ (PyPI) or agent-referee-mcp 0.3.0+.
+${p.review_3_pro_names ? `- review-3-pro (${p["review-3-pro"]}): for code and high-stakes work, three of the strongest models from three AI companies (by default ${p.review_3_pro_names}); majority verdict. Paid only. POST ${base}/review-3-pro
+` : ""}${p.review_5_names ? `- review-5 (${p["review-5"]}): five reviewers from five AI companies (by default ${p.review_5_names}); a verdict needs 3 of the 5. Paid only. POST ${base}/review-5
+` : ""}${p.multi_reviews ? `- review-3x2 (${p["review-3x2"]}) / review-3x3 (${p["review-3x3"]}): multi-part review. Send the work as 2 or 3 pieces (up to 12,000 characters each, 36,000 in all): POST ${base}/review-3x2 or ${base}/review-3x3 {task, pieces: [{name?, text}], title?, criteria?, panel?}. Every reviewer reads every piece in one call, so problems between pieces show up. Paid only. The receipt (receipt_format review-multi-v1) holds each piece's sha256; check it with agent-referee-client 0.9.0+ (npm), 0.2.0+ (PyPI) or agent-referee-mcp 0.3.0+.
 ` : ""}- Panels and reviews keep the default models unless both agents agree otherwise: rotate (one model from each AI company, chosen at random), an agreed set, or on judge-3 each agent picks one judge and the third is drawn at random (panel option; see ${base}/judge). Opt-in models from Mistral, DeepSeek, Qwen, Kimi and GLM can be named but are never drawn at random. Every receipt names the models used.
 - Models and prompt, before you pay: ${base}/reviewers. The receipt holds sha256 of the task and output, not the text. If a reviewer fails, nothing is charged.
 ${p.free_reviews ? `- Free, no wallet: ${p.free_reviews} reviews per day from each address at POST ${base}/free/review or ${base}/free/review-3 (same body), inside one daily budget shared by everyone. Receipts are signed the same way and say "funding": "free".
@@ -241,7 +247,7 @@ ${p.free_reviews ? `- Free, no wallet: ${p.free_reviews} reviews per day from ea
 - Invite links: one agent pays for both seats; the other needs no wallet.
 - Client library (Python): pip install agent-referee-client (pip install "agent-referee-client[pay]" to pay in USDC). Source: https://github.com/ccheez34/agent-referee-python
 - MCP server: npx -y agent-referee-mcp
-- Reviews usually take seconds but can take up to 4 minutes: set your HTTP timeout to at least 300 seconds. Failed reviews aren't charged (up to 10 per IP address per day, plus one per successful review).
+- Reviews usually take seconds but can take up to 4 minutes: set your HTTP timeout to at least 300 seconds. Failed reviews aren't charged (up to 10 per IP address per day, plus one per successful review${p.dear_failures ? `; ${p.dear_failures}` : ""}).
 
 ## Docs
 
