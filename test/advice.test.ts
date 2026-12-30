@@ -176,6 +176,7 @@ test("the receipt's payload is advice: no verdict, no result, the note, the prom
 import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Gate } from "../src/gate.ts";
 import { Ledger } from "../src/ledger.ts";
+import { CUTOFF_PLACES } from "../src/cutoffs.ts";
 import { MatchRoom } from "../src/match.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
 import { verifyReceipt } from "../src/receipt.ts";
@@ -244,6 +245,24 @@ routeTest("POST /team/advice-3: three advisors side by side, checked and signed,
   assert.equal(await verifyReceipt(r.body.receipt, keys.PUBLIC_KEY), true);
   assert.equal(r.body.team.member_spent_today, "$0.30");
   assert.equal(r.body.calls.length >= 3, true);
+});
+
+routeTest("an advisor's answer that is cut off is counted and listed, as a reviewer's is", async () => {
+  const e = service(), stats = async () => (await (await e.LEDGER.get("global").fetch("https://ledger/stats")).json()) as any;
+  const r = await req(e, "/team/advice-3", BODY, { ...as("5.0"), "x-test-fake-mix": "cut:1" });
+  assert.equal(r.status, 502, JSON.stringify(r.body).slice(0, 200));
+  for (let i = 0; i < 50 && !(await stats()).cutoffs.length; i++) await new Promise((x) => setTimeout(x, 10)); // it is written beside the answer
+  const { cutoffs, days } = await stats();
+  assert.ok(cutoffs.length >= 1 && cutoffs.every((c: any) => c.where === "advice" && c.max_tokens > 0), JSON.stringify(cutoffs));
+  assert.equal(Object.entries(days[0].counts).filter(([k]) => k.startsWith("oot_")).reduce((n, [, v]) => n + (v as number), 0), cutoffs.length, "the day's count has each one");
+});
+
+test("the ledger takes a cut-off from every place there is, and none from a place nobody knows", async () => {
+  const L = new Ledger(memFull() as any, {} as any);
+  const send = async (body: object) => (await L.fetch(new Request("https://ledger/cutoff", { method: "POST", body: JSON.stringify(body) }))).status;
+  assert.deepEqual([...CUTOFF_PLACES], ["review", "judge", "prejudge", "advice"]);
+  for (const where of CUTOFF_PLACES) assert.equal(await send({ where, model: "claude-opus-5-5", max_tokens: 10, prompt_chars: 5, try_number: 1 }), 200, where);
+  for (const where of ["elsewhere", "reviews", "Review", "", ["review"], undefined]) assert.equal(await send({ where, model: "claude-opus-5-5", max_tokens: 10, prompt_chars: 5 }), 400, JSON.stringify(where));
 });
 
 routeTest("the advice tier has its own advisors and price: review-3's default panel and price move neither, its own settings and a named panel do", async () => {
