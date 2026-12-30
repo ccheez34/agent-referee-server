@@ -10,6 +10,7 @@
 // so anyone can recompute the panel's decision from the receipt.
 
 import { keepUpTo, readCriterionScores, sha256Hex } from "./logic.ts";
+import { readAnswer, readsWhole } from "./answer-json.ts";
 import { fakeModelResponse, type FakeAi } from "./fakeai.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import { priceOn, priceText, type PriceRow } from "./prices.ts";
@@ -585,13 +586,7 @@ export function decide(rule: DecisionRule, picks: (string | null)[], parties: st
 // ---------- calling a model ----------
 
 export function parseVote(text: string, seats: string[], criteria: Criterion[] | undefined, v3: boolean) {
-  const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-  let parsed: any;
-  try {
-    parsed = JSON.parse(json);
-  } catch {
-    throw new Error("judge returned unparseable output");
-  }
+  const parsed: any = readAnswer(text, "winner", "judge");
   const mistrial = v3 && typeof parsed.winner === "string" && parsed.winner.trim().toUpperCase() === "MISTRIAL";
   if (!mistrial && !seats.includes(parsed.winner)) throw new Error("judge returned an invalid winner");
   if (typeof parsed.reasoning !== "string") throw new Error("judge returned no reasoning");
@@ -872,7 +867,9 @@ export async function runOneJudge(opts: {
       const cutOff = data?.stop_reason === "max_tokens" || data?.choices?.[0]?.finish_reason === "length";
       let v;
       try {
-        v = parseVote(answerText(opts.model, data), seats, opts.criteria, v3);
+        const text = answerText(opts.model, data);
+        if (cutOff && !readsWhole(text)) throw new Error("cut off"); // said below, as for any cut-off answer
+        v = parseVote(text, seats, opts.criteria, v3);
       } catch (pe: any) {
         // An answer cut off at the token limit can't be parsed: say so plainly instead of "unparseable", and note it.
         if (cutOff) opts.onCutOff?.({ where: "judge", model: opts.model, max_tokens: maxTokens, prompt_chars: system.length + user.length, try_number: attempt + 1 });

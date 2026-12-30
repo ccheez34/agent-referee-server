@@ -10,6 +10,7 @@
 // payment settles, so a failed review is never charged.
 
 import { LIMITS, TITLE_BREAK_RE, TITLE_ONE_LINE, canonicalJson, failureKind, keepUpTo, panelShapeError, randomToken, readCriterionScores, sha256Hex, validateCriteria } from "./logic.ts";
+import { readAnswer, readsWhole } from "./answer-json.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
@@ -461,12 +462,7 @@ export function parseReview(text: string, criteria?: Criterion[]): Omit<ReviewVo
 /** parseReview with a chosen issue cap, also saying how many usable issues the cap left out (the multi-part tiers
  * record that in the signed vote, so nothing disappears silently). */
 export function parseReviewCapped(text: string, criteria: Criterion[] | undefined, maxIssues: number): Omit<ReviewVote, "reviewer" | "model"> & { dropped: number } {
-  let parsed: any;
-  try {
-    parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-  } catch {
-    throw new Error("reviewer returned unparseable output");
-  }
+  const parsed: any = readAnswer(text, "verdict", "reviewer");
   const verdict = String(parsed?.verdict ?? "").trim().toLowerCase();
   if (!(REVIEW_VERDICTS as readonly string[]).includes(verdict)) throw new Error("reviewer returned an invalid verdict");
   if (typeof parsed.reasoning !== "string") throw new Error("reviewer returned no reasoning");
@@ -692,7 +688,9 @@ export async function runOneReviewer(
       const cutOff = data?.stop_reason === "max_tokens" || data?.choices?.[0]?.finish_reason === "length";
       let v;
       try {
-        v = parse(answerText(model, data));
+        const text = answerText(model, data);
+        if (cutOff && !readsWhole(text)) throw new Error("cut off"); // said below, as for any cut-off answer
+        v = parse(text);
       } catch (pe: any) {
         if (cutOff) {
           cutOffAfterMs = now() - callStart;
