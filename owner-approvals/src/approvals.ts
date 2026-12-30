@@ -32,6 +32,7 @@ const KEEP_REVOCATION_MS = 8 * 86_400_000;
 // for one stored value (the size is tested).
 const MAX_RECORDS = 1000;
 const REQUEST_ID_MS = 86_400_000;
+const MIN_TOKEN = 32; // a shorter owner token is never accepted: it could be guessed, and there is no lockout
 
 export interface Env {
   APPROVALS: DurableObjectNamespace;
@@ -108,7 +109,7 @@ export async function verifyRecord(r: Envelope, pinnedPublicKeyB64: string): Pro
 /**
  * Checks an approval request against the policy; returns the fields to sign (without times, nonces and policy version)
  * or an error. The gate compares `target` and `target_sha256` exactly, so the exact version goes in one of them, for
- * example "agent-referee-server:production@<40-hex commit>", or a bundle's sha256 in target_sha256. An approval is used
+ * example "my-app:production@<40-hex commit>", or a bundle's sha256 in target_sha256. An approval is used
  * once: `count` asks for that many, each with its own nonce (a standing "at most 3" is three approvals).
  */
 export function parseApproval(body: any, policy: { members?: string[]; actions?: string[]; max_hours?: number } = {}): { ok: true; value: { action: Action; member: string; target: string; target_sha256: string | null; count: number; hours: number; request_id?: string } } | { ok: false; error: string } {
@@ -116,10 +117,10 @@ export function parseApproval(body: any, policy: { members?: string[]; actions?:
   const actions = policy.actions ?? DEFAULT_ACTIONS;
   if (typeof body.action !== "string" || !actions.includes(body.action)) return { ok: false, error: `action must be one of ${actions.join(", ")}.` };
   const member = typeof body.member === "string" ? body.member.trim() : "";
-  if (!MEMBER.test(member)) return { ok: false, error: "member: the seat it's for, as its gate names it (for example 3.0): letters, digits, . _ -, at most 40." };
+  if (!MEMBER.test(member)) return { ok: false, error: "member: the seat it's for, as its gate names it (for example builder): letters, digits, . _ -, at most 40." };
   if (policy.members && !policy.members.includes(member)) return { ok: false, error: `member must be one of the policy's seats: ${policy.members.join(", ")}.` };
   const target = typeof body.target === "string" ? body.target.trim() : "";
-  if (!TARGET.test(target)) return { ok: false, error: "target: the exact thing, in plain letters, digits and punctuation, at most 200, for example agent-referee-server:production@<40-hex commit>." };
+  if (!TARGET.test(target)) return { ok: false, error: "target: the exact thing, in plain letters, digits and punctuation, at most 200, for example my-app:production@<40-hex commit>." };
   let target_sha256: string | null = null;
   if (body.target_sha256 !== undefined && body.target_sha256 !== null && body.target_sha256 !== "") {
     const sha: string = typeof body.target_sha256 === "string" ? body.target_sha256.trim().toLowerCase() : "";
@@ -142,7 +143,7 @@ export function parsePolicy(body: any): { ok: true; value: Policy } | { ok: fals
   if (!VERSION.test(version)) return { ok: false, error: 'version must be the gate policy\'s "version": 1 to 64 letters, digits, or . _ : -' };
   const members = Array.isArray(body?.members) ? body.members.map((m: unknown) => (typeof m === "string" ? m.trim() : "")) : [];
   if (!members.length || members.length > 40 || members.some((m: string) => !MEMBER.test(m)) || new Set(members).size !== members.length)
-    return { ok: false, error: 'members must list every seat, as the gate policy\'s "members" does (for example ["1.0", "2.0", "3.0"]): letters, digits, . _ -, each once.' };
+    return { ok: false, error: 'members must list every seat, as the gate policy\'s "members" does (for example ["builder", "reviewer"]): letters, digits, . _ -, each once.' };
   let actions = DEFAULT_ACTIONS;
   if (body?.actions !== undefined) {
     if (!Array.isArray(body.actions) || !body.actions.length || body.actions.length > 40 || body.actions.some((a: unknown) => typeof a !== "string" || !ACTION_NAME.test(a)) || new Set(body.actions).size !== body.actions.length)
@@ -158,7 +159,7 @@ export function parsePolicy(body: any): { ok: true; value: Policy } | { ok: fals
 
 /** Constant-time check: both sides hashed, then compared byte by byte. No token configured means no access. */
 async function sameToken(configured: string | undefined, sent: string | undefined): Promise<boolean> {
-  if (!configured || configured.length < 32 || !sent) return false;
+  if (!configured || configured.length < MIN_TOKEN || !sent) return false;
   const [a, b] = await Promise.all([sha256Hex(configured), sha256Hex(sent)]);
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -344,13 +345,17 @@ export async function handle(req: Request, env: Env, page: () => Response): Prom
   if (req.method === "GET" && path === "/approvals") {
     const l = await ask(env, "list");
     if (l.status !== 200) return json(503, { error: "The approvals record can't be read right now; gates refuse until it can.", code: "unavailable" });
-    if (l.body.frozen) return json(423, { error: "frozen: the owner has frozen all approvals. Nothing is approved until he unfreezes them.", code: "frozen", frozen: true });
+    if (l.body.frozen) return json(423, { error: "frozen: the owner has frozen all approvals. Nothing is approved until the owner unfreezes them.", code: "frozen", frozen: true });
     return json(200, { approvals: l.body.approvals }); // exactly what the gate reads
   }
   if (req.method !== "POST" || !["/approve", "/revoke", "/policy", "/freeze", "/status"].includes(path)) return json(404, { error: "Not found." });
   // The owner's token, compared in constant time. No lockout: a token of 32 or more random characters can't be guessed,
   // and a lockout would let anyone keep the owner from revoking.
-  if (!(await sameToken(env.OWNER_TOKEN, bearer(req)))) return json(401, { error: env.OWNER_TOKEN ? "That isn't the owner's token." : "No owner token is set on this service." });
+  if (!(await sameToken(env.OWNER_TOKEN, bearer(req)))) {
+    // A token that is set but too short opens nothing for anybody, so saying so gives nothing away.
+    const set = env.OWNER_TOKEN;
+    return json(401, { error: !set ? "No owner token is set on this service." : set.length < MIN_TOKEN ? `The owner token set on this service is shorter than ${MIN_TOKEN} characters, so it opens nothing. Set a longer one.` : "That isn't the owner's token." });
+  }
   const now = Date.now();
   const body: any = await req.json().catch(() => null);
   if (path === "/status") {

@@ -477,3 +477,176 @@ test("the page needs no token, loads nothing from elsewhere, never stores the to
   assert.match(PAGE, /else rid=crypto\.randomUUID\(\)/, "a policy load that changes the chosen seat or action makes a new request id (review 2)");
   assert.equal((await go(e, "/nope")).status, 404);
 });
+
+// ---------- the page's own script, run on the service's real answers ----------
+
+/** A stand-in for the browser: only what the page's script touches. A select takes its first option, as a browser's does. */
+class El {
+  value = "";
+  textContent = "";
+  className = "";
+  max = "";
+  disabled = false;
+  onclick: null | (() => unknown) = null;
+  kids: El[] = [];
+  tag: string;
+  typed: () => void = () => {};
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+  append(...x: El[]) {
+    this.kids.push(...x);
+    if (this.tag === "select" && !this.value && this.kids[0]) this.value = this.kids[0].value;
+  }
+  replaceChildren() {
+    this.kids = [];
+    if (this.tag === "select") this.value = "";
+  }
+  addEventListener(_: string, f: () => void) {
+    this.typed = f;
+  }
+  get text(): string {
+    return [this.textContent, ...this.kids.map((k) => k.text)].filter(Boolean).join(" ");
+  }
+}
+/** Opens the page on a service. `lose` drops the answer of the next request after the service has done it. */
+function openPage(e: any) {
+  const made: El[] = [], calls: { path: string; body: any }[] = [], net = { lose: false };
+  const byId = new Map([...PAGE.matchAll(/<(\w+)[^>]*?\sid="(\w+)"([^>]*)>/g)].map(([, tag, id, rest]) => {
+    const el = new El(tag);
+    if (tag === "input") el.value = /value="([^"]*)"/.exec(rest)?.[1] ?? "";
+    made.push(el);
+    return [id, el] as const;
+  }));
+  const document = {
+    getElementById: (id: string) => byId.get(id) ?? assert.fail(`the page has no "${id}"`),
+    createElement: (tag: string) => (made.push(new El(tag)), made.at(-1)!),
+    querySelectorAll: (what: string) => made.filter((x) => x.tag === what),
+  };
+  const fetch = async (path: string, init: RequestInit) => {
+    calls.push({ path, body: JSON.parse(String(init.body)) });
+    assert.ok(document.querySelectorAll("button").every((b) => b.disabled), "every button is off while a request is out");
+    const r = await handle(new Request(`https://approvals.example${path}`, init), e, pageResponse);
+    if (net.lose) throw ((net.lose = false), new TypeError("Failed to fetch"));
+    return r;
+  };
+  new Function("document", "fetch", PAGE.split("<script>")[1].split("</script>")[0])(document, fetch);
+  const $ = document.getElementById;
+  return {
+    calls,
+    net,
+    type: (id: string, v: string) => (($(id).value = v), $(id).typed()),
+    press: async (x: string | El) => {
+      const b = typeof x === "string" ? $(x) : x;
+      assert.equal(b.disabled, false, "a button that is off can't be pressed");
+      await b.onclick!();
+    },
+    bar: () => [$("say").textContent, $("say").className],
+    list: () => $("list").text,
+    rows: () => $("list").kids.filter((k) => k.className === "row"),
+    whole: () => $("out").textContent,
+    options: (id: string) => $(id).kids.map((k) => k.value),
+  };
+}
+const REFUSED = "no"; // the bar's red edge
+
+test("the page says what each tap did: a refusal keeps its reason, though the list is read again right after it", async () => {
+  const { store, e } = await env();
+  const p = openPage(e);
+  await p.press("ls");
+  assert.deepEqual([p.bar(), p.calls.length], [["Type your owner token first, at the top.", REFUSED], 0]);
+  p.type("t", "x".repeat(40));
+  await p.press("fz");
+  assert.deepEqual([p.bar(), p.list()], [["Refused: That isn't the owner's token.", REFUSED], ""]);
+  assert.deepEqual(p.calls.map((c) => c.path), ["/freeze"], "a wrong token isn't tried a second time for the list");
+  p.type("t", OWNER);
+  await p.press("ls");
+  assert.deepEqual(p.bar(), ["Policy: not set yet (fill in Policy below). Live approvals: 0.", ""]);
+  p.type("p", "my gate 1");
+  p.type("pm", "builder, reviewer");
+  await p.press("pv");
+  assert.match(p.bar()[0], /^Refused: version must be the gate policy's "version": 1 to 64 letters/);
+  assert.equal(p.bar()[1], REFUSED);
+  assert.match(p.list(), /^Policy: not set yet/, "and the list was read again");
+  p.type("p", "my-gate-1");
+  p.type("pm", "builder reviewer");
+  await p.press("pv");
+  assert.match(p.bar()[0], /^Refused: members must list every seat.*for example \["builder", "reviewer"\]/);
+  p.type("pm", "builder, reviewer");
+  await p.press("pv");
+  assert.deepEqual(p.bar(), ["The policy is set: my-gate-1, for builder, reviewer.", ""]);
+  assert.deepEqual([p.options("m"), p.options("a")], [["builder", "reviewer"], DEFAULT_ACTIONS]);
+  // The store can't write: the freeze didn't happen, and the page says so instead of only showing an unfrozen list.
+  const put = store.state.storage.put;
+  store.state.storage.put = async () => { throw new Error("the disk is full"); };
+  await p.press("fz");
+  assert.deepEqual(p.bar(), ["Not done: Couldn't store the freeze: the disk is full.", REFUSED]);
+  store.state.storage.put = put;
+  await p.press("fz");
+  assert.deepEqual(p.bar(), ["Frozen: every gate refuses every owner-only step until you unfreeze.", ""]);
+  assert.match(p.list(), /^FROZEN\. Policy: my-gate-1, seats builder, reviewer, at most 24 hours\. Live approvals: 0\./);
+  p.type("g", "test-step-1");
+  await p.press("go");
+  assert.deepEqual(p.bar(), ["Refused: Approvals are frozen. Unfreeze them first. Nothing was approved.", REFUSED]);
+  await p.press("uf");
+  assert.deepEqual(p.bar(), ["Unfrozen: live approvals count again.", ""]);
+});
+
+test("the page: a signed approval stands in the list without another tap, and a lost answer never makes a second one", async () => {
+  const { store, e } = await env();
+  await go(e, "/policy", { version: "my-gate-1", members: ["builder", "reviewer"] }, OWNER);
+  const p = openPage(e);
+  p.type("t", OWNER);
+  await p.press("ls");
+  p.type("m", "reviewer");
+  p.type("a", "publish");
+  p.type("g", "test-step-1");
+  await p.press("go");
+  const until = new Date((await go(e, "/status", {}, OWNER)).body.live[0].payload.expires_at).toLocaleString();
+  assert.deepEqual(p.bar(), [`Signed: reviewer may do this once until ${until}: publish test-step-1.`, ""]);
+  assert.match(p.list(), /Live approvals: 1\. reviewer \| publish \| test-step-1 \| until /);
+  assert.ok(p.list().includes(`until ${until} | nonce `), "in the owner's own time");
+  assert.equal(JSON.parse(p.whole().slice(4)).approval.payload.target, "test-step-1", "the whole answer is kept, not the list's");
+  // The service signs, and its answer is lost: the same tap again gets the first one back.
+  p.type("g", "test-step-2");
+  p.type("c", "3");
+  p.net.lose = true;
+  await p.press("go");
+  assert.deepEqual(p.bar(), ["No answer: TypeError: Failed to fetch", REFUSED]);
+  assert.equal(p.rows().length, 4, "the list shows what the service did all the same");
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed before, nothing new: reviewer may do this 3 times until .*: publish test-step-2\.$/);
+  assert.equal(p.rows().length, 4);
+  // After an answer that came, the same tap is a new approval, on purpose.
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed: /);
+  assert.equal(p.rows().length, 7);
+  const ids = p.calls.filter((c) => c.path === "/approve").map((c) => c.body.request_id);
+  assert.deepEqual([ids[1] === ids[2], new Set(ids).size], [true, 3]);
+  await p.press(p.rows()[0].kids[1]);
+  assert.deepEqual([p.bar(), p.rows().length], [["Revoked: reviewer, publish test-step-1.", ""], 6]);
+  await p.press("ra");
+  assert.deepEqual([p.bar(), p.rows().length], [["6 approvals revoked.", ""], 0]);
+  // The list can't be read after a tap: the page says so, and shows no old rows.
+  p.type("g", "test-step-3");
+  p.type("c", "1");
+  const real = store.fetch.bind(store);
+  store.fetch = async (r: Request) => (r.url.endsWith("/list") ? Response.json({ error: "out" }, { status: 503 }) : real(r));
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed: reviewer may do this once /);
+  assert.equal(p.list(), "The list couldn't be read. Press Show them.");
+});
+
+test("an owner token shorter than 32 characters opens nothing, and the service says why", async () => {
+  const short = "s".repeat(31);
+  for (const [set, sent, says] of [
+    [short, short, "The owner token set on this service is shorter than 32 characters, so it opens nothing. Set a longer one."],
+    [short, OWNER, "The owner token set on this service is shorter than 32 characters, so it opens nothing. Set a longer one."],
+    ["s".repeat(32), short, "That isn't the owner's token."],
+    [undefined, OWNER, "No owner token is set on this service."],
+  ] as const) {
+    const r = await go((await env({ OWNER_TOKEN: set })).e, "/status", {}, sent);
+    assert.deepEqual([r.status, r.body.error], [401, says]);
+  }
+  assert.equal((await go((await env({ OWNER_TOKEN: "s".repeat(32) })).e, "/status", {}, "s".repeat(32))).status, 200);
+});
