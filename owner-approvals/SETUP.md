@@ -119,7 +119,6 @@ The `public_key` goes into the gate's policy file. It is no secret.
    - **You see in the bar:** `Revoked: builder, deploy test-step-1.` The list says `Live approvals: 0.`
 3. Tap **Freeze**, then **Unfreeze**.
    - **You see in the bar:** `Frozen: every gate refuses every owner-only step until you unfreeze.` The list begins with `FROZEN.` Then `Unfrozen: live approvals count again.`
-
 4. Now without the token: type `test` into the first box and tap **Show them**.
    - **You see in the bar,** in red: `Refused: That isn't the owner's token.` Nobody gets any further without it. Close the page.
 
