@@ -123,6 +123,10 @@ export const REVIEW_MESSAGE_FORMAT_PRESET = [
 export type ReviewDecisionRule = "single" | "majority";
 export const REVIEW_RULE: Record<ReviewTier, ReviewDecisionRule> = { review: "single", "review-3": "majority", "review-3-pro": "majority", "review-5": "majority" };
 export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 3, "review-3-pro": 3, "review-5": 5 };
+/** How many of an address's allowed failures a failed review uses up. It isn't charged, and on the two dearer tiers it costs
+ * the service two to three times what a failed review-3 does (a stronger model that thinks until its answer is cut off), so
+ * it counts there as a review of three pieces does. The team's own calls count as one each: its budget holds them. */
+export const FAIL_WEIGHT: Readonly<Record<ReviewTier, number>> = { review: 1, "review-3": 1, "review-3-pro": 3, "review-5": 3 };
 
 /** Held from public review-3 (his 09:15 Nov 29: "C now, then A"): Claude Fable ran out of answer room on 6 of 6 calls
  * in the review-5 rounds of Nov 29 (effort high by default, thinking counted toward its 8,000 tokens), so a public

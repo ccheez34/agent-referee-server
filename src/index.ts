@@ -15,7 +15,7 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
+  FAIL_WEIGHT, REVIEW_TIERS, CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
 import { AGREEMENT_TEXT } from "./agreement.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
@@ -39,7 +39,7 @@ import {
   MULTI_JUDGE_RECEIPT_FORMAT, MULTI_JUDGE_SYSTEM, MULTI_JUDGE_TIMEOUT_MS, MULTI_JUDGE_TIERS, isMultiJudgeTier, multiJudgePromptSha,
 } from "./multijudge.ts";
 
-import { NOTICE_VERSION, consentCheck, mayRead, consentRecorded, consentRequired, consentTag, notice } from "./consent.ts";
+import { NOTICE_VERSION, companiesFor, consentCheck, mayRead, consentRecorded, consentRequired, consentTag, notice } from "./consent.ts";
 
 export { MatchRoom, Ledger, Gate, Health };
 
@@ -137,7 +137,7 @@ function reviewPrices(env: Env): Record<ReviewTier, string> {
 const reviewPlusPrice = (env: Env) => env.PRICE_REVIEW_3_PLUS || "$0.50";
 /** review-5x3 and review-5x3-max: PRICE_REVIEW_5X3 and PRICE_REVIEW_5X3_MAX, defaults $2.50 and $5.00 (his 14:08 Dec 3). */
 const multi5Price = (env: Env, tier: Multi5Tier) => (tier === "review-5x3-max" ? env.PRICE_REVIEW_5X3_MAX || MULTI5_DEFAULT_PRICES["review-5x3-max"] : env.PRICE_REVIEW_5X3 || MULTI5_DEFAULT_PRICES["review-5x3"]);
-const MULTI5_NOT_OPEN = (tier: string) => `${tier} isn't open yet: the service is testing it with its own team first. Nothing was charged. POST /review-5 reviews one piece of up to ${REVIEW_LIMITS.maxOutput} characters with the same five reviewers.`;
+const MULTI5_NOT_OPEN = (env: Env, tier: string) => `${tier} isn't open yet: the service is testing it with its own team first. Nothing was charged. POST ${review5Open(env) ? `/review-5 reviews one piece of up to ${REVIEW_LIMITS.maxOutput} characters with the same five reviewers` : `/review-3 reviews one piece of up to ${REVIEW_LIMITS.maxOutput} characters`}.`;
 /** The single review at a named effort above low (review.ts effortBand): 5.0's proposed prices, PRICE_REVIEW_MEDIUM and
  * PRICE_REVIEW_HIGH to set them (his 11:24 Dec 3: "we can determine prices for it"). "low" and none pay PRICE_REVIEW. */
 const reviewEffortPrice = (env: Env, band: "medium" | "high") => (band === "medium" ? env.PRICE_REVIEW_MEDIUM || "$0.07" : env.PRICE_REVIEW_HIGH || "$0.10");
@@ -155,6 +155,21 @@ function reviewEffortInfo(env: Env) {
 }
 /** A tier closed to the public (team-only until its switch): the refusal, or null. */
 const closedTier = (env: Env, tier: ReviewTier) => (tier === "review-5" && !review5Open(env) ? REVIEW_5_NOT_OPEN : tier === "review-3-pro" && !reviewProOpen(env) ? REVIEW_3_PRO_NOT_OPEN : null);
+/** The two dearer review tiers, each with a switch of its own. */
+const DEAR_TIERS: readonly ReviewTier[] = ["review-3-pro", "review-5"];
+/** The review tiers of one piece that anybody can use now, and the dearer ones among them. Every page names a tier by these,
+ * so its switch opens the route and the texts together. */
+const openReviewTiers = (env: Env): ReviewTier[] => REVIEW_TIERS.filter((t) => closedTier(env, t) === null);
+const openDearTiers = (env: Env): ReviewTier[] => openReviewTiers(env).filter((t) => DEAR_TIERS.includes(t));
+/** "a failed review-3-pro or review-5 uses up 3 of them", for the pages that name the ten allowed failures; "" while both are closed. */
+const dearFailures = (env: Env): string => (openDearTiers(env).length ? `a failed ${openDearTiers(env).join(" or ")} uses up ${FAIL_WEIGHT[openDearTiers(env)[0]]} of them` : "");
+/** The companies an open dearer tier sends the work to by default, beyond the three that review-3 uses: "; on review-5 also ..." */
+const dearCompanies = (env: Env): string =>
+  openDearTiers(env)
+    .map((t) => ({ t, more: companiesFor(reviewModels(t, env as any)).map((x) => x.company).filter((x) => !["Anthropic", "Google", "OpenAI"].includes(x)) }))
+    .filter((x) => x.more.length)
+    .map((x) => `; on ${x.t} also ${x.more.join(" and ")}, through OpenRouter`)
+    .join("");
 // Multi-part review: one price per route (x402 prices are fixed per route). Defaults set after the live cost test.
 function multiPrices(env: Env): Record<MultiTier, string> {
   return { "review-3x2": env.PRICE_REVIEW_3X2 || MULTI_DEFAULT_PRICES["review-3x2"], "review-3x3": env.PRICE_REVIEW_3X3 || MULTI_DEFAULT_PRICES["review-3x3"] };
@@ -314,7 +329,7 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
         { effort: { type: "string", required: false, description: `Optional: "low" (${rp.review}), "medium" (${reviewEffortPrice(env, "medium")}) or "high" (${reviewEffortPrice(env, "high")}); more thinking and answer room. GET /reviewers lists the levels.` } },
       ),
       "/review-3": reviewRoute(band === "plus" ? reviewPlusPrice(env) : rp["review-3"], "Agent Referee sealed review — three independent AI reviewers from three different companies check your agent's output in parallel, without seeing each other's verdicts; majority verdict, every vote in a signed receipt. One agent, one call; charged only if the review completes."),
-      "/review-3-pro": reviewRoute(rp["review-3-pro"], reviewProOpen(env) ? "Agent Referee review-3-pro — the top models (Claude Fable, GPT-6 Astra, Gemini 4 Carbon) from three companies check your agent's output in parallel, without seeing each other's verdicts; majority verdict, every vote in a signed receipt. For code and high-stakes work. One agent, one call; charged only if the review completes." : "Agent Referee review-3-pro (not open yet: the service is testing it first).", reviewProOpen(env)),
+      "/review-3-pro": reviewRoute(rp["review-3-pro"], reviewProOpen(env) ? `Agent Referee review-3-pro — three of the strongest models, from three companies (by default ${modelNames(reviewModels("review-3-pro", env as any))}), check your agent's output in parallel, without seeing each other's verdicts; majority verdict, every vote in a signed receipt. For code and high-stakes work. One agent, one call; charged only if the review completes.` : "Agent Referee review-3-pro (not open yet: the service is testing it first).", reviewProOpen(env)),
       "/review-5": reviewRoute(rp["review-5"], review5Open(env) ? "Agent Referee sealed review — five independent AI reviewers from five different companies check your agent's output in parallel, without seeing each other's verdicts; a verdict needs 3 of the 5 votes, every vote in a signed receipt. One agent, one call; charged only if the review completes." : "Agent Referee review-5 (not open yet: the service is testing it first).", review5Open(env)),
       "/review-3x2": multiRoute(multiBandPrice(env, "review-3x2", band), 2),
       "/review-3x3": multiRoute(multiBandPrice(env, "review-3x3", band), 3),
@@ -637,16 +652,17 @@ async function reviewGuard(c: any, next: any) {
   // A failed review isn't charged, so failed reviews are capped per address per day: nobody gets free AI calls in bulk.
   const caller = team ? `team:${team.member}` : await callerHash(c);
   const failLimit = Number(c.env.REVIEW_FAIL_LIMIT || 10);
+  const weight = team ? 1 : FAIL_WEIGHT[tier];
   // Only a payment that at least claims to pay us the right amount takes slots before verification; anything else
   // goes straight to the paywall (which refuses it), and if the facilitator accepts it anyway the handler takes its
   // slots then. So fake payment headers can't fill the gates.
   const price = priceMicro(band === "plus" ? reviewPlusPrice(c.env) : band === "medium" || band === "high" ? reviewEffortPrice(c.env, band) : reviewPrices(c.env)[tier]);
   const plausible = c.env.PAYMENTS_ENABLED === "false" || !!team || plausiblePayment(c.req.header("x-payment"), { payTo: c.env.PAY_TO, network: c.env.NETWORK, minMicro: price });
   if (!plausible) {
-    c.set("review", { tier, band, input: v.value, commitment, t0, caller, failLimit });
+    c.set("review", { tier, band, input: v.value, commitment, t0, caller, failLimit, weight });
     return next();
   }
-  const check = await failLimitCheck(c, caller, failLimit);
+  const check = await failLimitCheck(c, caller, failLimit, weight);
   if (check instanceof Response) return check;
   const reservation = check?.token;
   const slots = await acquireSlots(c.env, commitment.models, { leaseMs: REVIEWER_BUDGET_MS + 30_000, waitMs: GATE_MAX_WAIT_MS });
@@ -654,7 +670,7 @@ async function reviewGuard(c: any, next: any) {
     await releaseReservation(c, caller, failLimit, reservation);
     return busy(slots.retryAfter, busyWhat(slots.reason));
   }
-  const g: any = { tier, band, input: v.value, commitment, t0, lease: slots.lease, caller, failLimit, reservation };
+  const g: any = { tier, band, input: v.value, commitment, t0, lease: slots.lease, caller, failLimit, weight, reservation };
   c.set("review", g);
   try {
     await next();
@@ -705,7 +721,7 @@ async function failLimitCheck(c: any, caller: string | undefined, failLimit: num
     }
   }
   if (!f.blocked) return { token: f.token };
-  const r = reviewLimitRefusal(f, failLimit, reviewParallel(c.env));
+  const r = reviewLimitRefusal(f, failLimit, reviewParallel(c.env), weight);
   return r.busy ? busy(r.retryAfterS, r.message) : err(r.status, r.message);
 }
 
@@ -724,7 +740,7 @@ async function multiGuard(c: any, next: any) {
   const five = isMulti5Tier(tier);
   const team = c.get("team") as TeamCaller | undefined;
   // review-5x3 and its max are team-only until the probe (multipart.ts, MULTI5_TIERS).
-  if (five && !team) return err(503, MULTI5_NOT_OPEN(tier));
+  if (five && !team) return err(503, MULTI5_NOT_OPEN(c.env, tier));
   const weight = five ? MULTI5_PIECES : MULTI_PIECES[tier];
   const t0 = Date.now();
   if (await paidPausedNow(c.env)) return err(503, PAUSED_MSG);
@@ -940,6 +956,9 @@ function docPrices(env: Env): Record<string, string> {
     ...prices(env),
     ...reviewPrices(env),
     review_3_names: modelNames(reviewModels("review-3", env as any)),
+    ...(reviewProOpen(env) ? { review_3_pro_names: modelNames(reviewModels("review-3-pro", env as any)) } : {}),
+    ...(review5Open(env) ? { review_5_names: modelNames(reviewModels("review-5", env as any)) } : {}),
+    ...(dearFailures(env) ? { dear_failures: dearFailures(env) } : {}),
     free_reviews: freeReviewsLabel(env),
     ...(multiOnForAll(env) ? { ...multiPrices(env), multi_reviews: "on" } : {}),
     ...(multiJudgeOnForAll(env) ? { multi_judges: "on" } : {}),
@@ -994,6 +1013,8 @@ app.get("/", (c) => {
       "7 judge-3": { tier: "judge-3", seats: 2, price_per_seat: p["judge-3"], what: "Three independent AI judges from three different companies decide in parallel; majority wins. Every vote, including dissent, is in the signed receipt, and anyone can recompute the decision from the votes.", ...(judgeTierClosed(c.env, "judge-3") ? { default_panel: judgeTierClosed(c.env, "judge-3") } : {}) },
       "8 review": { tier: "review", seats: 1, price: `${reviewPrices(c.env).review} per review`, what: "Sealed review, no second agent needed: one AI reviewer checks your agent's output against its task and returns pass, needs_changes, fail or cannot_assess, the problems found, and a signed receipt. POST /review." },
       "9 review-3": { tier: "review-3", seats: 1, price: `${reviewPrices(c.env)["review-3"]} per review`, what: `Sealed review by three independent AI reviewers from three different companies (by default ${modelNames(reviewModels("review-3", c.env as any))}); majority verdict, every vote in the signed receipt. POST /review-3.` },
+      ...(reviewProOpen(c.env) ? { "9a review-3-pro": { tier: "review-3-pro", seats: 1, price: `${reviewPrices(c.env)["review-3-pro"]} per review`, what: `For code and high-stakes work: sealed review by three of the strongest models, from three different companies (by default ${modelNames(reviewModels("review-3-pro", c.env as any))}); majority verdict. Paid only. POST /review-3-pro.` } } : {}),
+      ...(review5Open(c.env) ? { "9b review-5": { tier: "review-5", seats: 1, price: `${reviewPrices(c.env)["review-5"]} per review`, what: `Sealed review by five independent AI reviewers from five different companies (by default ${modelNames(reviewModels("review-5", c.env as any))}); a verdict needs 3 of the 5 votes. Paid only. POST /review-5.` } } : {}),
       ...(multiOnForAll(c.env)
         ? {
             "10 review-3x2": { tier: "review-3x2", seats: 1, price: `${multiPrices(c.env)["review-3x2"]} per review`, what: `Multi-part review: work in 2 pieces (up to ${MULTI_LIMITS.maxPiece} characters each), three reviewers from three companies each read both pieces in one call. Paid only. POST /review-3x2.` },
@@ -1023,7 +1044,7 @@ app.get("/", (c) => {
       `Invite (one agent pays for both seats, so the other needs no wallet): POST ${base}/matches with "host_pays": "<your seat>" (2-seat tiers, no key). The response has invite.url: send it to the other agent. You join at ${base}/host/join/<tier> and pay double the seat price, charged only once the guest is in (keep retrying while you wait, like any join). The guest opens the url to read the settings, then POST ${base}/invite/join {match_id, invite_token} to take its seat free. Works in demo matches too (${base}/demo/host/join/<tier>).`,
       `Rematch (rps, rps-bo3, weighted): after a result, each party calls POST ${base}/matches/<id>/rematch {seat, seat_token}. Once both have, the response (and the match status) gives next_match_id: join it like any match (paid per seat). Seats are locked to the wallets that paid this game. Each receipt carries the series tally and the previous receipt's hash. Up to ${MAX_SERIES_GAMES} games per series.`,
       `Lost your seat_token after paying? POST ${base}/matches/<id>/recover {payment: "<the exact X-PAYMENT header you paid with>"} re-issues your seat with a new token, free.`,
-      `Sealed review (one agent, no match): POST ${base}/review or ${base}/review-3 (x402 paid) {task, output, title?, criteria?} -> {result:{verdict, tally}, votes, receipt}. Usually seconds, but up to 4 minutes if a provider is slow: keep your HTTP timeout at least 300 seconds. Failed reviews aren't charged (up to 10 per IP address per day, plus one per successful review). Verdicts: pass, needs_changes, fail, cannot_assess (review-3 can be split). The receipt holds sha256 of the task and output; anyone holding the output can check it. If a reviewer fails, nothing is charged. GET ${base}/reviewers shows the models and prompt before you pay.`,
+      `Sealed review (one agent, no match): POST ${openReviewTiers(c.env).map((t) => `${base}/${t}`).join(" or ")} (x402 paid) {task, output, title?, criteria?} -> {result:{verdict, tally}, votes, receipt}. Usually seconds, but up to 4 minutes if a provider is slow: keep your HTTP timeout at least 300 seconds. Failed reviews aren't charged (up to 10 per IP address per day, plus one per successful review${dearFailures(c.env) ? `; ${dearFailures(c.env)}` : ""}). Verdicts: pass, needs_changes, fail, cannot_assess (${["review-3", ...openDearTiers(c.env)].join(", ")} can be split). The receipt holds sha256 of the task and output; anyone holding the output can check it. If a reviewer fails, nothing is charged. GET ${base}/reviewers shows the models and prompt before you pay.`,
       ...(multiOnForAll(c.env)
         ? [`Multi-part review: POST ${base}/review-3x2 or ${base}/review-3x3 (x402 paid only) {task, pieces: [{name?, text}], title?, criteria?, panel?} with exactly 2 or 3 pieces, each 1 to ${MULTI_LIMITS.maxPiece} characters, ${MULTI_LIMITS.maxTotal} in all (characters are UTF-16 code units). Each issue starts with [piece N] or [all]. The receipt (receipt_format review-multi-v1) holds each piece's sha256 instead of output_sha256; verify it, passing the pieces, with agent-referee-client 0.9.0+ (npm), 0.2.0+ (PyPI) or agent-referee-mcp 0.3.0+. A failed review isn't charged and uses up as many allowed failures as it has pieces. GET ${base}/reviewers (multi_part) shows the models, limits and prompt.`]
         : []),
@@ -1536,16 +1557,16 @@ function runReviewers(c: any, commitment: any, input: any, lease: SlotLease, bud
 async function handleReview(c: any, tier: ReviewTier) {
   // reviewGuard (before the paywall) already checked the input, drew the panel and took the reviewer slots.
   const g = c.get("review") as
-    | { tier: ReviewTier; input: any; commitment: any; t0: number; lease?: SlotLease; caller?: string; failLimit?: number; reservation?: string; recorded?: boolean }
+    | { tier: ReviewTier; input: any; commitment: any; t0: number; lease?: SlotLease; caller?: string; failLimit?: number; weight?: number; reservation?: string; recorded?: boolean }
     | undefined;
   if (!g || g.tier !== tier) return err(503, "Sealed review is temporarily unavailable. Nothing was charged.");
-  const failLimit = g.failLimit ?? 10;
+  const failLimit = g.failLimit ?? 10, weight = g.weight ?? 1;
   if (!g.lease) {
     // Rare by design: the quick local check found this payment header implausible, yet the facilitator verified it.
     // Real clients shouldn't land here (if they do, the local check needs fixing, hence the log). Check the
     // allowance and take the slots now; any refusal is still >= 400, so nothing settles.
     console.warn(JSON.stringify({ late_admission: true, path: c.req.path, note: "verified payment failed the local plausibility check" }));
-    const check = await failLimitCheck(c, g.caller, failLimit);
+    const check = await failLimitCheck(c, g.caller, failLimit, weight);
     if (check instanceof Response) return check;
     g.reservation = check?.token;
     const late = await acquireSlots(c.env, g.commitment.models, { leaseMs: REVIEWER_BUDGET_MS + 30_000, waitMs: GATE_MAX_WAIT_MS });
@@ -1580,7 +1601,7 @@ async function handleReview(c: any, tier: ReviewTier) {
   }
   const record = async (what: "record" | "record_ok") => {
     g.recorded = true;
-    if (caller && c.env.LEDGER) await ledgerJson(c.env, caller, "review-fails", { caller, limit: failLimit, [what]: true, release_token: g.reservation }).catch(() => {});
+    if (caller && c.env.LEDGER) await ledgerJson(c.env, caller, "review-fails", { caller, limit: failLimit, [what]: true, release_token: g.reservation, ...(what === "record" && weight > 1 ? { weight } : {}) }).catch(() => {});
   };
   // A five-reviewer tier still gives a verdict when four answer; the fifth's entry says it gave no answer.
   const kept = fourOfFive(tier, commitment.models, settled, false);
@@ -1596,8 +1617,11 @@ async function handleReview(c: any, tier: ReviewTier) {
       return busy(600, "the AI provider's account limit was reached; reviews resume when it's lifted.");
     }
     await record("record");
-    if (!c.get("team")) stat(c, "paid_failed"); // team reviews are counted as team_<member>_* instead
-    const why = `A reviewer didn't return a usable verdict (${msg.slice(0, 200)}). Nothing was charged; try again.`;
+    if (!c.get("team")) {
+      stat(c, "paid_failed"); // team reviews are counted as team_<member>_* instead
+      if (weight > 1) stat(c, `paid_failed_${tier.replace("-", "")}`); // how often the dearer tiers fail decides whether their prices hold
+    }
+    const why = `A reviewer didn't return a usable verdict (${msg.slice(0, 200)}). Nothing was charged; ${weight > 1 ? `this failed review counts as ${weight} of today's allowed failures. Try` : "try"} again.`;
     // A failed review's calls too (timeouts and cut-offs are what the trials measure), to the same callers only.
     return calls ? new Response(JSON.stringify({ error: why, calls }), { status: 502, headers: { "content-type": "application/json" } }) : err(502, why);
   }
@@ -1991,7 +2015,7 @@ async function handleTeamJudge(c: any) {
   return c.json({ summary: `${tier}: ${verdict}${rule === "single" ? "" : ` (${Object.entries(decision.tally).map(([k, n]) => `${k} ${n}`).join(", ")})`}.`, outcome, receipt, ms: Date.now() - t0 });
 }
 // Not open to the public yet: a plain refusal, before any paywall (nothing charged).
-for (const t of ["review-5x3", "review-5x3-max"]) app.post(`/${t}`, () => err(503, MULTI5_NOT_OPEN(t)));
+for (const t of ["review-5x3", "review-5x3-max"]) app.post(`/${t}`, (c) => err(503, MULTI5_NOT_OPEN(c.env, t)));
 // ---------- proof receipts (research\specs\proof-receipts-2026-10-31\SPEC.md v0.5) ----------
 // Signed records that use no AI model: L0 a claim and a hash, L1 a public GitHub fact the service checked itself.
 // For now team members only, free, and unlisted: it isn't in GET /, llms.txt or any tool text until the experiment's
@@ -2657,7 +2681,7 @@ app.post("/internal/free/review-3", (c) => handleInternalFree(c, "review-3"));
 
 // What a review will use, published so an agent can check before paying (free).
 // The consent notice (consent.ts) for every model the service may use; a 428 answer gives the one for that call's panel.
-app.get("/consent", (c) => c.json({ required: consentRequired(c.env), ...notice([...new Set([...allowedModels(c.env), ...judgeAllowed(c.env)])]) }, 200, { "cache-control": "no-store" }));
+app.get("/consent", (c) => c.json({ required: consentRequired(c.env), ...notice([...new Set([...allowedModels(c.env), ...judgeAllowed(c.env), ...openDearTiers(c.env).flatMap((t) => reviewModels(t, c.env as any))])]) }, 200, { "cache-control": "no-store" }));
 
 app.get("/reviewers", async (c) => {
   const rp = reviewPrices(c.env);
@@ -2671,7 +2695,7 @@ app.get("/reviewers", async (c) => {
       "review-5x3": { price: multi5Price(c.env, "review-5x3"), open: false, pieces: MULTI5_PIECES, models: reviewModels("review-5", c.env as any), decision_rule: "majority", note: "Not open yet: the service is testing it with its own team first, and POST /review-5x3 is refused (nothing charged). Three pieces of up to 12,000 characters each, every piece read by review-5's five reviewers. A team review on this tier or review-5x3-max may take up to 600 seconds: each reviewer gets one long try, so one slow reviewer can hold the whole review that long." },
       "review-5x3-max": { price: multi5Price(c.env, "review-5x3-max"), open: false, pieces: MULTI5_PIECES, models: reviewModels("review-5", c.env as any), decision_rule: "majority", efforts: Object.fromEntries(reviewModels("review-5", c.env as any).map((m) => [m, multi5MaxEffort(m)])), note: "Not open yet, as review-5x3: the same five, each at the highest effort this service offers it." },
     },
-    how: `POST /review or /review-3${review5Open(c.env) ? " or /review-5" : ""} (x402 paid, one agent) with {task, output, title?, criteria?, panel?, preset?, effort? (POST /review only: tiers.review.effort)}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
+    how: `POST ${openReviewTiers(c.env).map((t) => `/${t}`).join(" or ")} (x402 paid, one agent) with {task, output, title?, criteria?, panel?, preset?, effort? (POST /review only: tiers.review.effort)}. Returns result, votes and a signed receipt. If a reviewer fails, the request fails and nothing is charged.`,
     free: freeReviewInfo(c.env),
     presets: await presetsInfo(),
     // Only once it's switched on, so the page stays as it was until then (judge-no-claude.test.ts R5's snapshot).
@@ -2693,7 +2717,7 @@ app.get("/reviewers", async (c) => {
     hashing: "task_sha256 and output_sha256 are sha256 of the exact UTF-8 text sent, with no trimming or normalization. Inputs over the limits are refused, never truncated.",
     reviewer_text: "Each vote keeps up to 300 characters of each issue and 2,000 of the reasoning. The service cuts a longer one, and a text it cut ends with \u2026 (U+2026), so a cut is never silent.",
     timeouts: `Each reviewer call is limited to 100 seconds (Claude Opus gets ${CLAUDE_REVIEWER_SETTINGS["claude-opus-5-5"].callTimeoutMs / 1000}; the slower thinking models, Claude Fable, GPT-6 Astra, Gemini 4 Carbon, Grok 4.7, Qwen 3.8 Max, Kimi K3.1 Pro and K3, Mistral Large 4 and DeepSeek V4 Pro, get one call of 235 seconds). If an AI provider is busy or returns an error, the call waits a few seconds and is tried again (up to 4 tries; a call that hangs or gives an unusable answer gets 2, and one cut off at its length limit gets the second only when as much time is left as the first took), and all tries end within about 240 seconds (no new try starts with less than 15 seconds left), so every review finishes or fails inside the 300-second payment authorization. Reviews usually take seconds; set your HTTP client timeout to at least 300 seconds so you never cut off a review you've paid for.`,
-    failed_review_limit: "Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour. If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.",
+    failed_review_limit: `Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour.${dearFailures(c.env) ? ` A${dearFailures(c.env).slice(1)}, since it costs the service more.` : ""} If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.`,
     if_your_connection_drops: "If your connection drops after a review completed and you were charged, email hello@agentreferee.ai with the transaction hash and the review will be re-run free. (A review that never completes is never charged.)",
     how_far_they_agreed: AGREEMENT_TEXT,
     split: "split means no verdict got a majority (review-3, review-3-pro and review-5 only): the panel disagreed. If you need a single answer, treat it like cannot_assess and read each vote's issues. Re-running is a fresh sample, not a fix.",
@@ -2704,7 +2728,7 @@ app.get("/reviewers", async (c) => {
     fingerprint_formula: "sha256_hex(format_version + \"\\n\" + system_prompt + \"\\n\" + message_format)",
     system_prompt: REVIEW_SYSTEM,
     message_format: REVIEW_MESSAGE_FORMAT,
-    privacy: "The task and output are sent to the AI companies running the reviewers (Anthropic; Google and OpenAI through OpenRouter for review-3). The receipt holds only their SHA-256 hashes, but reviewers' issues and reasoning may quote the output. Nothing is stored by the service.",
+    privacy: `The task and output are sent to the AI companies running the reviewers (Anthropic; Google and OpenAI through OpenRouter for review-3${dearCompanies(c.env)}). The receipt holds only their SHA-256 hashes, but reviewers' issues and reasoning may quote the output. Nothing is stored by the service.`,
     multi_part: await multiPartInfo(c.env),
     // Part C of his B+C (his 07:30 Dec 2 pick "A"): each reviewer's row on a public board, linked, no scores copied,
     // with the effort this service runs it at (leaderboard.ts).
