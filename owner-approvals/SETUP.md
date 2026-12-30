@@ -92,7 +92,7 @@ The page makes itself a key to sign with. The gate needs its public half, to tel
 3. Compare the `key_id` on both screens, all 16 characters. **Write it down.**
    - **If they differ, stop:** one of the two isn't your page. Check the address letter by letter.
 
-The `public_key` goes into the gate's policy file. It is no secret.
+The `key_id` is what you type when you set up the gate. It is no secret.
 
 ## E. Who may ask (phone, 3 minutes)
 
@@ -105,7 +105,7 @@ The `public_key` goes into the gate's policy file. It is no secret.
    - **If it says** that the token is shorter than 32 characters: do part C again with a longer one.
 3. Scroll down to **Policy**. You choose these now, and the gate gets the same ones later. Small letters, no spaces. The grey words in the boxes are only examples: type yours.
    - Its "version": `my-gate-1`
-   - Its "members": a name for each agent that gets a gate, such as `builder`. For two or more, put commas between them: `builder, reviewer`.
+   - Its "members": a name for each agent that gets a gate, such as `builder`, 10 characters at most. For two or more, put commas between them: `builder, reviewer`.
    - Leave the other two boxes empty.
 4. Tap **Set it**.
    - **You see in the bar:** `The policy is set: my-gate-1, for builder.`

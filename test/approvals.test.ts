@@ -718,6 +718,25 @@ test("the owner's token pasted into another box is never signed, stored or shown
   assert.ok(all.includes("test-step-1") && !all.includes("k".repeat(40)));
 });
 
+test("a piece of the owner's token is refused too: a box cuts off what is too long for it", async () => {
+  const token = "abcdefghijklmnopqrstuvwxyz0123456789" + "made-up-for-this-test-".repeat(2);
+  const { e } = await env({ OWNER_TOKEN: token });
+  const policy = (o: object) => go(e, "/policy", { version: "my-gate-1", members: ["builder"], ...o }, token);
+  const approve = (o: object) => go(e, "/approve", { member: "builder", action: "deploy", target: "test-step-1", expires_in_hours: 1, ...o }, token);
+  assert.ok(token.length > 64 && PAGE.includes('maxlength="64"'));
+  const refused = async (what: string, r: Promise<{ status: number; body: any }>) => assert.deepEqual([what, (await r).status, (await r).body.error], [what, 400, "One of the boxes holds your owner token. Empty it. Nothing was signed or stored."]);
+  await refused("cut to 64 for the version", policy({ version: token.slice(0, 64) }));
+  assert.equal((await go(e, "/status", {}, token)).body.policy, null, "nothing was stored");
+  await refused("as a seat's name", policy({ members: ["builder", token.slice(0, 40)] }));
+  await refused("in a list of actions", policy({ actions: [token.slice(-16)] }));
+  assert.equal((await policy({})).status, 200);
+  for (let at = 0; at + 16 <= token.length; at++) await refused(`16 characters from ${at}`, approve({ target: `x${token.slice(at, at + 16)}x` }));
+  await refused("as a field's name", approve({ [token.slice(5, 30)]: 1 }));
+  await refused("in a revocation", go(e, "/revoke", { nonce: token.slice(0, 20) }, token));
+  assert.equal((await approve({ target: `x${token.slice(0, 15)}x` })).status, 200, "15 characters are no piece");
+  assert.equal((await go(e, "/approvals")).body.approvals.length, 1);
+});
+
 test("an owner token shorter than 32 characters opens nothing, and the service says why", async () => {
   const short = "s".repeat(31);
   for (const [set, sent, says] of [

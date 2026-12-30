@@ -165,6 +165,16 @@ async function sameToken(configured: string | undefined, sent: string | undefine
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
+/** Whether a text anywhere in what was sent holds 16 characters in a row of the token: a box cuts off a text that is too
+ * long for it, and what is left of a token is most of it. */
+const PIECE = 16;
+function holdsPieceOf(sent: unknown, token: string): boolean {
+  if (typeof sent === "string") {
+    for (let i = 0; i + PIECE <= token.length; i++) if (sent.includes(token.slice(i, i + PIECE))) return true;
+    return false;
+  }
+  return !!sent && typeof sent === "object" && Object.entries(sent).some(([name, x]) => holdsPieceOf(name, token) || holdsPieceOf(x, token));
+}
 const bearer = (req: Request) => (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "") || undefined;
 
 /** One store and one list for every record (a single Durable Object), so approvals and revocations are never split. */
@@ -359,8 +369,8 @@ export async function handle(req: Request, env: Env, page: () => Response): Prom
   const now = Date.now();
   const body: any = await req.json().catch(() => null);
   // The token pasted into another box would be signed and stand in the public list with the approval, where a revocation
-  // doesn't take it away. So nothing that holds it is signed or stored.
-  if (JSON.stringify(body)?.includes(JSON.stringify(env.OWNER_TOKEN).slice(1, -1))) return json(400, { error: "One of the boxes holds your owner token. Empty it. Nothing was signed or stored." });
+  // doesn't take it away. So nothing that holds it, or a piece of it, is signed or stored.
+  if (holdsPieceOf(body, env.OWNER_TOKEN!)) return json(400, { error: "One of the boxes holds your owner token. Empty it. Nothing was signed or stored." });
   if (path === "/status") {
     const l = await ask(env, "list");
     if (l.status !== 200) return json(l.status, l.body);
