@@ -9,7 +9,7 @@
 // The request is stateless: nothing about it is stored. If any reviewer fails, the request fails before the
 // payment settles, so a failed review is never charged.
 
-import { LIMITS, TITLE_BREAK_RE, TITLE_ONE_LINE, canonicalJson, keepUpTo, panelShapeError, randomToken, readCriterionScores, sha256Hex, validateCriteria } from "./logic.ts";
+import { LIMITS, TITLE_BREAK_RE, TITLE_ONE_LINE, canonicalJson, failureKind, keepUpTo, panelShapeError, randomToken, readCriterionScores, sha256Hex, validateCriteria } from "./logic.ts";
 import { ProviderCapError, accountOf, accountProblem, classifyStatus, rateInfo, type AccountProblem, type CallObservation } from "./providers.ts";
 import type { CutOff } from "./cutoffs.ts";
 import { priceOn } from "./prices.ts";
@@ -127,6 +127,13 @@ export const REVIEW_SIZE: Record<ReviewTier, number> = { review: 1, "review-3": 
  * the service two to three times what a failed review-3 does (a stronger model that thinks until its answer is cut off), so
  * it counts there as a review of three pieces does. The team's own calls count as one each: its budget holds them. */
 export const FAIL_WEIGHT: Readonly<Record<ReviewTier, number>> = { review: 1, "review-3": 1, "review-3-pro": 3, "review-5": 3 };
+
+/** Whether a review failed only because an AI provider was down or busy (429, any 5xx, no connection) or refused this
+ * service's own key (401). No caller's text brings that about, and such a review costs the service about half of one whose
+ * answer is cut off, at most. So it uses up one allowed failure on every tier: a provider's bad hour doesn't end a
+ * customer's day. One answer that failed for another reason, and the tier's own weight counts. */
+export const failedOnProviders = (settled: readonly PromiseSettledResult<unknown>[]): boolean =>
+  settled.every((r) => r.status === "fulfilled" || /^(?:API returned (?:401|429|5\d\d)|request failed)$/.test(failureKind(r.reason)));
 
 /** Held from public review-3 (his 09:15 Nov 29: "C now, then A"): Claude Fable ran out of answer room on 6 of 6 calls
  * in the review-5 rounds of Nov 29 (effort high by default, thinking counted toward its 8,000 tokens), so a public

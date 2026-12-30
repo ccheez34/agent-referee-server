@@ -15,7 +15,7 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  FAIL_WEIGHT, REVIEW_TIERS, CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
+  FAIL_WEIGHT, failedOnProviders, REVIEW_TIERS, CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
 import { AGREEMENT_TEXT } from "./agreement.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
@@ -162,7 +162,7 @@ const DEAR_TIERS: readonly ReviewTier[] = ["review-3-pro", "review-5"];
 const openReviewTiers = (env: Env): ReviewTier[] => REVIEW_TIERS.filter((t) => closedTier(env, t) === null);
 const openDearTiers = (env: Env): ReviewTier[] => openReviewTiers(env).filter((t) => DEAR_TIERS.includes(t));
 /** "a failed review-3-pro or review-5 uses up 3 of them", for the pages that name the ten allowed failures; "" while both are closed. */
-const dearFailures = (env: Env): string => (openDearTiers(env).length ? `a failed ${openDearTiers(env).join(" or ")} uses up ${FAIL_WEIGHT[openDearTiers(env)[0]]} of them` : "");
+const dearFailures = (env: Env): string => (openDearTiers(env).length ? `a failed ${openDearTiers(env).join(" or ")} uses up ${FAIL_WEIGHT[openDearTiers(env)[0]]} of them, 1 if an AI provider was down` : "");
 /** The companies an open dearer tier sends the work to by default, beyond the three that review-3 uses: "; on review-5 also ..." */
 const dearCompanies = (env: Env): string =>
   openDearTiers(env)
@@ -276,7 +276,7 @@ function getPaywall(env: Env, band: PayBand = "standard"): MiddlewareHandler {
         },
       },
       outputSchema: {
-        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess (review-3 can also be split), plus the tally and how far the reviewers agreed" },
+        result: { type: "object", description: "verdict: pass | needs_changes | fail | cannot_assess (split too, with more than one reviewer), plus the tally and how far the reviewers agreed" },
         votes: { type: "array", description: "Each reviewer's verdict, issues found, reasoning and scores" },
         receipt: { type: "object", description: "Ed25519-signed receipt with hashes of the task and output" },
       },
@@ -1599,9 +1599,10 @@ async function handleReview(c: any, tier: ReviewTier) {
   } finally {
     await lease.release();
   }
+  const providerDown = failedOnProviders(settled), uses = providerDown ? 1 : weight;
   const record = async (what: "record" | "record_ok") => {
     g.recorded = true;
-    if (caller && c.env.LEDGER) await ledgerJson(c.env, caller, "review-fails", { caller, limit: failLimit, [what]: true, release_token: g.reservation, ...(what === "record" && weight > 1 ? { weight } : {}) }).catch(() => {});
+    if (caller && c.env.LEDGER) await ledgerJson(c.env, caller, "review-fails", { caller, limit: failLimit, [what]: true, release_token: g.reservation, ...(what === "record" && uses > 1 ? { weight: uses } : {}) }).catch(() => {});
   };
   // A five-reviewer tier still gives a verdict when four answer; the fifth's entry says it gave no answer.
   const kept = fourOfFive(tier, commitment.models, settled, false);
@@ -1621,7 +1622,7 @@ async function handleReview(c: any, tier: ReviewTier) {
       stat(c, "paid_failed"); // team reviews are counted as team_<member>_* instead
       if (weight > 1) stat(c, `paid_failed_${tier.replace("-", "")}`); // how often the dearer tiers fail decides whether their prices hold
     }
-    const why = `A reviewer didn't return a usable verdict (${msg.slice(0, 200)}). Nothing was charged; ${weight > 1 ? `this failed review counts as ${weight} of today's allowed failures. Try` : "try"} again.`;
+    const why = `A reviewer didn't return a usable verdict (${msg.slice(0, 200)}). Nothing was charged; ${providerDown ? "an AI provider is down or busy, so wait a few minutes and try" : uses > 1 ? `this failed review counts as ${uses} of today's allowed failures. Try` : "try"} again.`;
     // A failed review's calls too (timeouts and cut-offs are what the trials measure), to the same callers only.
     return calls ? new Response(JSON.stringify({ error: why, calls }), { status: 502, headers: { "content-type": "application/json" } }) : err(502, why);
   }
@@ -2717,7 +2718,7 @@ app.get("/reviewers", async (c) => {
     hashing: "task_sha256 and output_sha256 are sha256 of the exact UTF-8 text sent, with no trimming or normalization. Inputs over the limits are refused, never truncated.",
     reviewer_text: "Each vote keeps up to 300 characters of each issue and 2,000 of the reasoning. The service cuts a longer one, and a text it cut ends with \u2026 (U+2026), so a cut is never silent.",
     timeouts: `Each reviewer call is limited to 100 seconds (Claude Opus gets ${CLAUDE_REVIEWER_SETTINGS["claude-opus-5-5"].callTimeoutMs / 1000}; the slower thinking models, Claude Fable, GPT-6 Astra, Gemini 4 Carbon, Grok 4.7, Qwen 3.8 Max, Kimi K3.1 Pro and K3, Mistral Large 4 and DeepSeek V4 Pro, get one call of 235 seconds). If an AI provider is busy or returns an error, the call waits a few seconds and is tried again (up to 4 tries; a call that hangs or gives an unusable answer gets 2, and one cut off at its length limit gets the second only when as much time is left as the first took), and all tries end within about 240 seconds (no new try starts with less than 15 seconds left), so every review finishes or fails inside the 300-second payment authorization. Reviews usually take seconds; set your HTTP client timeout to at least 300 seconds so you never cut off a review you've paid for.`,
-    failed_review_limit: `Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour.${dearFailures(c.env) ? ` A${dearFailures(c.env).slice(1)}, since it costs the service more.` : ""} If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.`,
+    failed_review_limit: `Failed reviews aren't charged. Each IP address (each /64 block for IPv6) starts the day with 10 allowed failures, plus one more for each successful review that day, so a paying user isn't locked out by a bad provider hour.${dearFailures(c.env) ? ` A${dearFailures(c.env).slice(1)}; it costs the service more.` : ""} If failed reviews across everyone pass a daily ceiling, addresses with no successful review that day must wait until 00:00 UTC.`,
     if_your_connection_drops: "If your connection drops after a review completed and you were charged, email hello@agentreferee.ai with the transaction hash and the review will be re-run free. (A review that never completes is never charged.)",
     how_far_they_agreed: AGREEMENT_TEXT,
     split: "split means no verdict got a majority (review-3, review-3-pro and review-5 only): the panel disagreed. If you need a single answer, treat it like cannot_assess and read each vote's issues. Re-running is a fresh sample, not a fix.",
@@ -2728,7 +2729,7 @@ app.get("/reviewers", async (c) => {
     fingerprint_formula: "sha256_hex(format_version + \"\\n\" + system_prompt + \"\\n\" + message_format)",
     system_prompt: REVIEW_SYSTEM,
     message_format: REVIEW_MESSAGE_FORMAT,
-    privacy: `The task and output are sent to the AI companies running the reviewers (Anthropic; Google and OpenAI through OpenRouter for review-3${dearCompanies(c.env)}). The receipt holds only their SHA-256 hashes, but reviewers' issues and reasoning may quote the output. Nothing is stored by the service.`,
+    privacy: `The task and output are sent to the AI companies running the reviewers (Anthropic; Google and OpenAI through OpenRouter for ${["review-3", ...openDearTiers(c.env)].join(", ")}${dearCompanies(c.env)}). The receipt holds only their SHA-256 hashes, but reviewers' issues and reasoning may quote the output. Nothing is stored by the service.`,
     multi_part: await multiPartInfo(c.env),
     // Part C of his B+C (his 07:30 Dec 2 pick "A"): each reviewer's row on a public board, linked, no scores copied,
     // with the effort this service runs it at (leaderboard.ts).

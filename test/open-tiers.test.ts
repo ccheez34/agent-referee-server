@@ -10,7 +10,7 @@ import { Gate } from "../src/gate.ts";
 import { Ledger } from "../src/ledger.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
 import { reviewLimitRefusal } from "../src/paywatch.ts";
-import { FAIL_WEIGHT, REVIEW_TIERS } from "../src/review.ts";
+import { FAIL_WEIGHT, REVIEW_TIERS, failedOnProviders } from "../src/review.ts";
 
 let app: any = null;
 try {
@@ -101,6 +101,7 @@ routeTest("the companies that read the work are named with the tier that sends i
     const p = await pages(service(env)), five = open.includes("review-5");
     assert.equal(p.reviewers.body.privacy.includes("; on review-5 also xAI (Grok) and Moonshot AI, through OpenRouter)."), five, `${name}: ${p.reviewers.body.privacy}`);
     assert.ok(!p.reviewers.body.privacy.includes("on review-3-pro"), `${name}: its three are review-3's companies`);
+    assert.ok(p.reviewers.body.privacy.includes(`Google and OpenAI through OpenRouter for ${["review-3", ...open].join(", ")}`), `${name}: every open tier that sends the work there: ${p.reviewers.body.privacy}`);
     const read = p.consent.body.read_by.map((c: any) => c.company);
     for (const c of ["Anthropic", "OpenAI", "Google", ...(five ? ["xAI (Grok)", "Moonshot AI"] : [])]) assert.ok(read.includes(c), `${name}: GET /consent names ${c}: ${read}`);
   }
@@ -129,6 +130,28 @@ routeTest("a failed review-3-pro or review-5 counts as three allowed failures, s
     assert.equal(asked.filter((a) => a.action === "stat" && a.body.name === "paid_failed").length, fails.length);
     assert.deepEqual([...new Set(asked.filter((a) => a.action === "stat" && a.body.name.startsWith("paid_failed_")).map((a) => a.body.name))], stat ? [stat] : [], tier);
   }
+});
+
+test("only a provider's trouble counts as one: 429, any 5xx, no connection, a refused key; any other reason beside it, and it doesn't", () => {
+  const ok = { status: "fulfilled", value: {} } as const, no = (m: string) => ({ status: "rejected", reason: new Error(`google/gemini-4-carbon: ${m}`) }) as const;
+  const down = ["reviewer API returned 529: Overloaded", "reviewer API returned 500", "reviewer API returned 503: the answer was cut off", "reviewer API returned 429: rate limit", "reviewer request failed: fetch failed", "reviewer API returned 401: invalid x-api-key"];
+  const other = ["reviewer ran out of tokens before finishing its answer", "reviewer timed out after 235s", "reviewer returned an invalid score", "reviewer API returned 400: too long", "reviewer API returned 403: your input was flagged", "reviewer API returned 404: no such model"];
+  for (const a of down) {
+    for (const seats of [[ok, no(a), ok], [no(a), ok, ok], [ok, ok, no(a)], ...down.map((b) => [no(a), ok, no(b)])]) assert.equal(failedOnProviders(seats), true, a);
+    for (const b of other) for (const seats of [[no(a), ok, no(b)], [no(b), ok, no(a)], [no(b), no(a), no(a)]]) assert.equal(failedOnProviders(seats), false, `${a} beside ${b}`);
+  }
+  for (const b of other) assert.equal(failedOnProviders([ok, no(b), ok]), false, b);
+});
+
+routeTest("a provider that is down uses up one allowed failure on the dearer tiers too, not three", async () => {
+  await Promise.all((["review-3-pro", "review-5"] as const).flatMap((tier) => ["500:1", "429:1"].map(async (mix) => {
+    const asked: any[] = [], r = await call(service({ ...PRO, ...FIVE }, asked), `/${tier}`, WORK, { "x-test-fake-mix": mix });
+    assert.equal(r.status, 502, `${tier}, ${mix}: ${r.text.slice(0, 160)}`);
+    assert.ok(r.body.error.endsWith("Nothing was charged; an AI provider is down or busy, so wait a few minutes and try again."), r.body.error);
+    const fails = asked.filter((a) => a.action === "review-fails").map((a) => a.body);
+    assert.deepEqual([fails.filter((x) => x.reserve).map((x) => x.weight), fails.filter((x) => x.record).map((x) => x.weight ?? 1)], [[3], [1]], `${tier}, ${mix}: room for three is held while it runs, one is written down`);
+    assert.ok(asked.some((a) => a.action === "stat" && a.body.name === `paid_failed_${tier.replace("-", "")}`), `${tier}, ${mix}: still counted as a failure of its tier`);
+  })));
 });
 
 routeTest("a good review-5 gives its address one more allowed failure, as every review does", async () => {
@@ -181,7 +204,7 @@ routeTest("the team's own calls count as one failure each, and their answer stay
 });
 
 routeTest("the pages say what a failed one uses up, for the tiers that are open", async () => {
-  const says: Record<string, string> = { "both closed": "", "review-3-pro alone": "a failed review-3-pro uses up 3 of them", "review-5 alone": "a failed review-5 uses up 3 of them", "both open": "a failed review-3-pro or review-5 uses up 3 of them" };
+  const says: Record<string, string> = { "both closed": "", "review-3-pro alone": "a failed review-3-pro uses up 3 of them, 1 if an AI provider was down", "review-5 alone": "a failed review-5 uses up 3 of them, 1 if an AI provider was down", "both open": "a failed review-3-pro or review-5 uses up 3 of them, 1 if an AI provider was down" };
   for (const [name, env] of ways) {
     const p = await pages(service(env)), text = says[name];
     for (const [page, body] of [["GET /", p.start.text], ["llms.txt", p.llms.text]]) {
@@ -189,7 +212,7 @@ routeTest("the pages say what a failed one uses up, for the tiers that are open"
       assert.ok(body.includes(text ? `plus one per successful review; ${text})` : "plus one per successful review)"), `${name}, ${page}`);
     }
     const limit = p.reviewers.body.failed_review_limit;
-    assert.ok(text ? limit.includes(`provider hour. A${text.slice(1)}, since it costs the service more. If failed`) : limit.includes("provider hour. If failed"), `${name}: ${limit}`);
+    assert.ok(text ? limit.includes(`provider hour. A${text.slice(1)}; it costs the service more. If failed`) : limit.includes("provider hour. If failed"), `${name}: ${limit}`);
   }
 });
 
