@@ -120,6 +120,9 @@ The `public_key` goes into the gate's policy file. It is no secret.
 3. Tap **Freeze**, then **Unfreeze**.
    - **You see in the bar:** `Frozen: every gate refuses every owner-only step until you unfreeze.` The list begins with `FROZEN.` Then `Unfrozen: live approvals count again.`
 
+4. Now without the token: type `test` into the first box and tap **Show them**.
+   - **You see in the bar,** in red: `Refused: That isn't the owner's token.` Nobody gets any further without it. Close the page.
+
 Your page works. The gate comes next.
 
 ## Later
@@ -128,6 +131,12 @@ Your page works. The gate comes next.
 - **Somebody may know your token:** tap Freeze at once. Then set a new token as in part C (tap the old `OWNER_TOKEN` to change it), put the new one in the page's first box, tap **Revoke every live approval**, and Unfreeze.
 - **Your phone is lost:** use another phone, or a computer that no agent works on. Open your password manager there with what stands on the paper, sign in to Cloudflare with a backup code, change that password, set up two-factor sign-in again, and set a new token. Then freeze and revoke as above.
 - **Somebody got into your Cloudflare account:** nothing in it can be trusted any more, the page's key least of all. Take the page's address and key out of the gate's policy at once. Then start at part A with a new account: the gate gets the new address and the new key.
+
+## Take it off again
+
+1. Take the gate off first, as its own guide says. A gate that can't read this page refuses every step that needs you.
+2. On your phone, in Cloudflare's dashboard, go to Workers & Pages, then `owner-approvals`, then Settings. At the bottom, tap Delete and type the name `owner-approvals`. The page, its list and its key are gone for good.
+3. Delete the folder `approvals-page` on your computer and the token in your password manager. The Cloudflare account costs nothing if it stays.
 
 ## What it protects, and what it doesn't
 

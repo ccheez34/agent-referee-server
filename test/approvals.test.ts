@@ -685,6 +685,9 @@ test("the setup guide quotes the page word for word: its parts E and F, done as 
   assert.match(p.list(), /^FROZEN\. /);
   await p.press("uf");
   quoted(p.bar());
+  p.type("t", "test");
+  await p.press("ls");
+  assert.ok(p.bar()[1] === "no" && guide.includes("`" + p.bar()[0] + "`"), p.bar()[0]);
   for (const button of ["Show them", "Set it", "Sign this approval", "Revoke every live approval", "Freeze", "Unfreeze"]) assert.ok(guide.includes(`**${button}**`) && PAGE.includes(`>${button}`), button);
   for (const label of ['Its "version"', 'Its "members"']) assert.ok(guide.includes(label) && PAGE.includes(label), label);
   assert.ok(guide.includes(`"${/<h1>(.*?)<\/h1>/.exec(PAGE)![1]}"`), "the page's name");
