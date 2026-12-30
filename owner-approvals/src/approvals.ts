@@ -143,7 +143,7 @@ export function parsePolicy(body: any): { ok: true; value: Policy } | { ok: fals
   if (!VERSION.test(version)) return { ok: false, error: 'version must be the gate policy\'s "version": 1 to 64 letters, digits, or . _ : -' };
   const members = Array.isArray(body?.members) ? body.members.map((m: unknown) => (typeof m === "string" ? m.trim() : "")) : [];
   if (!members.length || members.length > 40 || members.some((m: string) => !MEMBER.test(m)) || new Set(members).size !== members.length)
-    return { ok: false, error: 'members must list every seat, as the gate policy\'s "members" does (for example ["builder", "reviewer"]): letters, digits, . _ -, each once.' };
+    return { ok: false, error: 'members must list every seat, the same as in the gate\'s policy (for example: builder, reviewer). A name has letters, digits, . _ - and no spaces, and stands there once.' };
   let actions = DEFAULT_ACTIONS;
   if (body?.actions !== undefined) {
     if (!Array.isArray(body.actions) || !body.actions.length || body.actions.length > 40 || body.actions.some((a: unknown) => typeof a !== "string" || !ACTION_NAME.test(a)) || new Set(body.actions).size !== body.actions.length)
@@ -196,7 +196,7 @@ export class ApprovalStore {
         try {
           if (await st.get("frozen")) return { status: 409, body: { error: "Approvals are frozen. Unfreeze them first. Nothing was approved." } };
           const policy: Policy | undefined = await st.get("policy");
-          if (!policy) return { status: 409, body: { error: "Set the policy first: POST /policy with the gate policy's version and members. Nothing was approved." } };
+          if (!policy) return { status: 409, body: { error: "Set the policy first, in the Policy box (POST /policy): the gate policy's version and members. Nothing was approved." } };
           // Checked against the stored policy, inside the turn that signs, so a policy change can't slip between them.
           const parsed = parseApproval(body, policy);
           if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
@@ -358,6 +358,9 @@ export async function handle(req: Request, env: Env, page: () => Response): Prom
   }
   const now = Date.now();
   const body: any = await req.json().catch(() => null);
+  // The token pasted into another box would be signed and stand in the public list with the approval, where a revocation
+  // doesn't take it away. So nothing that holds it is signed or stored.
+  if (JSON.stringify(body)?.includes(JSON.stringify(env.OWNER_TOKEN).slice(1, -1))) return json(400, { error: "One of the boxes holds your owner token. Empty it. Nothing was signed or stored." });
   if (path === "/status") {
     const l = await ask(env, "list");
     if (l.status !== 200) return json(l.status, l.body);
