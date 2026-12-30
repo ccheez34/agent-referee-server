@@ -3,6 +3,7 @@
 // packages, so they run anywhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { APPROVAL_FORMAT, ApprovalStore, BASELINE_ACTIONS, DEFAULT_ACTIONS, canonicalJson, handle, keyIdOf, parseApproval, parsePolicy, verifyRecord } from "../owner-approvals/src/approvals.ts";
 import { PAGE, pageResponse } from "../owner-approvals/src/page.ts";
 import { canonicalJson as agentRefereeCanonical } from "../src/logic.ts";
@@ -475,5 +476,277 @@ test("the page needs no token, loads nothing from elsewhere, never stores the to
   assert.match(PAGE, /request_id:rid/, "a repeated Sign sends the same request id");
   assert.ok(!/<option>deploy<\/option>/.test(PAGE), "the actions come from the policy, not a built-in list (review 2)");
   assert.match(PAGE, /else rid=crypto\.randomUUID\(\)/, "a policy load that changes the chosen seat or action makes a new request id (review 2)");
+  for (const id of ["g", "v", "p", "pm", "pa"]) assert.match(PAGE, new RegExp(`<input id="${id}" autocapitalize="none" autocorrect="off"`), `${id}: a phone's keyboard would change it, and the gate compares letter by letter`);
   assert.equal((await go(e, "/nope")).status, 404);
+});
+
+// ---------- the page's own script, run on the service's real answers ----------
+
+/** A stand-in for the browser: only what the page's script touches. A select takes its first option, as a browser's does. */
+class El {
+  value = "";
+  textContent = "";
+  className = "";
+  max = "";
+  disabled = false;
+  onclick: null | (() => unknown) = null;
+  kids: El[] = [];
+  tag: string;
+  typed: () => void = () => {};
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+  append(...x: El[]) {
+    this.kids.push(...x);
+    if (this.tag === "select" && !this.value && this.kids[0]) this.value = this.kids[0].value;
+  }
+  replaceChildren() {
+    this.kids = [];
+    if (this.tag === "select") this.value = "";
+  }
+  addEventListener(_: string, f: () => void) {
+    this.typed = f;
+  }
+  get text(): string {
+    return [this.textContent, ...this.kids.map((k) => k.text)].filter(Boolean).join(" ");
+  }
+}
+/** Opens the page on a service. `lose` drops the answer of the next request after the service has done it. */
+function openPage(e: any) {
+  const made: El[] = [], calls: { path: string; body: any; bar: string[] }[] = [], net = { lose: false }, timers: { f: () => void; ms: number }[] = [];
+  const byId = new Map([...PAGE.matchAll(/<(\w+)[^>]*?\sid="(\w+)"([^>]*)>/g)].map(([, tag, id, rest]) => {
+    const el = new El(tag);
+    if (tag === "input") el.value = /value="([^"]*)"/.exec(rest)?.[1] ?? "";
+    made.push(el);
+    return [id, el] as const;
+  }));
+  const document = {
+    getElementById: (id: string) => byId.get(id) ?? assert.fail(`the page has no "${id}"`),
+    createElement: (tag: string) => (made.push(new El(tag)), made.at(-1)!),
+    querySelectorAll: (what: string) => made.filter((x) => x.tag === what),
+  };
+  const fetch = async (path: string, init: RequestInit) => {
+    calls.push({ path, body: JSON.parse(String(init.body)), bar: [byId.get("say")!.textContent, byId.get("say")!.className] });
+    assert.ok(document.querySelectorAll("button").every((b) => b.disabled), "every button is off while a request is out");
+    const r = await handle(new Request(`https://approvals.example${path}`, init), e, pageResponse);
+    if (net.lose) throw ((net.lose = false), new TypeError("Failed to fetch"));
+    return r;
+  };
+  new Function("document", "fetch", "setTimeout", PAGE.split("<script>")[1].split("</script>")[0])(document, fetch, (f: () => void, ms: number) => timers.push({ f, ms }));
+  const $ = document.getElementById;
+  return {
+    calls,
+    net,
+    type: (id: string, v: string) => (($(id).value = v), $(id).typed()),
+    press: async (x: string | El) => {
+      const b = typeof x === "string" ? $(x) : x;
+      assert.equal(b.disabled, false, "a button that is off can't be pressed");
+      await b.onclick!();
+    },
+    off: (id: string) => $(id).disabled,
+    /** The page's own timers run out; says how long they were. */
+    wait: () => timers.splice(0).map((t) => (t.f(), t.ms)),
+    bar: () => [$("say").textContent, $("say").className],
+    list: () => $("list").text,
+    rows: () => $("list").kids.filter((k) => k.className === "row"),
+    whole: () => $("out").textContent,
+    options: (id: string) => $(id).kids.map((k) => k.value),
+  };
+}
+const DONE = "ok", REFUSED = "no"; // the bar in green, and in red
+
+test("the page says what each tap did: a refusal keeps its reason, though the list is read again right after it", async () => {
+  const { store, e } = await env();
+  const p = openPage(e);
+  await p.press("ls");
+  assert.deepEqual([p.bar(), p.calls.length], [["Type your owner token first, at the top.", REFUSED], 0]);
+  p.type("t", "x".repeat(40));
+  await p.press("fz");
+  assert.deepEqual([p.bar(), p.list()], [["Refused: That isn't the owner's token.", REFUSED], ""]);
+  assert.deepEqual(p.calls.map((c) => c.path), ["/freeze"], "a wrong token isn't tried a second time for the list");
+  assert.deepEqual(p.calls[0].bar, ["...", ""], "while it waits the bar has no colour");
+  p.type("t", OWNER);
+  await p.press("ls");
+  assert.deepEqual(p.bar(), ["Policy: not set yet (fill in Policy below). Live approvals: 0.", DONE]);
+  p.type("p", "my gate 1");
+  p.type("pm", "builder, reviewer");
+  await p.press("pv");
+  assert.match(p.bar()[0], /^Refused: version must be the gate policy's "version": 1 to 64 letters/);
+  assert.equal(p.bar()[1], REFUSED);
+  assert.match(p.list(), /^Policy: not set yet/, "and the list was read again");
+  p.type("p", "my-gate-1");
+  p.type("pm", "builder reviewer");
+  await p.press("pv");
+  assert.match(p.bar()[0], /^Refused: members must list every seat.*for example: builder, reviewer/);
+  p.type("pm", "builder, reviewer");
+  await p.press("pv");
+  assert.deepEqual(p.bar(), ["The policy is set: my-gate-1, for builder, reviewer.", DONE]);
+  assert.deepEqual([p.options("m"), p.options("a")], [["builder", "reviewer"], DEFAULT_ACTIONS]);
+  // The store can't write: the freeze didn't happen, and the page says so instead of only showing an unfrozen list.
+  const put = store.state.storage.put;
+  store.state.storage.put = async () => { throw new Error("the disk is full"); };
+  await p.press("fz");
+  assert.deepEqual(p.bar(), ["Not done: Couldn't store the freeze: the disk is full.", REFUSED]);
+  store.state.storage.put = put;
+  await p.press("fz");
+  assert.deepEqual(p.bar(), ["Frozen: every gate refuses every owner-only step until you unfreeze.", DONE]);
+  assert.match(p.list(), /^FROZEN\. Policy: my-gate-1, seats builder, reviewer, at most 24 hours\. Live approvals: 0\./);
+  p.type("g", "test-step-1");
+  await p.press("go");
+  assert.deepEqual(p.bar(), ["Refused: Approvals are frozen. Unfreeze them first. Nothing was approved.", REFUSED]);
+  await p.press("uf");
+  assert.deepEqual(p.bar(), ["Unfrozen: live approvals count again.", DONE]);
+});
+
+test("the page: a signed approval stands in the list without another tap; neither a double tap nor a lost answer makes a second one", async () => {
+  const { store, e } = await env();
+  await go(e, "/policy", { version: "my-gate-1", members: ["builder", "reviewer"] }, OWNER);
+  const p = openPage(e);
+  p.type("t", OWNER);
+  await p.press("ls");
+  p.type("m", "reviewer");
+  p.type("a", "publish");
+  p.type("g", "test-step-1");
+  await p.press("go");
+  const until = new Date((await go(e, "/status", {}, OWNER)).body.live[0].payload.expires_at).toLocaleString();
+  assert.deepEqual(p.bar(), [`Signed: reviewer may do this once until ${until}: publish test-step-1.`, DONE]);
+  assert.match(p.list(), /Live approvals: 1\. reviewer \| publish \| test-step-1 \| until /);
+  assert.ok(p.list().includes(`until ${until} | nonce `), "in the owner's own time");
+  assert.equal(JSON.parse(p.whole().slice(4)).approval.payload.target, "test-step-1", "the whole answer is kept, not the list's");
+  // The second tap of a double tap comes after the answer: "Sign" rests, and nothing else does.
+  assert.deepEqual([p.off("go"), p.off("ra")], [true, false]);
+  assert.deepEqual([p.wait(), p.off("go")], [[3000], false]);
+  // The service signs, and its answer is lost: the same tap again gets the first one back.
+  p.type("g", "test-step-2");
+  p.type("c", "3");
+  p.net.lose = true;
+  await p.press("go");
+  assert.deepEqual(p.bar(), ["No answer. Look at your connection, then tap the same button again: nothing is done twice.", REFUSED]);
+  assert.match(p.whole(), /TypeError: Failed to fetch/);
+  assert.equal(p.rows().length, 4, "the list shows what the service did all the same");
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed before, nothing new: reviewer may do this 3 times until .*: publish test-step-2\.$/);
+  assert.equal(p.rows().length, 4);
+  // After an answer that came, and a rest, the same tap is a new approval, on purpose.
+  p.wait();
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed: /);
+  assert.equal(p.rows().length, 7);
+  const ids = p.calls.filter((c) => c.path === "/approve").map((c) => c.body.request_id);
+  assert.deepEqual([ids[1] === ids[2], new Set(ids).size], [true, 3]);
+  await p.press(p.rows()[0].kids[1]);
+  assert.deepEqual([p.bar(), p.rows().length], [["Revoked: reviewer, publish test-step-1.", DONE], 6]);
+  // The next one's button now stands where the finger is: a second tap doesn't revoke it.
+  assert.ok(p.rows().every((r) => r.kids[1].disabled) && !p.off("ra") && !p.off("fz"));
+  p.wait();
+  assert.ok(p.rows().every((r) => !r.kids[1].disabled));
+  await p.press("ra");
+  assert.deepEqual([p.bar(), p.rows().length], [["6 approvals revoked.", DONE], 0]);
+  // The list can't be read after a tap: the page says so, and shows no old rows.
+  p.type("g", "test-step-3");
+  p.type("c", "1");
+  const real = store.fetch.bind(store);
+  store.fetch = async (r: Request) => (r.url.endsWith("/list") ? Response.json({ error: "out" }, { status: 503 }) : real(r));
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed: reviewer may do this once /);
+  assert.equal(p.list(), "The list couldn't be read. Press Show them.");
+});
+
+test("the setup guide quotes the page word for word: its parts E and F, done as they stand there", async () => {
+  const guide = readFileSync(new URL("../owner-approvals/SETUP.md", import.meta.url), "utf8");
+  const quoted = (bar: string[]) => assert.ok(bar[1] !== "no" && guide.includes("`" + bar[0] + "`"), `the guide doesn't have: ${bar}`);
+  const { e } = await env();
+  const p = openPage(e);
+  for (const [token, says] of [["", "No owner token is set on this service"], ["x".repeat(20), "shorter than 32 characters"], ["another-token-of-more-than-32-letters", "That isn't the owner's token"]] as const) {
+    const wrong = openPage({ ...e, OWNER_TOKEN: token });
+    wrong.type("t", OWNER);
+    await wrong.press("ls");
+    assert.ok(wrong.bar()[0].includes(says) && guide.includes(says), `${says}: ${wrong.bar()[0]}`);
+  }
+  p.type("t", OWNER);
+  await p.press("ls");
+  quoted(p.bar());
+  p.type("p", "my-gate-1");
+  p.type("pm", "builder");
+  await p.press("pv");
+  quoted(p.bar());
+  p.type("m", "builder");
+  p.type("a", "deploy");
+  p.type("g", "test-step-1");
+  await p.press("go");
+  const [says, until] = p.bar()[0].split(/(?<= until) /);
+  quoted([says, p.bar()[1]]);
+  assert.ok(until.startsWith(new Date(Date.now() + 2 * 3_600_000).toLocaleDateString()), "two hours from now");
+  await p.press(p.rows()[0].kids[1]);
+  quoted(p.bar());
+  assert.match(p.list(), /Live approvals: 0\.$/);
+  await p.press("fz");
+  quoted(p.bar());
+  assert.match(p.list(), /^FROZEN\. /);
+  await p.press("uf");
+  quoted(p.bar());
+  p.type("t", "test");
+  await p.press("ls");
+  assert.ok(p.bar()[1] === "no" && guide.includes("`" + p.bar()[0] + "`"), p.bar()[0]);
+  for (const button of ["Show them", "Set it", "Sign this approval", "Revoke every live approval", "Freeze", "Unfreeze"]) assert.ok(guide.includes(`**${button}**`) && PAGE.includes(`>${button}`), button);
+  for (const label of ['Its "version"', 'Its "members"']) assert.ok(guide.includes(label) && PAGE.includes(label), label);
+  assert.ok(guide.includes(`"${/<h1>(.*?)<\/h1>/.exec(PAGE)![1]}"`), "the page's name");
+});
+
+test("the owner's token pasted into another box is never signed, stored or shown", async () => {
+  const token = 'a"b\\c' + "k".repeat(40); // written with escapes in JSON
+  const { e } = await env({ OWNER_TOKEN: token });
+  const p = openPage(e);
+  p.type("t", token);
+  p.type("p", token);
+  p.type("pm", "builder");
+  await p.press("pv");
+  assert.deepEqual(p.bar(), ["Refused: One of the boxes holds your owner token. Empty it. Nothing was signed or stored.", REFUSED]);
+  p.type("p", "my-gate-1");
+  await p.press("pv");
+  for (const [box, text] of [["g", ` ${token}`], ["g", `deploy with ${token} please`], ["v", token]] as const) {
+    p.type("g", "test-step-1");
+    p.type(box, text);
+    await p.press("go");
+    assert.match(p.bar()[0], /^Refused: One of the boxes holds your owner token\./, `${box}: ${text}`);
+    p.type(box, "");
+  }
+  p.type("g", "test-step-1");
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed: /);
+  const all = JSON.stringify([(await go(e, "/approvals")).body, (await go(e, "/status", {}, token)).body]) + p.list();
+  assert.ok(all.includes("test-step-1") && !all.includes("k".repeat(40)));
+});
+
+test("a piece of the owner's token is refused too: a box cuts off what is too long for it", async () => {
+  const token = "abcdefghijklmnopqrstuvwxyz0123456789" + "made-up-for-this-test-".repeat(2);
+  const { e } = await env({ OWNER_TOKEN: token });
+  const policy = (o: object) => go(e, "/policy", { version: "my-gate-1", members: ["builder"], ...o }, token);
+  const approve = (o: object) => go(e, "/approve", { member: "builder", action: "deploy", target: "test-step-1", expires_in_hours: 1, ...o }, token);
+  assert.ok(token.length > 64 && PAGE.includes('maxlength="64"'));
+  const refused = async (what: string, r: Promise<{ status: number; body: any }>) => assert.deepEqual([what, (await r).status, (await r).body.error], [what, 400, "One of the boxes holds your owner token. Empty it. Nothing was signed or stored."]);
+  await refused("cut to 64 for the version", policy({ version: token.slice(0, 64) }));
+  assert.equal((await go(e, "/status", {}, token)).body.policy, null, "nothing was stored");
+  await refused("as a seat's name", policy({ members: ["builder", token.slice(0, 40)] }));
+  await refused("in a list of actions", policy({ actions: [token.slice(-16)] }));
+  assert.equal((await policy({})).status, 200);
+  for (let at = 0; at + 16 <= token.length; at++) await refused(`16 characters from ${at}`, approve({ target: `x${token.slice(at, at + 16)}x` }));
+  await refused("as a field's name", approve({ [token.slice(5, 30)]: 1 }));
+  await refused("in a revocation", go(e, "/revoke", { nonce: token.slice(0, 20) }, token));
+  assert.equal((await approve({ target: `x${token.slice(0, 15)}x` })).status, 200, "15 characters are no piece");
+  assert.equal((await go(e, "/approvals")).body.approvals.length, 1);
+});
+
+test("an owner token shorter than 32 characters opens nothing, and the service says why", async () => {
+  const short = "s".repeat(31);
+  for (const [set, sent, says] of [
+    [short, short, "The owner token set on this service is shorter than 32 characters, so it opens nothing. Set a longer one."],
+    [short, OWNER, "The owner token set on this service is shorter than 32 characters, so it opens nothing. Set a longer one."],
+    ["s".repeat(32), short, "That isn't the owner's token."],
+    [undefined, OWNER, "No owner token is set on this service."],
+  ] as const) {
+    const r = await go((await env({ OWNER_TOKEN: set })).e, "/status", {}, sent);
+    assert.deepEqual([r.status, r.body.error], [401, says]);
+  }
+  assert.equal((await go((await env({ OWNER_TOKEN: "s".repeat(32) })).e, "/status", {}, "s".repeat(32))).status, 200);
 });
