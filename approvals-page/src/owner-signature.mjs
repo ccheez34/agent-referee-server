@@ -123,6 +123,25 @@ export function readCard(card) {
   return { kind, ...fields };
 }
 
+// What a gate writes where a step waits for the owner is the card's own lines from "Step" to "Policy". The owner carries
+// them to the page, which adds the times and the number. Both sides use these two, so what was asked for is what is shown.
+const ANY_TIMES = { made: "2026-01-01T00:00:00.000Z", ends: "2026-01-02T00:00:00.000Z", number: "0".repeat(32) };
+
+/** The text that a gate asks with. */
+export function askText(a) {
+  if (!exactly(a, "step", "target", "file", "sha256", "seats", "policy")) stop("not the fields of what is asked for");
+  return approvalCard({ ...a, ...ANY_TIMES }).split("\n").slice(1, -3).join("\n");
+}
+
+/** The card for such a text. On its way through a chat it may have got empty lines, and spaces around a line. */
+export function cardFor(ask, times) {
+  if (!exactly(times, "made", "ends", "number")) stop("not the times and the number");
+  if (typeof ask !== "string") stop("what is asked for isn't a text");
+  const card = [APPROVAL, ...ask.split("\n").map((line) => line.trim()).filter(Boolean), `Made: ${times.made}`, `Ends: ${times.ends}`, `Number: ${times.number}`].join("\n");
+  readCard(card);
+  return card;
+}
+
 // ---------- the signature ----------
 
 /** Bytes as base64url without padding. */

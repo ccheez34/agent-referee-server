@@ -71,5 +71,8 @@ add("one that lasts longer than a day", await main.sign(S.approvalCard({ ...APPR
 
 cases.push(...chrome);
 
-const note = "Made by test/make-owner-signature-examples.ts. For each case: read the record with the keys (the case's own, where it has some) and the page; if that goes through and the card is an approval, ask whyNotStep with `ask`, then whyNotNow with policy, now, skew_ms and most_ms. `want` is the first reason why not, word for word, or null. The keys were made for this file and thrown away.";
-writeFileSync(file, `{\n"note": ${JSON.stringify(note)},\n${Object.entries(base).map(([k, v]) => `"${k}": ${JSON.stringify(v)}`).join(",\n")},\n"cases": [\n${cases.map((c) => JSON.stringify(c)).join(",\n")}\n]\n}\n`);
+// What a gate asks with, and the card that the page makes of it.
+const asks = [APPROVAL, deploy, batch].map(({ made, ends, number, ...fields }) => ({ fields, text: S.askText(fields), times: { made, ends, number }, card: S.approvalCard({ ...fields, made, ends, number }) }));
+
+const note = "Made by test/make-owner-signature-examples.ts. For each case: read the record with the keys (the case's own, where it has some) and the page; if that goes through and the card is an approval, ask whyNotStep with `ask`, then whyNotNow with policy, now, skew_ms and most_ms. `want` is the first reason why not, word for word, or null. For each of `asks`: askText(fields) is `text`, and cardFor(text, times) is `card`. The keys were made for this file and thrown away.";
+writeFileSync(file, `{\n"note": ${JSON.stringify(note)},\n${Object.entries(base).map(([k, v]) => `"${k}": ${JSON.stringify(v)}`).join(",\n")},\n"cases": [\n${cases.map((c) => JSON.stringify(c)).join(",\n")}\n],\n"asks": [\n${asks.map((a) => JSON.stringify(a)).join(",\n")}\n]\n}\n`);

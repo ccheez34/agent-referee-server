@@ -14,7 +14,7 @@ test("every case of the reader gives what it has to", async () => {
   const wrong = cases.filter((c) => (c.want === COUNTS ? c.got !== COUNTS : !c.got.startsWith(c.want)));
   assert.deepEqual(wrong, []);
   assert.equal(new Set(cases.map((c) => c.what)).size, cases.length, "two cases have one name");
-  assert.equal(cases.length, 268); // a case that isn't asked any more is seen here
+  assert.equal(cases.length, 285); // a case that isn't asked any more is seen here
 });
 
 test("the shared examples read as they say, word for word", async () => {
@@ -29,6 +29,11 @@ test("the shared examples read as they say, word for word", async () => {
     }
     assert.equal(got, c.want, c.what);
   }
+  for (const a of x.asks) {
+    assert.equal(S.askText(a.fields), a.text);
+    assert.equal(S.cardFor(a.text, a.times), a.card);
+  }
+  assert.equal(x.asks.length, 3);
   assert.equal(x.cases.length, 49);
   assert.equal(x.cases.filter((c: { want: string | null }) => c.want === null).length, 11);
 });

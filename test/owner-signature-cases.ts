@@ -130,6 +130,27 @@ export async function runCases(): Promise<Case[]> {
   await check("a card's name is its sha256", COUNTS, async () => ((await S.cardName(card)) === [...(await sha256(card))].map((b) => b.toString(16).padStart(2, "0")).join("") ? null : "another name"));
   await check("a name for a text with other characters", "the card isn't 1 to 12,000 plain characters", () => S.cardName("caf\u00e9").then(() => null));
 
+  // ---------- what a gate asks with ----------
+  const times = { made: APPROVAL.made, ends: APPROVAL.ends, number: APPROVAL.number };
+  const less = ({ made: _m, ends: _e, number: _n, ...rest }: S.ApprovalFields) => rest;
+  const equal = (a: string, b: string) => (a === b ? undefined : `not the same: ${JSON.stringify(a)}`);
+  const question = S.askText(less(APPROVAL));
+  await check("a gate asks with the card's own lines, from the step to the policy", COUNTS, () => equal(question, `Step: publish\nTarget: npm:my-app@1.2.0\nFile: my-app-1.2.0.tgz\nSize: 48213 bytes\nVersion: 1.2.0\nsha256: ${HASH}\nFor: builder\nPolicy: my-gate-1`));
+  for (const [what, fields] of [["a file", APPROVAL], ["no file", NO_FILE], ["a batch", BATCH]] as const) await check(`asked for with ${what}, the page shows the same card`, COUNTS, () => equal(S.cardFor(S.askText(less(fields)), times), S.approvalCard({ ...fields, ...times })));
+  await check("a chat put empty lines and spaces around it", COUNTS, () => equal(S.cardFor(`\r\n  ${question.split("\n").join("  \r\n\r\n\t ")}\n\n`, times), card));
+  await check("asked with a field too many", "not the fields of what is asked for", () => void S.askText(APPROVAL));
+  await check("asked with a field left out", "not the fields of what is asked for", () => void S.askText((({ policy: _, ...rest }) => rest)(less(APPROVAL)) as S.Asked));
+  await check("asked for a step that no card takes", "the step", () => void S.askText({ ...less(APPROVAL), step: "Publish" }));
+  await check("a question with times and a number of its own", "the card isn't in its one spelling", () => void S.cardFor(`${question}\nMade: ${times.made}\nEnds: 2026-12-31T18:59:00.000Z\nNumber: ${times.number}`, times));
+  await check("a question that is a whole card", 'the card has no "Step" where one belongs', () => void S.cardFor(card, times));
+  await check("a question without its last line", 'the card has no "Policy" where one belongs', () => void S.cardFor(question.slice(0, question.lastIndexOf("\n")), times));
+  await check("a question with two spaces in its target", "the target", () => void S.cardFor(question.replace("npm:my-app", "npm:  my-app"), times));
+  await check("an empty question", 'the card has no "Step" where one belongs', () => void S.cardFor("", times));
+  await check("a question that isn't a text", "what is asked for isn't a text", () => void S.cardFor([question] as unknown as string, times));
+  await check("times with a field too many", "not the times and the number", () => void S.cardFor(question, { ...times, policy: "my-gate-2" } as typeof times));
+  await check("times with one left out", "not the times and the number", () => void S.cardFor(question, { made: times.made, ends: times.ends } as typeof times));
+  await check("times that no card takes", "the times", () => void S.cardFor(question, { ...times, ends: times.made }));
+
   // ---------- the key ----------
   const [main, spare, other] = await Promise.all([phone(), phone(), phone()]);
   const xy = main.spki.slice(27), start = main.spki.slice(0, 26);
