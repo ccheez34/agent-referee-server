@@ -586,7 +586,9 @@ export function decide(rule: DecisionRule, picks: (string | null)[], parties: st
 // ---------- calling a model ----------
 
 export function parseVote(text: string, seats: string[], criteria: Criterion[] | undefined, v3: boolean) {
-  const parsed: any = readAnswer(text, "winner", "judge");
+  // A side counts only by its name as it is written, never as the start of a longer word.
+  const sides = seats.map((says) => ({ says, looks: new RegExp(`^${says.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "u") }));
+  const parsed: any = readAnswer(text, "winner", "judge", [...sides, { says: "MISTRIAL", looks: /^mistrial/i }]);
   const mistrial = v3 && typeof parsed.winner === "string" && parsed.winner.trim().toUpperCase() === "MISTRIAL";
   if (!mistrial && !seats.includes(parsed.winner)) throw new Error("judge returned an invalid winner");
   if (typeof parsed.reasoning !== "string") throw new Error("judge returned no reasoning");
