@@ -381,6 +381,8 @@ t("a review's one line stands under the verdict, and a pass with a warning in it
   };
   assert.match(await show([v(0, "pass"), v(1, "needs_changes", ["<b>It subtracts.</b>"]), v(2, "pass")]), /class="verdict pass">pass<\/p>\s*<p class="warn">pass, 2 of 3 reviewers; 1 asked for changes\. Not a clean pass: read what the others found first\.<\/p>/);
   assert.match(await show([v(0, "pass"), v(1, "pass"), v(2, "pass")]), /class="verdict pass">pass<\/p>\s*<p class="muted">pass, 3 of 3 reviewers\.<\/p>/);
+  assert.match(await show([v(0, "pass"), v(1, "cannot_assess"), v(2, "pass")]), /<p class="warn">pass, 2 of 3 reviewers; 1 couldn&#39;t judge it\.<\/p>/, "one that couldn't judge it stands out too");
+  assert.match(await show([v(0, "needs_changes", ["x"]), v(1, "needs_changes", ["y"]), v(2, "pass")]), /<p class="muted">needs_changes, 2 of 3 reviewers; 1 said pass\.<\/p>/, "only a pass can be too good to be true");
   assert.ok((await show([v(0, "pass"), v(1, "pass"), v(2, "pass")], (p) => ((p.result.summary = "<i id=x>pass</i>"), p))).includes('<p class="muted">&lt;i id=x&gt;pass&lt;/i&gt;</p>'), "the service's line is text too");
   assert.doesNotMatch(await show([v(0, "pass"), v(1, "pass"), v(2, "pass")], (p) => (delete p.result.summary, p)), /<p class="(muted|warn)">(undefined|null)/, "a receipt from before has no line, and none is made up");
   const p = open(e);

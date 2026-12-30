@@ -234,8 +234,9 @@ const words = (v) => String(v ?? "?").replaceAll("_", " "); // plain text: alway
 const VERDICTS = ["pass", "needs_changes", "fail", "cannot_assess", "split"];
 const vclass = (v) => (VERDICTS.includes(v) ? v : "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-// The service's one line on how far the reviewers agreed, signed in the receipt: a pass that isn't clean stands out.
-const agreedLine = (r) => (typeof r?.summary === "string" ? `<p class="${r.verdict === "pass" && r.summary.includes("Not a clean pass") ? "warn" : "muted"}">${esc(r.summary)}</p>` : "");
+// The service's one line on how far the reviewers agreed, signed in the receipt: a pass that isn't every reviewer's stands
+// out, also where one couldn't judge the work or gave no answer.
+const agreedLine = (r) => (typeof r?.summary === "string" ? `<p class="${r.verdict === "pass" && r.agreement?.agree < r.agreement?.of ? "warn" : "muted"}">${esc(r.summary)}</p>` : "");
 
 async function api(method, path, body) {
   let r;
