@@ -1,9 +1,9 @@
-// The owner-approvals Worker (owner-approvals/; rules-in-code DESIGN part A). Its records are the ones 3.0's gate
-// checks (agent-referee-owner-approval-v2, gate/README.md in agent-referee-mcp 0.6.0). These tests need no installed
-// packages, so they run anywhere.
+// The owner-approvals Worker (owner-approvals/). Its records are the ones that the gate beside an agent checks
+// (agent-referee-owner-approval-v2, gate/README.md in agent-referee-mcp). These tests need no installed packages, so
+// they run anywhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { APPROVAL_FORMAT, ApprovalStore, BASELINE_ACTIONS, DEFAULT_ACTIONS, canonicalJson, handle, keyIdOf, parseApproval, parsePolicy, verifyRecord } from "../owner-approvals/src/approvals.ts";
 import { PAGE, pageResponse } from "../owner-approvals/src/page.ts";
 import { canonicalJson as agentRefereeCanonical } from "../src/logic.ts";
@@ -577,7 +577,7 @@ test("the page says what each tap did: a refusal keeps its reason, though the li
   p.type("p", "my-gate-1");
   p.type("pm", "builder reviewer");
   await p.press("pv");
-  assert.match(p.bar()[0], /^Refused: members must list every seat.*for example: builder, reviewer/);
+  assert.match(p.bar()[0], /^Refused: members must list every seat.*for example: planner, builder, checker/);
   p.type("pm", "builder, reviewer");
   await p.press("pv");
   assert.deepEqual(p.bar(), ["The policy is set: my-gate-1, for builder, reviewer.", DONE]);
@@ -667,10 +667,10 @@ test("the setup guide quotes the page word for word: its parts E and F, done as 
   await p.press("ls");
   quoted(p.bar());
   p.type("p", "my-gate-1");
-  p.type("pm", "builder");
+  p.type("pm", "agent");
   await p.press("pv");
   quoted(p.bar());
-  p.type("m", "builder");
+  p.type("m", "agent");
   p.type("a", "deploy");
   p.type("g", "test-step-1");
   await p.press("go");
@@ -690,7 +690,22 @@ test("the setup guide quotes the page word for word: its parts E and F, done as 
   assert.ok(p.bar()[1] === "no" && guide.includes("`" + p.bar()[0] + "`"), p.bar()[0]);
   for (const button of ["Show them", "Set it", "Sign this approval", "Revoke every live approval", "Freeze", "Unfreeze"]) assert.ok(guide.includes(`**${button}**`) && PAGE.includes(`>${button}`), button);
   for (const label of ['Its "version"', 'Its "members"']) assert.ok(guide.includes(label) && PAGE.includes(label), label);
+  const team = "planner, builder, checker";
+  assert.ok(guide.includes("For one agent alone: `agent`.") && guide.includes("`" + team + "`") && PAGE.includes(`placeholder="e.g. ${team}"`), "the same example names everywhere");
+  assert.equal(guide.split("builder").length, 2, "the team's names stand there once, as an example");
   assert.ok(guide.includes(`"${/<h1>(.*?)<\/h1>/.exec(PAGE)![1]}"`), "the page's name");
+});
+
+test("the page's folder can be handed out alone: its license is in it, the guide names what lies there, and nothing points out of it", () => {
+  const here = (p: string) => new URL(`../${p}`, import.meta.url);
+  const text = (p: string) => readFileSync(here(p), "utf8");
+  assert.equal(text("owner-approvals/LICENSE"), text("LICENSE"), "the license's own text, whole");
+  // What a tool leaves behind (.wrangler, node_modules) isn't part of the folder.
+  const there = readdirSync(here("owner-approvals")).filter((n) => !n.startsWith(".") && n !== "node_modules");
+  const says = /\*\*You see:\*\* (`src`.*)/.exec(text("owner-approvals/SETUP.md"))![1];
+  assert.deepEqual([...says.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort(), there.sort());
+  for (const f of ["README.md", "SETUP.md", "wrangler.jsonc", ...readdirSync(here("owner-approvals/src")).map((n) => `src/${n}`)])
+    assert.ok(!text(`owner-approvals/${f}`).includes("../"), `${f} points out of the folder`);
 });
 
 test("the owner's token pasted into another box is never signed, stored or shown", async () => {

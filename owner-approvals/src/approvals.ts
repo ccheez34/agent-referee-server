@@ -143,7 +143,7 @@ export function parsePolicy(body: any): { ok: true; value: Policy } | { ok: fals
   if (!VERSION.test(version)) return { ok: false, error: 'version must be the gate policy\'s "version": 1 to 64 letters, digits, or . _ : -' };
   const members = Array.isArray(body?.members) ? body.members.map((m: unknown) => (typeof m === "string" ? m.trim() : "")) : [];
   if (!members.length || members.length > 40 || members.some((m: string) => !MEMBER.test(m)) || new Set(members).size !== members.length)
-    return { ok: false, error: 'members must list every seat, the same as in the gate\'s policy (for example: builder, reviewer). A name has letters, digits, . _ - and no spaces, and stands there once.' };
+    return { ok: false, error: 'members must list every seat, the same as in the gate\'s policy (for example: planner, builder, checker). A name has letters, digits, . _ - and no spaces, and stands there once.' };
   let actions = DEFAULT_ACTIONS;
   if (body?.actions !== undefined) {
     if (!Array.isArray(body.actions) || !body.actions.length || body.actions.length > 40 || body.actions.some((a: unknown) => typeof a !== "string" || !ACTION_NAME.test(a)) || new Set(body.actions).size !== body.actions.length)
