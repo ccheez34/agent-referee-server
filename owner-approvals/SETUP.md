@@ -44,7 +44,7 @@ Your page runs in a free account of your own at Cloudflare, a hosting company.
    ```
    cd "$env:USERPROFILE\approvals-page"; dir
    ```
-   - **You see:** `src`, `README.md`, `SETUP.md` and `wrangler.jsonc`.
+   - **You see:** `src`, `LICENSE`, `README.md`, `SETUP.md` and `wrangler.jsonc`.
    - **If not:** the folder lies elsewhere, or inside a second one, as after unzipping. `SETUP.md` must lie directly in `approvals-page` in your user folder.
 5. This one line lets Cloudflare's program into your account, puts the page online, and shuts the door again. Copy the whole line.
    ```
