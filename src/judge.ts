@@ -585,11 +585,11 @@ export function decide(rule: DecisionRule, picks: (string | null)[], parties: st
 
 // ---------- calling a model ----------
 
-export function parseVote(text: string, seats: string[], criteria: Criterion[] | undefined, v3: boolean) {
+export function parseVote(text: string, seats: string[], criteria: Criterion[] | undefined, v3: boolean, given?: string) {
   // A side counts only by its name (its first letter may be a capital: "Seller"), never as the start of a longer word.
   const spelled = (says: string) => says.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/^[a-z]/, (c) => `[${c}${c.toUpperCase()}]`);
   const sides = seats.map((says) => ({ says, looks: new RegExp(`^${spelled(says)}(?![\\p{L}\\p{N}_-])`, "u") }));
-  const parsed: any = readAnswer(text, "winner", "judge", [...sides, { says: "MISTRIAL", looks: /^mistrial/i }]);
+  const parsed: any = readAnswer(text, "winner", "judge", [...sides, { says: "MISTRIAL", looks: /^mistrial/i }], given);
   const mistrial = v3 && typeof parsed.winner === "string" && parsed.winner.trim().toUpperCase() === "MISTRIAL";
   if (!mistrial && !seats.includes(parsed.winner)) throw new Error("judge returned an invalid winner");
   if (typeof parsed.reasoning !== "string") throw new Error("judge returned no reasoning");
@@ -872,7 +872,7 @@ export async function runOneJudge(opts: {
       try {
         const text = answerText(opts.model, data);
         if (cutOff && !readsWhole(text)) throw new Error("cut off"); // said below, as for any cut-off answer
-        v = parseVote(text, seats, opts.criteria, v3);
+        v = parseVote(text, seats, opts.criteria, v3, user);
       } catch (pe: any) {
         // An answer cut off at the token limit can't be parsed: say so plainly instead of "unparseable", and note it.
         if (cutOff) opts.onCutOff?.({ where: "judge", model: opts.model, max_tokens: maxTokens, prompt_chars: system.length + user.length, try_number: attempt + 1 });

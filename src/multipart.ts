@@ -643,8 +643,8 @@ export function multiReviewerHow(model: string, input: MultiInput, token: string
     callMarginMs: MULTI_CALL_MARGIN_MS,
     anthropicEffort: max ?? CLAUDE_REVIEWER_SETTINGS[model]?.effort,
     ...(max ? { openRouterEffort: max } : {}),
-    parse: (text) => {
-      const { dropped, ...v } = parseReviewCapped(text, input.criteria, cap);
+    parse: (text, given) => {
+      const { dropped, ...v } = parseReviewCapped(text, input.criteria, cap, given);
       return { ...v, issues_dropped: dropped };
     },
   };
