@@ -577,7 +577,7 @@ test("the page says what each tap did: a refusal keeps its reason, though the li
   p.type("p", "my-gate-1");
   p.type("pm", "builder reviewer");
   await p.press("pv");
-  assert.match(p.bar()[0], /^Refused: members must list every seat.*for example: builder, reviewer/);
+  assert.match(p.bar()[0], /^Refused: members must list every seat.*for example: planner, builder, checker/);
   p.type("pm", "builder, reviewer");
   await p.press("pv");
   assert.deepEqual(p.bar(), ["The policy is set: my-gate-1, for builder, reviewer.", DONE]);
@@ -667,10 +667,10 @@ test("the setup guide quotes the page word for word: its parts E and F, done as 
   await p.press("ls");
   quoted(p.bar());
   p.type("p", "my-gate-1");
-  p.type("pm", "builder");
+  p.type("pm", "agent");
   await p.press("pv");
   quoted(p.bar());
-  p.type("m", "builder");
+  p.type("m", "agent");
   p.type("a", "deploy");
   p.type("g", "test-step-1");
   await p.press("go");
@@ -690,6 +690,9 @@ test("the setup guide quotes the page word for word: its parts E and F, done as 
   assert.ok(p.bar()[1] === "no" && guide.includes("`" + p.bar()[0] + "`"), p.bar()[0]);
   for (const button of ["Show them", "Set it", "Sign this approval", "Revoke every live approval", "Freeze", "Unfreeze"]) assert.ok(guide.includes(`**${button}**`) && PAGE.includes(`>${button}`), button);
   for (const label of ['Its "version"', 'Its "members"']) assert.ok(guide.includes(label) && PAGE.includes(label), label);
+  const team = "planner, builder, checker";
+  assert.ok(guide.includes("For one agent alone: `agent`.") && guide.includes("`" + team + "`") && PAGE.includes(`placeholder="e.g. ${team}"`), "the same example names everywhere");
+  assert.equal(guide.split("builder").length, 2, "the team's names stand there once, as an example");
   assert.ok(guide.includes(`"${/<h1>(.*?)<\/h1>/.exec(PAGE)![1]}"`), "the page's name");
 });
 

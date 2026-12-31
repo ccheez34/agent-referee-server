@@ -105,18 +105,18 @@ The `key_id` is what you type when you set up the gate. It is no secret.
    - **If it says** that the token is shorter than 32 characters: do part C again with a longer one.
 3. Scroll down to **Policy**. You choose these now, and the gate gets the same ones later. Small letters, no spaces. The grey words in the boxes are only examples: type yours.
    - Its "version": `my-gate-1`
-   - Its "members": a name for each agent that gets a gate, such as `builder`, 10 characters at most. For two or more, put commas between them: `builder, reviewer`.
+   - Its "members": the name of each agent that gets a gate, 10 characters at most. For one agent alone: `agent`. For a team, put commas between the names: `planner, builder, checker`.
    - Leave the other two boxes empty.
 4. Tap **Set it**.
-   - **You see in the bar:** `The policy is set: my-gate-1, for builder.`
+   - **You see in the bar:** `The policy is set: my-gate-1, for agent.`
    - **Write down** the version and the names exactly as they stand there.
 
 ## F. Try it (phone, 3 minutes)
 
-1. Scroll up to **Approve**. (If you have closed the page: the token in the first box, then **Show them**.) Choose the seat `builder` and the action `deploy`. As the target, type `test-step-1`. Leave the rest. Tap **Sign this approval**.
-   - **You see in the bar:** `Signed: builder may do this once until` and a time two hours from now.
+1. Scroll up to **Approve**. (If you have closed the page: the token in the first box, then **Show them**.) Choose the seat `agent` and the action `deploy`. As the target, type `test-step-1`. Leave the rest. Tap **Sign this approval**.
+   - **You see in the bar:** `Signed: agent may do this once until` and a time two hours from now.
 2. Scroll down. The approval stands in the list. Tap **Revoke** under it.
-   - **You see in the bar:** `Revoked: builder, deploy test-step-1.` The list says `Live approvals: 0.`
+   - **You see in the bar:** `Revoked: agent, deploy test-step-1.` The list says `Live approvals: 0.`
 3. Tap **Freeze**, then **Unfreeze**.
    - **You see in the bar:** `Frozen: every gate refuses every owner-only step until you unfreeze.` The list begins with `FROZEN.` Then `Unfrozen: live approvals count again.`
 4. Now without the token: type `test` into the first box and tap **Show them**.
