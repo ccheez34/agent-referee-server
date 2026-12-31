@@ -105,26 +105,51 @@ export type Words = readonly { says: string; looks: RegExp }[];
 const wordAt = (words: Words, at: string) => words.find((w) => w.looks.test(at))?.says;
 
 /** What may stand between the key and its word: anything but letters and digits (quotes of any kind, a colon of any width,
- * stars, a line break, the end of a tag), and "is" and the like. */
-const GAP = /^(?:&(?:quot|#34|#39);|[^\p{L}\p{N}]|(?:is|was|of|remains|stays|(?:would|will|must|should) be)){0,24}/u;
+ * stars, a line break, the end of a tag), "is" and the like, "a" and "the". */
+const GAP = /^(?:&(?:quot|#34|#39);|[^\p{L}\p{N}]|(?:is|was|of|remains|stays|(?:would|will|must|should) be|a|[Tt]he)){0,24}/u;
+
+/** The key as a label, and any word behind it: a colon, a dash, a star, an arrow or a line's end stands between them
+ * ("Verdict: rejected"). The place of the answer itself ("{}") ends the look, also with a code fence right before it. */
+const LABEL = /^(?![^\p{L}\p{N}{]*```\w*\s*\{)[^\p{L}\p{N}{]*[:\uff1a=>|*\n\u2010-\u2015\u2192-][^\p{L}\p{N}{]*[\p{L}\p{N}]/u;
+
+/** Whether the rest of the key's sentence gives another answer: it names one and not this one ("on this work is fail"),
+ * or, where it names none, it gives any word behind a colon ("for this work: rejected"). A word with a "not" before it
+ * ("can't pass") is another answer too, and "not fail but pass" names this one. */
+function goesOnToAnother(sentence: string, words: Words, own: string | undefined): boolean {
+  let others = /[:\uff1a][^\p{L}\p{N}]*[\p{L}\p{N}]/u.test(sentence);
+  for (const { index } of sentence.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)) {
+    const said = wordAt(words, sentence.slice(index));
+    if (said === undefined) continue;
+    if (said === own && !/(?:\b(?:not|never|cannot|no)|n['\u2019]t)\s+(?:\w+\s+)?$/i.test(sentence.slice(0, index))) return false;
+    others = true;
+  }
+  return others;
+}
 
 /** Whether the text around an answer gives another one: the key as a field of any kind, or the key and then a word of its
- * own that isn't this answer's ("**Verdict:** fail", <verdict>fail</verdict>, "my verdict is fail"). */
-function othersAround(outside: string, key: string, words: Words, own: string | undefined): boolean {
+ * own that isn't this answer's ("**Verdict:** fail", <verdict>fail</verdict>, "my verdict is fail"). Beside an answer
+ * that had to be `searched` for, two more things count: a word of any other kind given for the key, and another answer
+ * later in the key's sentence. */
+function othersAround(outside: string, key: string, words: Words, own: string | undefined, searched: boolean): boolean {
   if (new RegExp(`(?:["']|[{,]\\s*)${key}\\\\*["']?\\s*:`, "i").test(outside)) return true;
   for (const m of outside.matchAll(new RegExp(key, "gi"))) {
     const after = outside.slice(m.index + key.length, m.index + key.length + 200);
     const said = wordAt(words, after.slice(GAP.exec(after)?.[0].length ?? 0));
     if (said !== undefined && said !== own) return true;
+    if (!searched || !words.length) continue;
+    if (said === undefined && LABEL.test(after)) return true;
+    if (goesOnToAnother(/^[^.!?\n]*/.exec(after)![0], words, own)) return true;
   }
   return false;
 }
 
-/** Whether a field inside an answer gives another one: {"verdict": "pass", "review": {"verdict": "fail", ...}}. */
+/** Whether a field of an answer gives another one, however deep it stands and whatever else its name holds:
+ * {"verdict": "pass", "final_verdict": "fail"}, {"verdict": "pass", "review": {"verdict": "fail", ...}}. */
 function othersInside(value: any, key: string, words: Words, own: string | undefined, depth = 0): boolean {
-  if (!value || typeof value !== "object" || depth > 50) return false;
-  return Object.values(value).some((v: any) => {
-    const said = v && Object.hasOwn(Object(v), key) && typeof v[key] === "string" ? wordAt(words, v[key].trim()) : undefined;
+  if (!value || typeof value !== "object" || depth > 60) return false;
+  const holdsKey = new RegExp(key, "i");
+  return Object.entries(value).some(([name, v]) => {
+    const said = typeof v === "string" && holdsKey.test(name) ? wordAt(words, v.trim()) : undefined;
     return (said !== undefined && said !== own) || othersInside(v, key, words, own, depth + 1);
   });
 }
@@ -171,9 +196,9 @@ export function readAnswer(text: string, key: string, who: string, words: Words 
       throw none(); // fields inside fields, too deep to write out and compare
     }
   }
-  const outside = found.reduceRight((left, f) => `${left.slice(0, f.from)}\n${left.slice(f.to + 1)}`, text);
+  const outside = found.reduceRight((left, f) => `${left.slice(0, f.from)}{}\n${left.slice(f.to + 1)}`, text);
   const own = typeof value[key] === "string" ? wordAt(words, value[key].trim()) : undefined;
-  if (!same || othersAround(outside, key, words, own) || othersInside(value, key, words, own)) throw new Error(`${who} returned more than one answer`);
+  if (!same || othersAround(outside, key, words, own, !first.ok) || othersInside(value, key, words, own)) throw new Error(`${who} returned more than one answer`);
   const after = text.slice(to + 1);
   if (opensAnother(after) || (!first.ok && tornEnd(after))) throw none();
   return value;
