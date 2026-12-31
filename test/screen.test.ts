@@ -140,14 +140,15 @@ test("ordinary code and documentation pass: hashes, base64, the word token, plac
   for (const line of ok) assert.deepEqual(intakeCheck({ output: line }), [], line);
 });
 
-/** The quickest of up to five runs, in milliseconds: it stops at the first one under the limit. One slow moment of the
- * machine isn't the code's; code that is slow is slow each time. */
+/** The quickest of up to five runs, in milliseconds of this program's own processor time: it stops at the first one under
+ * the limit. What other programs on the machine take meanwhile isn't counted; code that is slow is slow each time. */
 const quickest = (run: () => unknown, limit: number): number => {
   let ms = Infinity;
   for (let n = 0; n < 5 && ms >= limit; n++) {
-    const t0 = performance.now();
+    const before = process.cpuUsage();
     run();
-    ms = Math.min(ms, performance.now() - t0);
+    const { user, system } = process.cpuUsage(before); // microseconds
+    ms = Math.min(ms, (user + system) / 1000);
   }
   return ms;
 };
