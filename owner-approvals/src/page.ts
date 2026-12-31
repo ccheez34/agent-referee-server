@@ -29,7 +29,7 @@ button{margin-top:.6rem}button:disabled{opacity:.5}pre{white-space:pre-wrap;word
 <fieldset><legend>Live approvals</legend><button id="ls">Show them</button><div id="list"></div><button id="ra">Revoke every live approval</button></fieldset>
 <fieldset><legend>Emergency</legend><button id="fz">Freeze: every gate refuses everything</button><button id="uf">Unfreeze</button></fieldset>
 <fieldset><legend>Policy</legend><p>The gate's policy file must say exactly the same. Copy these from it, or choose them here first and copy them into it.</p><label>Its "version"<input id="p" ${AS_TYPED} maxlength="64" placeholder="e.g. my-gate-1"></label>
-<label>Its "members", separated by commas<input id="pm" ${AS_TYPED} placeholder="e.g. builder, reviewer"></label>
+<label>Its "members", separated by commas<input id="pm" ${AS_TYPED} placeholder="e.g. planner, builder, checker"></label>
 <label>Its owner-only actions, separated by commas (empty: the ten usual ones)<input id="pa" ${AS_TYPED}></label>
 <label>Its "approval_max_hours" (empty: 24)<input id="ph" type="number" min="1" max="24"></label><button id="pv">Set it</button></fieldset>
 <p id="say" role="status"></p>
