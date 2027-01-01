@@ -172,9 +172,9 @@ for (const [state, extra] of [["the multi-part tiers off", {}], ["the multi-part
   t(`the public pages say evaluators and compare, not judges (${state})`, async () => {
     const e = env(extra);
     const get = async (path: string, accept?: string) => (await app.fetch(new Request(`https://x${path}`, accept ? { headers: { accept } } : {}), e, ctx)).text();
-    const front = (await get("/", "text/html")).replace(/<[^>]*>/g, " ").replaceAll("&quot;", '"').replaceAll("&#39;", "'");
+    const front = (await get("/", "text/html")).replace(/<\/?code>/g, "").replace(/<[^>]*>/g, " ").replaceAll("&quot;", '"').replaceAll("&#39;", "'");
     assert.match(front, /AI evaluator compares both agents' positions/);
-    assert.match(front, /The older names of the compare tiers/);
+    assert.match(front, /The older names of the compare tiers are judge, judge-2\b/);
     for (const [name, text] of [["the front page", front], ["llms.txt", await get("/llms.txt")]]) assert.deepEqual(spoken(text), [], name);
     assert.deepEqual(texts((await call(e, "/?format=json")).body).flatMap(spoken), [], "GET /");
     // The prompts are what the models read, and their fingerprint is in every receipt: they keep their words.
