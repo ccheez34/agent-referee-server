@@ -5,7 +5,7 @@ A small web page of your own, for people who let AI agents work for them. Some s
 - **To set it up from nothing,** on Windows and a phone, in 30 to 45 minutes: [SETUP.md](SETUP.md).
 - **The gate** is in [agent-referee-mcp](https://github.com/ccheez34/agent-referee-mcp) (`gate/README.md`). It works with agents from any AI company. The records that this page signs are in that gate's format, `agent-referee-owner-approval-v2`: each approval names the seat it is for (an agent's name at its gate) and is used once.
 - **It is separate from the Agent Referee service.** It runs in your own Cloudflare account, with its own Ed25519 key and your own token, and it calls nothing of ours.
-- **The code** is three files in `src/`, with no packages to install. The tests are in `../test/approvals.test.ts`.
+- **The code** is three files in `src/`, with no packages to install. Its tests are in its repository, [agent-referee-server](https://github.com/ccheez34/agent-referee-server), as `test/approvals.test.ts`.
 
 ## What it does
 
@@ -41,3 +41,7 @@ A small web page of your own, for people who let AI agents work for them. Some s
 - **Requests:** on Cloudflare's Free plan an account gets 100,000 a day. A flood could stop the page until midnight UTC. Gates then refuse, so nothing opens, but you couldn't approve or revoke. The Paid plan has no such daily stop, and a rate-limiting rule on `/approvals` holds a flood off.
 - **Each gate counts uses in its own state folder,** so two gates under the same seat's name can each use an approval once.
 - **Phishing:** a token that somebody else has works until you change it. Type it only at this page's own address.
+
+## License
+
+The **GNU Affero General Public License v3.0**, as for the whole repository; its text is in [LICENSE](LICENSE). You can use, study, change and share this page. If you change it and let other people use your version over a network, offer them your changed code under the same license.

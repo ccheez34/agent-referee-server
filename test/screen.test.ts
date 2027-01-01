@@ -140,21 +140,32 @@ test("ordinary code and documentation pass: hashes, base64, the word token, plac
   for (const line of ok) assert.deepEqual(intakeCheck({ output: line }), [], line);
 });
 
+/** The quickest of up to five runs, in milliseconds of this program's own processor time: it stops at the first one under
+ * the limit. What other programs on the machine take meanwhile isn't counted; code that is slow is slow each time. */
+const quickest = (run: () => unknown, limit: number): number => {
+  let ms = Infinity;
+  for (let n = 0; n < 5 && ms >= limit; n++) {
+    const before = process.cpuUsage();
+    run();
+    const { user, system } = process.cpuUsage(before); // microseconds
+    ms = Math.min(ms, (user + system) / 1000);
+  }
+  return ms;
+};
+
 test("a crafted long line costs milliseconds, not seconds, at the field limit", () => {
   const shapes = ["a://b:".repeat(2000), "x@" + "a://b:".repeat(2000), "a://b:".repeat(1999) + "c@", "a.".repeat(6000), "sk-".repeat(4000), "xoxb-".repeat(2400), "redis://:".repeat(1333)];
   for (const line of shapes) {
-    const t0 = Date.now();
-    intakeCheck({ output: line.slice(0, 12000) }); // 12,000 characters, the longest validated field
-    assert.ok(Date.now() - t0 < 150, `${line.slice(0, 12)}: ${Date.now() - t0} ms`);
+    const ms = quickest(() => intakeCheck({ output: line.slice(0, 12000) }), 150); // 12,000 characters, the longest validated field
+    assert.ok(ms < 150, `${line.slice(0, 12)}: ${ms.toFixed(0)} ms`);
   }
   // The shapes that made every start position scan the line (a URL start with no "@" after it in its word): warm, each
   // costs a few milliseconds, not the tens a scan per start costs (the review-3x3's point 6, Nov 3).
   const quadratic = ["a://b:".repeat(2000), "x@" + "a://b:".repeat(1999), "a://b:".repeat(1000) + " x@y", "a://b:".repeat(1000) + "@" + "c://d:".repeat(999)];
   for (const line of quadratic) {
     intakeCheck({ output: line.slice(0, 12000) });
-    const t0 = performance.now();
-    intakeCheck({ output: line.slice(0, 12000) });
-    assert.ok(performance.now() - t0 < 12, `${line.slice(0, 12)}: ${(performance.now() - t0).toFixed(1)} ms warm`);
+    const ms = quickest(() => intakeCheck({ output: line.slice(0, 12000) }), 12);
+    assert.ok(ms < 12, `${line.slice(0, 12)}: ${ms.toFixed(1)} ms warm`);
   }
   // The cap: 200 URL matches on a line are examined; a 201st makes the line too complex (fail closed).
   assert.deepEqual(intakeCheck({ output: "a://u:p@".repeat(200) }), []);
