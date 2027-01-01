@@ -1,5 +1,5 @@
 {
-"note": "Made by test/make-owner-signature-examples.ts. For each case: read the record with the keys (the case's own, where it has some) and the page; if that goes through and the card is an approval, ask whyNotStep with `ask`, then whyNotNow with policy, now, skew_ms and most_ms. `want` is the first reason why not, word for word, or null. For each of `asks`: askText(fields) is `text`, and cardFor(text, times) is `card`. The keys were made for this file and thrown away.",
+"note": "Made by test/make-owner-signature-examples.ts. For each case: read the record with the keys (the case's own, where it has some) and the page; if that goes through and the card is an approval, ask whyNotStep with `ask`, then whyNotNow with policy, now (the case's own, where it has one), skew_ms and most_ms. `want` is the first reason why not, word for word, or null. For each of `asks`: askText(fields) is `text`, and cardFor(text, times) is `card`. The keys were made for this file and thrown away.",
 "page": "https://approvals.example.org",
 "keys": ["MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkfZWcbtvYV8eN_hLZTI5FPtNe4HWHDJRK-KDfuJM3wPo8lEtt7j4czvdXFAAqhMOO5n3mx-fOrq2pxA_Q_8V8A","MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaWSMeO3_ZO4yLTODLQzzlHMmxyT5rkD-of4VDS_uG1LMLn09Fw4VoN8ZgTpt6mM8X9ClPsv7vXM6EVC6xQ1nJQ"],
 "policy": "my-gate-1",
