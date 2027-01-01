@@ -639,7 +639,7 @@ async function browse(p: any, phones: Phone[], address = `${PAGE}/`, able = true
   assert.equal(at, root, "every tag is closed");
   const url = new URL(address), location = { host: url.host, hostname: url.hostname, origin: url.origin, hash: url.hash }, heard: Record<string, () => void> = {};
   const $ = (id: string) => root.all.find((e) => e.id === id) ?? assert.fail(`the page has no "${id}"`);
-  const ticks: (() => void)[] = [], rests: (() => void)[] = [], net = { lose: false, quiet: false, slow: false, rested: 0 }, sent: { path: string; body: any }[] = [], asked: any[] = [], out: string[] = [];
+  const ticks: (() => Promise<void>)[] = [], rests: (() => void)[] = [], net = { lose: false, quiet: false, slow: false, rested: 0 }, sent: { path: string; body: any }[] = [], asked: any[] = [], out: string[] = [];
   const buttons = () => root.all.filter((e) => e.tag === "button");
   const no = (name: string) => Object.assign(new Error("the browser's own words"), { name });
   const document = {
@@ -673,7 +673,7 @@ async function browse(p: any, phones: Phone[], address = `${PAGE}/`, able = true
     },
   };
   const world: Record<string, unknown> = {
-    document, location, fetch, setInterval: (f: () => void, ms: number) => (assert.equal(ms, 5000), ticks.push(f)),
+    document, location, fetch, setInterval: (f: () => Promise<void>, ms: number) => (assert.equal(ms, 5000), ticks.push(f)),
     setTimeout: (f: () => void, ms: number) => (assert.equal(ms, 1000), net.rested++, net.slow ? rests.push(f) : setImmediate(f)), window: able ? { PublicKeyCredential: true } : {}, scrollTo: () => {}, addEventListener: document.addEventListener,
     history: { replaceState: (_a: unknown, _b: string, path: string) => ((location.hash = ""), out.push(path)) },
     navigator: { credentials, clipboard: { writeText: async (t: string) => void out.push(t) } },
@@ -695,7 +695,7 @@ async function browse(p: any, phones: Phone[], address = `${PAGE}/`, able = true
     link: async (hash: string) => ((location.hash = hash), heard.hashchange(), settle()),
     back: async () => (heard.visibilitychange(), settle()),
     /** Five seconds go by. */
-    tick: async () => ((net.quiet = true), ticks.forEach((f) => f()), await new Promise((r) => setTimeout(r, 5)), (net.quiet = false), settle()),
+    tick: async () => ((net.quiet = true), await Promise.all(ticks.map((f) => f())), (net.quiet = false), settle()),
     parts: () => root.all.filter((e) => e.up?.tag === "main" && !e.hidden).map((e) => e.id).join(" "),
     bar: () => [$("say").textContent, $("say").className],
     card: () => $("text").textContent,
@@ -861,23 +861,23 @@ test("the page's script: what is signed is the very text on the screen, asked fo
 });
 
 test("the page's script: a new card stands there for a second before a button answers", async () => {
-  const { p, c } = await walked(), a = await browse(p, c.phones), some = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+  const { p, c } = await walked(), a = await browse(p, c.phones);
   a.type("asked", S.askText(ASKED));
   a.net.slow = true;
   a.$("show").onclick!();
-  await some();
+  for (let i = 0; !a.rests.length && i < 100_000; i++) await new Promise((r) => setImmediate(r));
   assert.deepEqual([a.parts(), a.rests.length, a.buttons().every((b) => b.disabled)], ["card", 1, true]);
   // The second tap lands on the card, and so does a hasty choice of the time: neither counts, and the choice goes back to what the card says.
   a.$("sign").onclick!();
   a.$("drop").onclick!();
   a.$("hours").value = "24";
   a.$("hours").onchange!();
-  await some();
-  assert.deepEqual([a.parts(), a.asked.length, a.sent.filter((x) => x.path === "/sign").length], ["card", 0, 0]);
+  assert.equal(a.parts(), "card");
   a.net.slow = false;
   a.rests[0]();
   await a.settle();
-  assert.deepEqual([a.$("hours").value, a.buttons().some((b) => b.disabled)], ["1", false]);
+  assert.deepEqual([a.parts(), a.$("hours").value, a.buttons().some((b) => b.disabled)], ["card", "1", false]);
+  assert.deepEqual([a.asked.length, a.sent.filter((x) => x.path === "/sign").length, a.sent.filter((x) => x.path === "/card").length], [0, 0, 1]);
   await a.press("sign");
   assert.match(a.bar()[0], /^Signed\. /);
   assert.equal(a.net.rested, 1, "only after a new card");
