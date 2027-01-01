@@ -909,6 +909,19 @@ test("the page's script: the choice of the time says what the card says, and eac
   a.type("asked", S.askText(ASKED));
   await a.press("show");
   assert.deepEqual([lasts(), a.$("hours").value], [1, "1"], "after Don't sign");
+  // Signed for a day, and then the line broke before the page could look again.
+  await a.choose("hours", "24");
+  const real = p.send;
+  p.send = async (r: Request) => {
+    if (!r.url.endsWith("/pubkey")) return real(r);
+    p.send = real;
+    throw new TypeError("Failed to fetch");
+  };
+  await a.press("sign");
+  assert.deepEqual([a.bar()[1], a.parts(), p.send === real], ["ok", SHUT, true]);
+  a.type("asked", S.askText({ ...ASKED, target: "later" }));
+  await a.press("show");
+  assert.deepEqual([lasts(), a.$("hours").value], [1, "1"], "after a signature");
 });
 
 test("the page's script: a link leads to an approval's card and to nothing else", async () => {
