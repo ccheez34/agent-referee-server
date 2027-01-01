@@ -716,6 +716,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // price and its second and third model, and new_models_note (a default model of a tier may be named there); Opus's longer
   // call changed one, timeouts. Nothing else (checked key by key).
   // How far the reviewers agreed (Dec 29) added one key, how_far_they_agreed, and nothing else (checked key by key).
+  // The free single review's reviewers (Jan 1, 2027) added two keys, free.single_review_takes and free.reviewers, and
+  // nothing else (checked key by key). The list follows the day's prices: no row of prices.ts changes it after Jan 1, 2027.
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).

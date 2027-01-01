@@ -151,6 +151,14 @@ export function isStrongerModel(model: string, at: number = Date.now()): boolean
   const ref = priceOn(STRONGER_THAN, at), row = priceOn(model, at);
   return !!ref && !!row && (row.in > ref.in || row.out > ref.out);
 }
+/** Whether a free single review (POST /free/review) takes this reviewer: the tier's usual one, or one that costs no more
+ * than it that day, in and out. The day's free budget counts every free review at the tier's price, whoever answers, so a
+ * dearer reviewer would cost the service several times what was counted. One with no price that day isn't taken. */
+export function freeReviewTakes(env: { REVIEW_MODEL?: string }, model: string, at: number = Date.now()): boolean {
+  const usual = reviewModels("review", env)[0];
+  const most = priceOn(usual, at), row = priceOn(model, at);
+  return model === usual || (!!most && !!row && row.in <= most.in && row.out <= most.out);
+}
 /** review-3's price band (his 17:16 and 17:19 Nov 28): "plus" when the request names one stronger model, which costs
  * PRICE_REVIEW_3_PLUS instead of PRICE_REVIEW_3. Two or more in one panel (or one set of an agreed set) are refused: that's
  * review-3-pro. Every named model counts, so the price is known before payment and the same request always gets it. */
@@ -219,8 +227,9 @@ export async function reviewCommitment(
   inputChars = 0,
   at: number = Date.now(),
   /** team: a team-allowance call (the owner's own sessions), which may name a new model before they're open.
-   * preset: the review uses a preset, so its prompt is the preset format (REVIEW_PRESET_FORMAT_VERSION). */
-  caller: { team?: boolean; preset?: boolean } = {},
+   * preset: the review uses a preset, so its prompt is the preset format (REVIEW_PRESET_FORMAT_VERSION).
+   * free: a free review. A single one takes no reviewer dearer than the tier's usual one (freeReviewTakes). */
+  caller: { team?: boolean; preset?: boolean; free?: boolean } = {},
   /** Models that may not sit on this panel: a pre-judge's writer, for the review of the brief it wrote. A request
    * naming one, or a default panel holding one, is refused before payment; "rotate" draws without them. A name that
    * the same model answers to (judge.ts ANSWERED_BY) is left out with it. */
@@ -229,7 +238,8 @@ export async function reviewCommitment(
   const rule = longReviewRule(env);
   const long = inputChars > rule.max_chars_for_light_models;
   const light = (m: string) => rule.light_models.includes(m);
-  let pool = modelPool(env);
+  const freeSingle = caller.free === true && tier === "review";
+  let pool = modelPool(env).filter((m) => !freeSingle || freeReviewTakes(env, m, at));
   if (long) {
     pool = pool.filter((m) => !light(m));
     const named = panel === "rotate" || panel === undefined ? [] : (Array.isArray(panel) ? (panel as any[]).flat() : Object.values((panel as any).picks ?? {})).map(String);
@@ -302,6 +312,9 @@ export async function reviewCommitment(
   const own = tier === "review" ? [] : reviewModels(tier, env);
   const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !own.includes(m)))];
   if (news.length && !newModelsOpen(env) && caller.team !== true) throw new Error(newModelsNotOpen(news));
+  const tooDear = freeSingle ? [...new Set(namedModels(panel).filter((m) => !freeReviewTakes(env, m, at)))] : [];
+  if (tooDear.length)
+    throw new Error(`A free single review takes no reviewer that costs more than its usual one (${reviewModels("review", env)[0]}), so not ${tooDear.join(", ")}. GET /reviewers lists the ones it takes (free.single_review_takes); the paid review (POST /review) takes the others too.`);
   // And each is taken only while its price is at or under the dearest model this request could take: the pool, without
   // the light models on a long input (a model the request can't name can't be the one that covers the new model's price).
   // A team-allowance call skips the price cover (his 07:05 Nov 28: team-only until there's a better price): the
