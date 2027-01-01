@@ -457,15 +457,15 @@ export type ReviewVote = {
 /** How each verdict looks in a sentence ("needs changes", "failed"): an answer is held against them (answer-json.ts). */
 const VERDICT_WORDS: Words = REVIEW_VERDICTS.map((says) => ({ says, looks: new RegExp(`^${says.replace("_", "[ _-]")}`, "i") }));
 
-export function parseReview(text: string, criteria?: Criterion[]): Omit<ReviewVote, "reviewer" | "model"> {
-  const { dropped: _dropped, ...v } = parseReviewCapped(text, criteria, REVIEW_LIMITS.maxIssues);
+export function parseReview(text: string, criteria?: Criterion[], given?: string): Omit<ReviewVote, "reviewer" | "model"> {
+  const { dropped: _dropped, ...v } = parseReviewCapped(text, criteria, REVIEW_LIMITS.maxIssues, given);
   return v;
 }
 
 /** parseReview with a chosen issue cap, also saying how many usable issues the cap left out (the multi-part tiers
  * record that in the signed vote, so nothing disappears silently). */
-export function parseReviewCapped(text: string, criteria: Criterion[] | undefined, maxIssues: number): Omit<ReviewVote, "reviewer" | "model"> & { dropped: number } {
-  const parsed: any = readAnswer(text, "verdict", "reviewer", VERDICT_WORDS);
+export function parseReviewCapped(text: string, criteria: Criterion[] | undefined, maxIssues: number, given?: string): Omit<ReviewVote, "reviewer" | "model"> & { dropped: number } {
+  const parsed: any = readAnswer(text, "verdict", "reviewer", VERDICT_WORDS, given);
   const verdict = String(parsed?.verdict ?? "").trim().toLowerCase();
   if (!(REVIEW_VERDICTS as readonly string[]).includes(verdict)) throw new Error("reviewer returned an invalid verdict");
   if (typeof parsed.reasoning !== "string") throw new Error("reviewer returned no reasoning");
@@ -501,7 +501,8 @@ export type ReviewerHow = {
   minTryMs: number;
   /** Taken off the time left when capping a call's limit (the remaining budget less this). */
   callMarginMs: number;
-  parse: (text: string) => Omit<ReviewVote, "reviewer" | "model">;
+  /** Reads the answer; `given` is the message that asked for it, with the work in it. */
+  parse: (text: string, given: string) => Omit<ReviewVote, "reviewer" | "model">;
   /** Claude models: output_config.effort for this call (CLAUDE_REVIEWER_SETTINGS' effort, for Claude Fable). */
   anthropicEffort?: "low" | "medium" | "high";
   /** OpenRouter models: reasoning.effort for this call (review-5x3-max); also lengthens the call's limit to that level's. */
@@ -620,7 +621,7 @@ export async function runOneReviewer(
   timeoutMs = reviewerCallLimitMs(model, timeoutMs, !!how, effortSet?.callTimeoutMs);
   const maxTries = how?.maxTries ?? REVIEWER_MAX_TRIES;
   const minTryMs = how?.minTryMs ?? REVIEWER_MIN_TRY_MS;
-  const parse = how?.parse ?? ((text: string) => parseReview(text, input.criteria));
+  const parse = how?.parse ?? ((text: string, given: string) => parseReview(text, input.criteria, given));
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? sleepMs;
   const deadline = now() + (opts.budgetMs ?? REVIEWER_BUDGET_MS);
@@ -693,7 +694,7 @@ export async function runOneReviewer(
       try {
         const text = answerText(model, data);
         if (cutOff && !readsWhole(text)) throw new Error("cut off"); // said below, as for any cut-off answer
-        v = parse(text);
+        v = parse(text, user);
       } catch (pe: any) {
         if (cutOff) {
           cutOffAfterMs = now() - callStart;
