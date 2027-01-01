@@ -658,7 +658,7 @@ routeTest("§10 item 8: every judge join route's 402 carries the advisory, /host
 
 routeTest("re-read R3: llms.txt gives judge-3's closed reason once", async () => {
   const txt = async (e: any) => (await app.fetch(new Request("https://x/llms.txt"), e, ctx)).text();
-  const line = (t: string) => t.split("\n").find((l) => l.startsWith("- judge-3 ")) ?? "";
+  const line = (t: string) => t.split("\n").find((l) => l.startsWith("- compare-3 ")) ?? "";
   const wait = line(await txt(appEnv({ PANEL_3_MODELS: [LUNA, FLASH].join(",") })));
   assert.match(wait, /judge-3 is closed for now: judge-3 needs a third AI company; agents can name one themselves \(GET \/judge\)\.$/, wait);
   assert.doesNotMatch(wait, /name three/);
@@ -718,6 +718,8 @@ routeTest("re-read R5: GET /reviewers is byte for byte its snapshot, each with i
   // How far the reviewers agreed (Dec 29) added one key, how_far_they_agreed, and nothing else (checked key by key).
   // The free single review's reviewers (Jan 1, 2027) added two keys, free.single_review_takes and free.reviewers, and
   // nothing else (checked key by key). The list follows the day's prices: no row of prices.ts changes it after Jan 1, 2027.
+  // The compare tiers' words (Jan 1, 2027: evaluators, not judges) changed two values, opt_in_note and new_models_note, and
+  // nothing else (checked key by key).
   const snap = await readFile(new URL("./fixtures/reviewers-new-models.json", import.meta.url), "utf8");
   const res = await app.fetch(new Request("https://x/reviewers"), { ...(await shippedVars()) }, ctx);
   // A deliberate change to reviews or their settings must regenerate the snapshot (and say why).

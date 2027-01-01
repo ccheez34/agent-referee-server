@@ -462,13 +462,13 @@ routeTest("new models: the routes list them (GET /reviewers and GET /judge), eac
   assert.deepEqual(r.new_models, NEW);
   assert.equal(r.new_models_open, false, "shipped switched off");
   assert.match(r.new_models_note, /While new_models_open is false they aren't offered yet: the service is trying them first, and a request that names one is refused before payment \(the ones on the default panel of review-3, review-3-pro or review-5 are the exception on that tier: naming one is taken as the default is\)/);
-  assert.match(r.new_models_note, /On review and review-3 they're never drawn by "rotate", and never a default except where the service decided it after its own trials \(tiers\["review-3"\]\.models gives review-3's default panel; review-5 has its own default and "rotate" pool, which tiers\["review-5"\] gives\); they don't judge until they pass a judge trial, and aren't taken on the multi-part tiers/);
+  assert.match(r.new_models_note, /On review and review-3 they're never drawn by "rotate", and never a default except where the service decided it after its own trials \(tiers\["review-3"\]\.models gives review-3's default panel; review-5 has its own default and "rotate" pool, which tiers\["review-5"\] gives\); they don't compare positions in a match until they pass a trial for it, and aren't taken on the multi-part tiers/);
   assert.equal((await (await app.fetch(new Request("https://x/reviewers"), { ...env, ...OPEN }, ctx)).json()).new_models_open, true);
   for (const m of NEW) assert.ok(!r.model_pool.includes(m) && !r.opt_in_models.includes(m), `${m} in another list`);
   assert.deepEqual(r.opt_in_models, optInModels({}), "opt_in_models keeps its form");
   const j = await (await app.fetch(new Request("https://x/judge"), env, ctx)).json();
   assert.deepEqual(j.new_models, [], "no new model has passed a judge trial");
-  assert.match(j.new_models_note, /passed a judge trial: only they may judge/);
+  assert.match(j.new_models_note, /passed a trial as an evaluator: only they may compare positions/);
   for (const m of NEW) assert.ok(!j.model_pool.includes(m) && !j.opt_in_models.includes(m));
   const trialed = await (await app.fetch(new Request("https://x/judge"), { ...env, TRIALED_JUDGES: HYDROGEN }, ctx)).json();
   assert.deepEqual(trialed.new_models, [HYDROGEN]);
