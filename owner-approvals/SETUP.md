@@ -131,7 +131,7 @@ Your page works. The gate comes next.
 - **A new version of this page:** put its files into the folder and do part B again. If it asks `Would you like to continue?` because something was changed in the dashboard, type `y`. Your token, your policy and your key stay as they are.
 - **Somebody may know your token:** tap Freeze at once. Then set a new token as in part C (tap the old `OWNER_TOKEN` to change it), put the new one in the page's first box, tap **Revoke every live approval**, and Unfreeze.
 - **Your phone is lost:** use another phone, or a computer that no agent works on. Open your password manager there with what stands on the paper, sign in to Cloudflare with a backup code, change that password, set up two-factor sign-in again, and set a new token. Then freeze and revoke as above.
-- **Somebody got into your Cloudflare account:** nothing in it can be trusted any more, the page's key least of all. Take the gate off at once, as its own guide says: it would go on trusting that key. Then start at part A with a new account, and set the gate up again with the new address and the new `key_id`.
+- **Somebody got into your Cloudflare account:** nothing in it can be trusted any more, the page's key least of all. Take the gate off at once, as its own guide says: it would go on trusting that key. Then start at part A with a new account, and set the gate up again with the new address and the new `key_id`. If your rules are signed too (the kit's read-only rules folder), take everything off first, by page 5 of the kit's guide: those rules carry the old key's signature, and a new gate won't take them.
 
 ## Take it off again
 
