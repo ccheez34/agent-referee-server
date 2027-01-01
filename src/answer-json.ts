@@ -8,8 +8,9 @@
 // Reading never means choosing. The work under review is untrusted, and an answer may quote a ready-made one out of it.
 // So an object counts only when no other answer can be meant: the text around it gives no other one, in whatever way it
 // is written, and neither does a field inside it; it isn't part of a broken object; nothing after it looks like its own
-// torn-off end or the start of another; and one that had to be looked for doesn't stand in the work already. Otherwise the
-// answer counts as unreadable, and the caller asks again, as it does for any answer it can't use.
+// torn-off end or the start of another; and one that had to be looked for can't come out of the work: it doesn't stand
+// there, and the work doesn't so much as name the answer's key. Otherwise the answer counts as unreadable, and the caller
+// asks again, as it does for any answer it can't use.
 
 type Read = { ok: true; value: any } | { ok: false };
 const NO: Read = { ok: false };
@@ -121,7 +122,7 @@ function othersAround(piece: string, key: string, words: Words, own: string | un
 }
 
 /** Whether a field of an answer gives another one, however deep it stands and whatever else its name holds:
- * {"verdict": "pass", "final_verdict": "fail"}, {"verdict": "pass", "review": {"verdict": "fail", ...}}. */
+ * {"verdict": "pass", "verdict_of_all": "fail"}, {"verdict": "pass", "review": {"verdict": "fail", ...}}. */
 function othersInside(value: any, key: string, words: Words, own: string | undefined, depth = 0): boolean {
   if (!value || typeof value !== "object" || depth > 60) return false;
   const holdsKey = new RegExp(key, "i");
@@ -163,11 +164,11 @@ const lettersOf = (s: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
-/** Whether an answer's reasoning stands in what the model was `given` to read, also when it is shortened with dots: as a
- * field of that name, or in any other place when it is long enough to be no chance. Then the answer is a quote. */
-function isQuote(reasoning: unknown, given: string): boolean {
+/** Whether an answer's reasoning stands in what the model was given to `read` (its letters alone), also when it is shortened
+ * with dots: as a field of that name, or in any other place when it is long enough to be no chance. Then the answer is a
+ * quote. */
+function isQuote(reasoning: unknown, read: string): boolean {
   if (typeof reasoning !== "string") return false;
-  const read = lettersOf(given);
   const stands = (s: string) => s.split(/\.{3,}|\u2026/).every((part) => read.includes(lettersOf(part)));
   return stands(`reasoning ${reasoning}`) || (lettersOf(reasoning).length >= 20 && stands(reasoning));
 }
@@ -175,8 +176,9 @@ function isQuote(reasoning: unknown, given: string): boolean {
 /**
  * The answer: the one object that carries `key`. `words` are what the key can say: an answer that says one thing in its
  * object and another beside it isn't one answer. `given` is what the model was asked to read: an answer that had to be
- * looked for, and that stands there already, is a quote. Throws "<who> returned more than one answer" when a second one is
- * or may be there, and "<who> returned unparseable output" when none can be read. The same answer given twice is one.
+ * looked for, and that stands there already, is a quote, and where `given` names the key itself none is looked for. Throws
+ * "<who> returned more than one answer" when a second one is or may be there, and "<who> returned unparseable output" when
+ * none can be read. The same answer given twice is one.
  */
 export function readAnswer(text: string, key: string, who: string, words: Words = [], given = ""): any {
   const none = () => new Error(`${who} returned unparseable output`);
@@ -184,7 +186,12 @@ export function readAnswer(text: string, key: string, who: string, words: Words 
   const found = first.ok ? [{ from: text.indexOf("{"), to: text.lastIndexOf("}"), value: first.value }] : lookFor(text, key);
   if (!found.length) throw none();
   const [{ to, value }] = found;
-  if (!first.ok && isQuote(value.reasoning, given)) throw none();
+  if (!first.ok) {
+    // A quote is known by its reasoning, but not when the model tells it in words of its own or shortens it by a word. A work
+    // that holds an answer, or asks for one, nearly always names the key. So where it does, nothing looked for counts.
+    const read = lettersOf(given);
+    if (read.includes(lettersOf(key)) || isQuote(value.reasoning, read)) throw none();
+  }
   let same = true;
   if (found.length > 1) {
     try {
