@@ -3,8 +3,9 @@
 // they run anywhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-import { APPROVAL_FORMAT, ApprovalStore, BASELINE_ACTIONS, DEFAULT_ACTIONS, canonicalJson, handle, keyIdOf, parseApproval, parsePolicy, verifyRecord } from "../owner-approvals/src/approvals.ts";
+import { APPROVAL_FORMAT, ApprovalStore, BASELINE_ACTIONS, DEFAULT_ACTIONS, canonicalJson, handle, keyIdOf, parseApproval, parsePolicy, signRecord, verifyRecord } from "../owner-approvals/src/approvals.ts";
 import { PAGE, pageResponse } from "../owner-approvals/src/page.ts";
 import { canonicalJson as agentRefereeCanonical } from "../src/logic.ts";
 
@@ -381,7 +382,7 @@ test("review 2: the store never drops a record to make room; it refuses new appr
   assert.equal(before.length, 981);
   // 20 more would pass 1000: refused, nothing dropped, the revocation still there.
   const full = await go(e, "/approve", { ...deploy, count: 20, target: "npm:one-too-many" }, OWNER);
-  assert.deepEqual([full.status, /nothing is dropped/i.test(full.body.error)], [409, true]);
+  assert.deepEqual([full.status, /nothing is dropped.*a revocation takes room too.*7 days past their expiry/i.test(full.body.error)], [409, true]);
   const after = (await go(e, "/approvals")).body.approvals;
   assert.equal(after.length, 981);
   assert.ok(after.some((r: any) => r.payload.type === "revocation" && r.payload.nonce === first), "the revocation is still on file");
@@ -511,9 +512,9 @@ class El {
     return [this.textContent, ...this.kids.map((k) => k.text)].filter(Boolean).join(" ");
   }
 }
-/** Opens the page on a service. `lose` drops the answer of the next request after the service has done it. */
+/** Opens the page on a service. `lose` drops the answer of the next request after the service has done it; `other` has somebody else answer it, with that status. */
 function openPage(e: any) {
-  const made: El[] = [], calls: { path: string; body: any; bar: string[] }[] = [], net = { lose: false }, timers: { f: () => void; ms: number }[] = [];
+  const made: El[] = [], calls: { path: string; body: any; bar: string[] }[] = [], net = { lose: false, other: 0 }, timers: { f: () => void; ms: number }[] = [];
   const byId = new Map([...PAGE.matchAll(/<(\w+)[^>]*?\sid="(\w+)"([^>]*)>/g)].map(([, tag, id, rest]) => {
     const el = new El(tag);
     if (tag === "input") el.value = /value="([^"]*)"/.exec(rest)?.[1] ?? "";
@@ -530,6 +531,7 @@ function openPage(e: any) {
     assert.ok(document.querySelectorAll("button").every((b) => b.disabled), "every button is off while a request is out");
     const r = await handle(new Request(`https://approvals.example${path}`, init), e, pageResponse);
     if (net.lose) throw ((net.lose = false), new TypeError("Failed to fetch"));
+    if (net.other) return ((status) => ((net.other = 0), new Response("<!doctype html><title>Limited</title>", { status })))(net.other);
     return r;
   };
   new Function("document", "fetch", "setTimeout", PAGE.split("<script>")[1].split("</script>")[0])(document, fetch, (f: () => void, ms: number) => timers.push({ f, ms }));
@@ -544,6 +546,7 @@ function openPage(e: any) {
       await b.onclick!();
     },
     off: (id: string) => $(id).disabled,
+    value: (id: string) => $(id).value,
     /** The page's own timers run out; says how long they were. */
     wait: () => timers.splice(0).map((t) => (t.f(), t.ms)),
     bar: () => [$("say").textContent, $("say").className],
@@ -567,7 +570,7 @@ test("the page says what each tap did: a refusal keeps its reason, though the li
   assert.deepEqual(p.calls[0].bar, ["...", ""], "while it waits the bar has no colour");
   p.type("t", OWNER);
   await p.press("ls");
-  assert.deepEqual(p.bar(), ["Policy: not set yet (fill in Policy below). Live approvals: 0.", DONE]);
+  assert.deepEqual(p.bar(), ["Policy: not set yet (fill in the Policy box). Live approvals: 0.", DONE]);
   p.type("p", "my gate 1");
   p.type("pm", "builder, reviewer");
   await p.press("pv");
@@ -671,8 +674,9 @@ test("the setup guide quotes the page word for word: its parts E and F, done as 
   await p.press("pv");
   quoted(p.bar());
   p.type("m", "agent");
-  p.type("a", "deploy");
+  p.type("a", "delete");
   p.type("g", "test-step-1");
+  assert.ok(guide.includes("the action `delete`. As the target, type `test-step-1`"));
   await p.press("go");
   const [says, until] = p.bar()[0].split(/(?<= until) /);
   quoted([says, p.bar()[1]]);
@@ -764,4 +768,139 @@ test("an owner token shorter than 32 characters opens nothing, and the service s
     assert.deepEqual([r.status, r.body.error], [401, says]);
   }
   assert.equal((await go((await env({ OWNER_TOKEN: "s".repeat(32) })).e, "/status", {}, "s".repeat(32))).status, 200);
+});
+
+test("the policy's approval_max_hours holds the whole way: from its box into the store, on the screen, and for what is signed", async () => {
+  const { e } = await env();
+  const p = openPage(e);
+  p.type("t", OWNER);
+  p.type("p", "my-gate-1");
+  p.type("pm", "builder, reviewer,");
+  p.type("ph", "3");
+  await p.press("pv");
+  assert.match(p.list(), /seats builder, reviewer, at most 3 hours\./);
+  assert.equal((await go(e, "/status", {}, OWNER)).body.policy.max_hours, 3);
+  const sign = (hours?: number) => go(e, "/approve", { member: "builder", action: "deploy", target: "x", expires_in_hours: hours }, OWNER);
+  assert.deepEqual([(await sign(3.25)).status, (await sign(3)).status], [400, 200]);
+  assert.equal(p.value("h"), "2", "a choice within the limit stays");
+  // A shorter limit than the two hours that the page begins with: the box takes the limit, so the next tap isn't refused.
+  p.type("g", "test-step-1");
+  p.net.lose = true;
+  await p.press("go");
+  p.type("ph", "1");
+  await p.press("pv");
+  assert.equal(p.value("h"), "1");
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed: builder may do this once until /, "another time is another approval, not the first one again");
+  const { issued_at, expires_at } = (await sign()).body.approval.payload;
+  assert.equal(Date.parse(expires_at) - Date.parse(issued_at), 3_600_000, "without a time it is two hours, or the limit where that is shorter");
+});
+
+test("the page: after an answer that got lost, a changed box asks for another approval; the actions and the sha256 go the whole way too", async () => {
+  const { e } = await env();
+  const p = openPage(e);
+  const sha = "0a".repeat(32);
+  p.type("t", OWNER);
+  p.type("p", "my-gate-1");
+  p.type("pm", "builder, reviewer");
+  p.type("pa", "deploy, publish, payment, delete, secret, install, rule_change, send_mail");
+  await p.press("pv");
+  assert.deepEqual(p.options("a").slice(-2), ["rule_change", "send_mail"]);
+  p.type("g", "test-step-1");
+  for (const [box, text] of [["m", "reviewer"], ["a", "send_mail"], ["g", "test-step-2"], ["v", sha], ["c", "2"], ["h", "1"]] as const) {
+    p.net.lose = true;
+    await p.press("go");
+    p.type(box, text);
+    await p.press("go");
+    assert.match(p.bar()[0], /^Signed: /, `${box}: another approval, not the first one again and no refusal`);
+    p.wait();
+  }
+  const last = (await go(e, "/status", {}, OWNER)).body.live.at(-1).payload;
+  assert.deepEqual([last.member, last.action, last.target, last.target_sha256], ["reviewer", "send_mail", "test-step-2", sha]);
+  assert.match(p.rows().at(-1)!.text, /^reviewer \| send_mail \| test-step-2 \| sha256 0a0a0a0a0a0a\.\.\. \| until /);
+});
+
+test("nothing that can be pressed stands below the list, so no button moves when the list gets longer or shorter", () => {
+  const below = PAGE.slice(PAGE.indexOf('<div id="list">'), PAGE.indexOf("<script>"));
+  assert.ok(below.length > 20 && below.length < PAGE.length && !/<(button|input|select)\b/.test(below), below);
+});
+
+test("when only the answer got lost behind the page, or somebody else answers, the page says that it may be done; a token that can't be sent isn't", async () => {
+  const { store, e } = await env();
+  await go(e, "/policy", POL, OWNER);
+  const p = openPage(e);
+  p.type("t", OWNER);
+  await p.press("ls");
+  p.type("g", "test-step-1");
+  const AGAIN = " It may be done or not: tap the same button again, nothing is done twice.";
+  // The store signs, and its answer doesn't reach the front.
+  const real = store.fetch.bind(store);
+  const lost = (what: string) => (store.fetch = async (r: Request) => { const a = await real(r); if (r.url.endsWith(what)) throw new Error("wire cut"); return a; });
+  lost("/approve");
+  await p.press("go");
+  assert.deepEqual(p.bar(), ["The approvals store didn't answer: wire cut." + AGAIN, REFUSED]);
+  store.fetch = real;
+  assert.equal(p.rows().length, 1, "the list shows what was done all the same");
+  await p.press("go");
+  assert.match(p.bar()[0], /^Signed before, nothing new: /);
+  // A list that can't be read: nothing was to be done, so the page doesn't say that it may be.
+  lost("/list");
+  await p.press("ls");
+  assert.deepEqual(p.bar(), ["Not done: The approvals store didn't answer: wire cut.", REFUSED]);
+  lost("/freeze");
+  await p.press("fz");
+  assert.deepEqual(p.bar(), ["The approvals store didn't answer: wire cut." + AGAIN, REFUSED]);
+  store.fetch = real;
+  assert.match(p.list(), /^FROZEN\. /);
+  // Cloudflare answers with a page of its own, for example past the day's limit.
+  const other = "Cloudflare answered in this page's place (429). If that stays, your Cloudflare account shows why.";
+  p.net.other = 429;
+  await p.press("fz");
+  assert.deepEqual(p.bar(), [other + AGAIN, REFUSED]);
+  p.net.other = 429;
+  await p.press("ls");
+  assert.deepEqual(p.bar(), ["Not done: " + other, REFUSED]);
+  // A browser can't put a curly quote into a request's header: that isn't the connection's fault.
+  const before = p.calls.length;
+  p.type("t", `${OWNER}\u201d`);
+  await p.press("ls");
+  assert.deepEqual([p.bar(), p.calls.length], [["Your owner token has a character in it that can't be sent, for example a curly quote. Type it again.", REFUSED], before]);
+  p.type("t", `${OWNER}\u00e9`);
+  await p.press("ls");
+  assert.deepEqual(p.bar(), ["Refused: That isn't the owner's token.", REFUSED], "a letter that can be sent is");
+});
+
+test("an approval that has ended isn't live, a request id is free again after a day, and a record that its own key doesn't verify never leaves", async () => {
+  const { store, e } = await env();
+  await go(e, "/policy", POL, OWNER);
+  const ask = { ...deploy, request_id: "yesterdays-request" };
+  store.now = () => Date.now() - 25 * 3_600_000;
+  const first = (await go(e, "/approve", ask, OWNER)).body.approval.payload.nonce;
+  const status = (await go(e, "/status", {}, OWNER)).body;
+  assert.deepEqual([status.live.length, status.records], [0, 1]);
+  store.now = () => Date.now();
+  const again = await go(e, "/approve", ask, OWNER);
+  assert.deepEqual([again.status, again.body.repeat, again.body.approval.payload.nonce !== first], [200, undefined, true]);
+  const pair = async () => (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const other = Buffer.from(await crypto.subtle.exportKey("raw", (await pair()).publicKey)).toString("base64");
+  await assert.rejects(signRecord({ nonce: "x" }, { key: (await pair()).privateKey, publicKey: other }), /didn't verify/);
+});
+
+test("small ones: zeros in a sha256, a bad name between two right ones, half of a set taken back, an address that isn't there, how the key gets its id", async () => {
+  const { e } = await env();
+  await go(e, "/policy", POL, OWNER);
+  const sha = "0123456789abcdef".repeat(4);
+  const r = parseApproval({ ...deploy, target_sha256: sha });
+  assert.equal(r.ok && r.value.target_sha256, sha);
+  assert.equal(parsePolicy({ ...POL, members: ["1.0", "a b", "2.0"] }).ok, false);
+  const two = { ...deploy, count: 2, request_id: "one-of-two-revoked" };
+  const { approvals } = (await go(e, "/approve", two, OWNER)).body;
+  await go(e, "/revoke", { nonce: approvals[1].payload.nonce }, OWNER);
+  assert.equal((await go(e, "/approve", two, OWNER)).status, 409, "a set isn't given back once one of it is revoked");
+  const one = { ...deploy, request_id: "another-action-or-sha" };
+  assert.equal((await go(e, "/approve", one, OWNER)).status, 200);
+  for (const other of [{ action: "publish" }, { target_sha256: sha }]) assert.match((await go(e, "/approve", { ...one, ...other }, OWNER)).body.error, /already used for a different approval/);
+  assert.deepEqual([(await go(e, "/nothing", deploy, OWNER)).status, (await go(e, "/approvals")).body.approvals.length], [404, 4]);
+  const key = (await go(e, "/pubkey")).body;
+  assert.equal(key.key_id, createHash("sha256").update(Buffer.from(key.public_key, "base64")).digest("hex").slice(0, 16));
 });

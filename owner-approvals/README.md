@@ -1,6 +1,6 @@
 # Owner approvals: one place to say yes
 
-A small web page of your own, for people who let AI agents work for them. Some steps should happen only when you say so: a deploy, a payment, a delete. You approve one exact step here, from your phone and for a limited time. The page signs the approval, and the gate beside your agent checks the signature before it lets the step through.
+A small web page of your own, for people who let AI agents work for them. Some steps should happen only when you say so: a deploy, a payment, a delete. You approve one exact step here, from your phone and for a limited time. The page signs the approval, and the gate beside your agent checks the signature before it says yes to the step.
 
 - **To set it up from nothing,** on Windows and a phone, in 30 to 45 minutes: [SETUP.md](SETUP.md).
 - **The gate** is in [agent-referee-mcp](https://github.com/ccheez34/agent-referee-mcp) (`gate/README.md`). It works with agents from any AI company. The records that this page signs are in that gate's format, `agent-referee-owner-approval-v2`: each approval names the seat it is for (an agent's name at its gate) and is used once.
@@ -10,7 +10,7 @@ A small web page of your own, for people who let AI agents work for them. Some s
 ## What it does
 
 **For you.** Everything but opening the page needs your token:
-- `GET /`: the page, made for a phone. It loads nothing from elsewhere, never stores the token, and shows answers as plain text. A token pasted into another box by mistake is refused, never signed or shown. One sentence says what each tap did, or why something was refused. Every button is off while a request is out, and "Sign" rests for three seconds after an approval, so a double tap can't make two. If an answer gets lost, the same tap gets the first approval back.
+- `GET /`: the page, made for a phone. It loads nothing from elsewhere, never stores the token, and shows answers as plain text. A token pasted into another box by mistake is refused, never signed or shown. One sentence says what each tap did, or why something was refused. Every button is off while a request is out, and "Sign" rests for three seconds after an approval, so a double tap can't make two. The list stands at the end, so no other button moves when it changes. If an answer gets lost, the same tap gets the first approval back.
 - `POST /approve`: signs `{format, type: "approval", member, action, target, target_sha256, policy_version, issued_at, expires_at, nonce, max_uses: 1}`.
   - `member`: the seat it's for, one of the policy's `members`. The gate of another seat refuses it.
   - `action`: one of the policy's owner-only actions.
@@ -32,7 +32,7 @@ A small web page of your own, for people who let AI agents work for them. Some s
 - **The store builds and signs every record itself,** with its own clock and nonce, within the limits, under the policy in force, and never while frozen. It signs nothing that it is handed.
 - **Each action runs as one turn,** so approvals, revocations and a freeze never mix. When storage fails, it answers in words and nothing is approved.
 - **Nothing is dropped to make room.** Approvals are kept for 7 days past their expiry and revocations for 8 days, so a revocation always outlives its approval. Past 1,000 records the store refuses new approvals; revocations are always stored.
-- **There is no lockout on wrong tokens.** A token of 32 or more random characters can't be guessed, and a lockout would let anybody keep you from revoking. A shorter token is never accepted.
+- **There is no lockout on wrong tokens.** A token of 32 or more random characters can't be guessed, and a lockout would let anybody keep you from revoking. A shorter token is never accepted. Let a password manager make it: one of ordinary words would also block every target that has 16 letters of it in a row.
 
 ## Limits to know
 

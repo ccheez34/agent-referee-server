@@ -2,12 +2,12 @@
 
 For one person with a phone and a Windows 11 computer. It takes 30 to 45 minutes and costs nothing.
 
-**What you get:** a small web page of your own. When an AI agent wants to do something that only you may allow, you approve it there, from your phone. The page signs your approval, and the gate on your computer (you set it up next) lets that one step through, once.
+**What you get:** a small web page of your own. When an AI agent wants to do something that only you may allow, you approve it there, from your phone. The page signs your approval, and the gate on your computer (you set it up next) says yes to that one step, once.
 
 **One rule above all: your Cloudflare account and your token stay on your phone.** Never sign in to that account, and never type the token, on the computer where your agents work. Whoever has either one can approve in your name.
 
 **You need**
-- a phone with an authenticator app, and with a password manager that isn't also on that computer. Chrome, Edge and iCloud show your phone's passwords on your computer too: if yours does, use a separate app. When the phone's browser offers to save a password from this guide, say no.
+- a phone with an authenticator app, and with a password manager that isn't also on that computer. Chrome, Edge and iCloud show your phone's passwords on your computer too: if yours does, use a separate app. Two free ones for iPhone and Android, if you have none: Google Authenticator for the codes, and Bitwarden for the passwords. Install them on the phone only. When the phone's browser offers to save a password from this guide, say no.
 - the computer, with Windows 11.
 - this folder, copied to your user folder as `approvals-page`, so that this file is `C:\Users\<you>\approvals-page\SETUP.md` (`%USERPROFILE%` in File Explorer's address bar opens your user folder). Don't put it inside a folder that you have connected to a chat: an agent could change the page before you put it online.
 - this guide twice: on your phone, to read, and open on the computer, to copy the commands from (right-click `SETUP.md`, Open with, Notepad). Part B asks you to close your AI apps.
@@ -99,7 +99,7 @@ The `key_id` is what you type when you set up the gate. It is no secret.
 1. Open your page's address on the phone, now without `/pubkey`, and bookmark it.
    - **You see:** a page called "Owner approvals". A bar at the bottom of the screen will tell you what each tap did: green when it was done, red when it was refused.
 2. Put the token in the first box, scroll down, and tap **Show them**.
-   - **You see in the bar:** `Policy: not set yet (fill in Policy below). Live approvals: 0.`
+   - **You see in the bar:** `Policy: not set yet (fill in the Policy box). Live approvals: 0.`
    - **If it says** `No owner token is set on this service`: part C isn't finished. Look whether you tapped Deploy, and whether the name is exactly `OWNER_TOKEN`.
    - **If it says** `That isn't the owner's token`: copy the token from your password manager again. If it still says so, do steps 2 and 3 of part C again: the token may have been saved there with a mistake.
    - **If it says** that the token is shorter than 32 characters: do part C again with a longer one.
@@ -113,14 +113,16 @@ The `key_id` is what you type when you set up the gate. It is no secret.
 
 ## F. Try it (phone, 3 minutes)
 
-1. Scroll up to **Approve**. (If you have closed the page: the token in the first box, then **Show them**.) Choose the seat `agent` and the action `deploy`. As the target, type `test-step-1`. Leave the rest. Tap **Sign this approval**.
+1. Scroll up to **Approve**. (If you have closed the page: the token in the first box, then **Show them**.) Choose the seat `agent` and the action `delete`. As the target, type `test-step-1`. Leave the rest. Tap **Sign this approval**. Nothing gets deleted: this only tries the page.
    - **You see in the bar:** `Signed: agent may do this once until` and a time two hours from now.
-2. Scroll down. The approval stands in the list. Tap **Revoke** under it.
-   - **You see in the bar:** `Revoked: agent, deploy test-step-1.` The list says `Live approvals: 0.`
-3. Tap **Freeze**, then **Unfreeze**.
+2. Scroll to the end of the page. The approval stands in the list there. Tap **Revoke** under it.
+   - **You see in the bar:** `Revoked: agent, delete test-step-1.` The list says `Live approvals: 0.`
+3. Scroll up to **Emergency**. Tap **Freeze**, then **Unfreeze**.
    - **You see in the bar:** `Frozen: every gate refuses every owner-only step until you unfreeze.` The list begins with `FROZEN.` Then `Unfrozen: live approvals count again.`
 4. Now without the token: type `test` into the first box and tap **Show them**.
    - **You see in the bar,** in red: `Refused: That isn't the owner's token.` Nobody gets any further without it. Close the page.
+
+**For a real step later,** the agent tells you the action and the target, and sometimes a long code, the sha256. Put them into the boxes exactly as they stand there: the gate compares every letter. The code is no secret, so you can send it to your phone in any way you like. Before you sign, compare its first and last six characters with the window on the computer. Then tell the agent that you have signed.
 
 Your page works. The gate comes next.
 
@@ -129,7 +131,7 @@ Your page works. The gate comes next.
 - **A new version of this page:** put its files into the folder and do part B again. If it asks `Would you like to continue?` because something was changed in the dashboard, type `y`. Your token, your policy and your key stay as they are.
 - **Somebody may know your token:** tap Freeze at once. Then set a new token as in part C (tap the old `OWNER_TOKEN` to change it), put the new one in the page's first box, tap **Revoke every live approval**, and Unfreeze.
 - **Your phone is lost:** use another phone, or a computer that no agent works on. Open your password manager there with what stands on the paper, sign in to Cloudflare with a backup code, change that password, set up two-factor sign-in again, and set a new token. Then freeze and revoke as above.
-- **Somebody got into your Cloudflare account:** nothing in it can be trusted any more, the page's key least of all. Take the page's address and key out of the gate's policy at once. Then start at part A with a new account: the gate gets the new address and the new key.
+- **Somebody got into your Cloudflare account:** nothing in it can be trusted any more, the page's key least of all. Take the gate off at once, as its own guide says: it would go on trusting that key. Then start at part A with a new account, and set the gate up again with the new address and the new `key_id`.
 
 ## Take it off again
 

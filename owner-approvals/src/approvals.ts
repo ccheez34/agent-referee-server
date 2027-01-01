@@ -26,7 +26,7 @@ const KEEP_MS = 7 * 86_400_000; // approvals: 7 days past their expiry
 // Revocations: 8 days past issue. An approval lasts at most a day, so its revocation is always kept at least as long.
 const KEEP_REVOCATION_MS = 8 * 86_400_000;
 // The store refuses new approvals past this many records on file (a record is on file until its keep time ends), so a
-// revocation is never dropped to make room: the owner revokes or waits instead.
+// revocation is never dropped to make room: the owner waits instead.
 // Revocations aren't capped, but each needs an approval on file and an approval gets one revocation, so the list holds
 // at most twice this; at about 600 bytes a record that's about 1.2 MB, under a SQLite-backed Durable Object's 2 MiB
 // for one stored value (the size is tested).
@@ -229,7 +229,7 @@ export class ApprovalStore {
             if (revoked || Date.parse(String(p.expires_at)) <= now) return { status: 409, body: { error: "This request id's approval was revoked or has expired. Send a new request id. Nothing new was approved." } };
             return { status: 200, body: { approval: firsts[0], approvals: firsts, repeat: true } };
           }
-          if (list.length + v.count > MAX_RECORDS) return { status: 409, body: { error: `The store holds ${list.length} records of ${MAX_RECORDS}; nothing is dropped to make room. Revoke or let old approvals age out (7 days past expiry). Nothing was approved.` } };
+          if (list.length + v.count > MAX_RECORDS) return { status: 409, body: { error: `The store holds ${list.length} records of ${MAX_RECORDS}; nothing is dropped to make room, and a revocation takes room too. Old ones leave by themselves, 7 days past their expiry. Nothing was approved.` } };
           const issued_at = new Date(now).toISOString();
           const expires_at = new Date(now + Math.round(v.hours * 3_600_000)).toISOString();
           const records: Envelope[] = [];
@@ -320,13 +320,15 @@ export class ApprovalStore {
 }
 
 const store = (env: Env) => env.APPROVALS.get(env.APPROVALS.idFromName("global"));
-// The store's answer, status and all; a store that can't be reached or answers nothing readable is a 503 in words.
+// The store's answer, status and all; a store that can't be reached or answers nothing readable is a 503 in words. When
+// it was to change something, it may have done so and only its answer got lost: `unsure` says that to the page.
 const ask = async (env: Env, action: string, body?: unknown): Promise<{ status: number; body: any }> => {
   try {
     const r = await store(env).fetch(`https://store/${action}`, body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) });
     return { status: r.status, body: await r.json() };
   } catch (e: any) {
-    return { status: 503, body: { error: `The approvals store didn't answer: ${String(e?.message ?? e).slice(0, 200)}.` } };
+    const error = `The approvals store didn't answer: ${String(e?.message ?? e).slice(0, 200)}.`;
+    return { status: 503, body: body === undefined ? { error } : { error, unsure: true } };
   }
 };
 const pass = async (env: Env, action: string, body: unknown) => {
@@ -381,14 +383,10 @@ export async function handle(req: Request, env: Env, page: () => Response): Prom
     const f = await ask(env, "freeze", { on: body.on });
     return f.status === 200 ? json(200, { frozen: body.on }) : json(f.status, f.body);
   }
-  if (path === "/policy") {
-    // The gate policy's version (an approval made under another one doesn't count), its seats, its owner-only actions
-    // and its approval_max_hours, as the owner copies them from the policy file. Checked again inside the store.
-    const parsed = parsePolicy(body);
-    if (!parsed.ok) return json(400, { error: parsed.error });
-    return pass(env, "set-policy", parsed.value);
-  }
-  // Revoking and approving are decided inside the store, in one turn each.
+  // The rest is decided inside the store, in one turn each. A policy is the gate policy's version (an approval made under
+  // another one doesn't count), its seats, its owner-only actions and its approval_max_hours, as the owner copies them
+  // from the policy file.
+  if (path === "/policy") return pass(env, "set-policy", body);
   if (path === "/revoke") return pass(env, "revoke", body);
   return pass(env, "approve", body);
 }
