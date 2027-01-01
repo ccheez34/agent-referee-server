@@ -526,7 +526,7 @@ test("a store that fails is said so, and nothing is half done", async () => {
   p.state.broken = true;
   for (const wish of wishes) {
     const r = await p.does(p.main, wish);
-    assert.deepEqual([r.status, r.body], [503, { error: "The page's store didn't answer (the disk is full). Look at the list before you try again." }], wish.do);
+    assert.deepEqual([r.status, r.body], [503, { error: "The page's store didn't answer (the disk is full). Press the same button again: nothing is done twice." }], wish.do);
   }
   assert.deepEqual(p.state.kept, before);
   p.state.broken = false;
@@ -639,7 +639,7 @@ async function browse(p: any, phones: Phone[], address = `${PAGE}/`, able = true
   assert.equal(at, root, "every tag is closed");
   const url = new URL(address), location = { host: url.host, hostname: url.hostname, origin: url.origin, hash: url.hash }, heard: Record<string, () => void> = {};
   const $ = (id: string) => root.all.find((e) => e.id === id) ?? assert.fail(`the page has no "${id}"`);
-  const ticks: (() => void)[] = [], net = { lose: false, quiet: false }, sent: { path: string; body: any }[] = [], asked: any[] = [], out: string[] = [];
+  const ticks: (() => void)[] = [], rests: (() => void)[] = [], net = { lose: false, quiet: false, slow: false, rested: 0 }, sent: { path: string; body: any }[] = [], asked: any[] = [], out: string[] = [];
   const buttons = () => root.all.filter((e) => e.tag === "button");
   const no = (name: string) => Object.assign(new Error("the browser's own words"), { name });
   const document = {
@@ -673,7 +673,8 @@ async function browse(p: any, phones: Phone[], address = `${PAGE}/`, able = true
     },
   };
   const world: Record<string, unknown> = {
-    document, location, fetch, setInterval: (f: () => void, ms: number) => (assert.equal(ms, 5000), ticks.push(f)), window: able ? { PublicKeyCredential: true } : {}, scrollTo: () => {}, addEventListener: document.addEventListener,
+    document, location, fetch, setInterval: (f: () => void, ms: number) => (assert.equal(ms, 5000), ticks.push(f)),
+    setTimeout: (f: () => void, ms: number) => (assert.equal(ms, 1000), net.rested++, net.slow ? rests.push(f) : setImmediate(f)), window: able ? { PublicKeyCredential: true } : {}, scrollTo: () => {}, addEventListener: document.addEventListener,
     history: { replaceState: (_a: unknown, _b: string, path: string) => ((location.hash = ""), out.push(path)) },
     navigator: { credentials, clipboard: { writeText: async (t: string) => void out.push(t) } },
   };
@@ -688,7 +689,7 @@ async function browse(p: any, phones: Phone[], address = `${PAGE}/`, able = true
     await settle();
   };
   return {
-    $, press, sent, asked, out, net, phones, settle, document,
+    $, press, sent, asked, out, net, phones, settle, document, rests, buttons,
     type: (id: string, v: string) => void ($(id).value = v),
     choose: async (id: string, v: string) => (($(id).value = v), $(id).onchange!(), settle()),
     link: async (hash: string) => ((location.hash = hash), heard.hashchange(), settle()),
@@ -775,7 +776,7 @@ test("the page's script: from nothing to a key, a spare and a spare that has sig
   await a.tick();
   assert.deepEqual([looks() - before, a.parts()], [1, "card"], "never while a card is on the screen");
   await a.press("sign");
-  assert.deepEqual([a.parts(), a.bar()], ["card", ["Nothing was signed: your phone's question was closed, or it ran out of time.", "no"]], "the spare isn't on this phone");
+  assert.deepEqual([a.parts(), a.bar()], ["card", ["Nothing was signed: your phone's question was closed, it ran out of time, or this device has none of your keys.", "no"]], "the spare isn't on this phone");
   await a.press("drop");
   await b.press("open");
   await b.press("sign");
@@ -783,6 +784,8 @@ test("the page's script: from nothing to a key, a spare and a spare that has sig
   assert.ok(!b.$("mine").seen.includes("Setup isn't finished"));
   await a.tick();
   assert.deepEqual([a.parts(), a.$("test").hidden, a.bar()], [OPEN, true, ["The spare has signed. Setup is finished.", "ok"]]);
+  const named = (k: Phone) => k.name.slice(0, 20).replace(/(.{4})(?=.)/g, "$1 ");
+  assert.deepEqual(a.$("mine").all.filter((e) => e.tag === "b").map((e) => e.textContent), [`Your key: ${named(main)}`, `Your spare: ${named(spare)}`]);
   await a.tick();
   assert.equal(looks(), before + 3, "and then it stops looking");
   const third = await phone();
@@ -857,6 +860,57 @@ test("the page's script: what is signed is the very text on the screen, asked fo
   assert.equal(a.$("list").all.filter((e) => e.className === "row").length, 1);
 });
 
+test("the page's script: a new card stands there for a second before a button answers", async () => {
+  const { p, c } = await walked(), a = await browse(p, c.phones), some = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+  a.type("asked", S.askText(ASKED));
+  a.net.slow = true;
+  a.$("show").onclick!();
+  await some();
+  assert.deepEqual([a.parts(), a.rests.length, a.buttons().every((b) => b.disabled)], ["card", 1, true]);
+  // The second tap lands on the card, and so does a hasty choice of the time: neither counts, and the choice goes back to what the card says.
+  a.$("sign").onclick!();
+  a.$("drop").onclick!();
+  a.$("hours").value = "24";
+  a.$("hours").onchange!();
+  await some();
+  assert.deepEqual([a.parts(), a.asked.length, a.sent.filter((x) => x.path === "/sign").length], ["card", 0, 0]);
+  a.net.slow = false;
+  a.rests[0]();
+  await a.settle();
+  assert.deepEqual([a.$("hours").value, a.buttons().some((b) => b.disabled)], ["1", false]);
+  await a.press("sign");
+  assert.match(a.bar()[0], /^Signed\. /);
+  assert.equal(a.net.rested, 1, "only after a new card");
+  // The same while the phone's question is open. This device has none of the keys, so nothing is signed and the card stays.
+  const b = await browse(p, [], `${PAGE}/${ASK_LINK({ ...ASKED, target: "next" })}`);
+  b.$("sign").onclick!();
+  b.$("hours").value = "24";
+  b.$("hours").onchange!();
+  await b.settle();
+  assert.deepEqual([b.parts(), b.$("hours").value, b.bar()[1], b.asked.length], ["card", "1", "no", 1]);
+});
+
+test("the page's script: the choice of the time says what the card says, and each question begins at one hour", async () => {
+  const { p, c } = await walked(), a = await browse(p, c.phones, `${PAGE}/${ASK_LINK()}`), lasts = () => { const k = S.readCard(a.card()) as any; return (Date.parse(k.ends) - Date.parse(k.made)) / HOUR; };
+  await a.choose("hours", "24");
+  assert.deepEqual([lasts(), a.$("hours").value], [24, "24"]);
+  // The new card didn't come: the choice goes back to what the card says, and so do two choices in a row on a slow line.
+  a.net.lose = true;
+  await a.choose("hours", "0.25");
+  assert.deepEqual([lasts(), a.$("hours").value, a.bar()[1]], [24, "24", "no"]);
+  a.$("hours").value = "4";
+  a.$("hours").onchange!();
+  await a.choose("hours", "0.25");
+  assert.deepEqual([lasts(), a.$("hours").value], [4, "4"]);
+  await a.link(ASK_LINK({ ...ASKED, target: "next" }));
+  assert.deepEqual([lasts(), a.$("hours").value], [1, "1"], "a question that comes by a link");
+  await a.choose("hours", "24");
+  await a.press("drop");
+  a.type("asked", S.askText(ASKED));
+  await a.press("show");
+  assert.deepEqual([lasts(), a.$("hours").value], [1, "1"], "after Don't sign");
+});
+
 test("the page's script: a link leads to an approval's card and to nothing else", async () => {
   const { p, c } = await walked();
   for (const hash of ["#ask=Do%3A%20freeze", `#ask=${encodeURIComponent(pageCard({ ...PLAIN, do: "take the spare", key: "a1".repeat(32), instead: null }))}`, "#ask=%", "#ask=<img src=x>", `#spare-key:${c.phones[0].key}.x`, "#freeze", "#sign", "#ask="]) {
@@ -879,7 +933,7 @@ test("the page's script: an answer that got lost, a refusal, a page gone cold", 
   await b.press("sign");
   assert.deepEqual([b.parts(), b.bar()[1]], ["card", "no"]);
   await b.press("sign");
-  assert.deepEqual([b.parts(), b.bar()[0]], [SHUT, "Refused: This setup token was used, and opens nothing any more. To begin anew, set a new one."]);
+  assert.deepEqual([b.parts(), b.bar()], [SHUT, ["This page has your key already: only the answer got lost. Next: a spare.", "ok"]]);
   await b.press("open");
   await b.press("sign");
   assert.equal(b.parts(), UNFINISHED);
@@ -925,6 +979,33 @@ test("the page's script: an answer that got lost, a refusal, a page gone cold", 
   assert.equal(a.bar()[1], "no");
 });
 
+test("the page's script: signed, and no answer came: it is never called unsigned, and never signed twice", async () => {
+  const { p, c } = await walked(), a = await browse(p, c.phones, `${PAGE}/`);
+  // Signed, no answer, and then he turns away from it: by "Don't sign", by another link, by another time. Nobody tells him that nothing was signed.
+  const LEFT = "You signed the last card, and no answer came: it may have been done all the same. Open your list and look.";
+  const door = await p.door(c.phones[0]), listed = async () => (await p.get(door)).body.approvals.filter((x: any) => x.card.startsWith(S.APPROVAL)).length;
+  for (const [away, where] of [[() => a.press("drop"), SHUT], [() => a.link(ASK_LINK({ ...ASKED, target: "another" })), "card"], [() => a.choose("hours", "4"), "card"]] as [() => Promise<unknown>, string][]) {
+    const on = await listed();
+    await a.link(ASK_LINK({ ...ASKED, target: `left-${where}-${on}` }));
+    a.net.lose = true;
+    await a.press("sign");
+    await away();
+    assert.deepEqual([await listed(), a.parts(), a.bar()], [on + 1, where, [LEFT, "no"]]);
+    if (where === "card") await a.press("drop");
+    assert.equal(a.bar()[0], where === "card" ? "Nothing was signed." : LEFT, "said once");
+  }
+  // The store says that it didn't answer, though it had done it: the same signature goes out again, never a second one.
+  const real = p.send, was = await listed();
+  await a.link(ASK_LINK({ ...ASKED, target: "cold" }));
+  p.send = async (r: Request) => { const x = await real(r); return r.url.endsWith("/sign") ? ((p.send = real), { status: 503, body: { error: "The page's store didn't answer (x)." } }) : x; };
+  const cold = a.card();
+  await a.press("sign");
+  assert.deepEqual([a.parts(), a.card(), a.bar()], ["card", cold, ["No clear answer: The page's store didn't answer (x).", "no"]]);
+  await a.press("sign");
+  assert.equal(await listed(), was + 1);
+  assert.match(a.bar()[0], /^It was signed before\./);
+});
+
 test("the page's script: another address, or a browser without passkeys, and nothing can be pressed", async () => {
   const { p, c } = await walked(), other = await browse(p, c.phones, `https://approvals.example.net/${ASK_LINK()}`);
   assert.deepEqual([other.parts(), other.$("halt").textContent], ["notice", `Your keys work at ${PAGE} only. Open the page there.`]);
@@ -966,10 +1047,24 @@ test("the guide says what is on the page: its buttons, its sentences, and what i
   // What it doesn't stop: the same words in both places.
   const plain = (s: string) => s.replace(/<\/?b>|\*\*/g, "").trim(), onPage = [...HTML.matchAll(/<li>(.*?)<\/li>/g)].map((m) => plain(m[1]));
   const limits = guide.slice(guide.indexOf("## What it protects"), guide.indexOf("And three things to know")), inGuide = [...limits.matchAll(/^- (.*)$/gm)].map((m) => plain(m[1]));
-  assert.equal(onPage.length, 7);
+  assert.equal(onPage.length, 12);
   assert.deepEqual(inGuide, onPage);
   // The front page's example is a card, and the numbers that it names are the code's.
   const front = here("README.md");
   assert.ok(S.readCard(/```\n([\s\S]*?)\n```/.exec(front)![1]));
   for (const f of readdirSync(new URL("../approvals-page/src/", import.meta.url))) assert.ok(!/[^\n -~]/.test(here(`src/${f}`)), `${f} has a character that no plain keyboard has`);
+});
+
+test("the page's folder can be handed out alone: its license is in it, the guide names what lies there, and nothing points out of it", () => {
+  const here = (p: string) => new URL(`../${p}`, import.meta.url), text = (p: string) => readFileSync(here(p), "utf8");
+  assert.equal(text("approvals-page/LICENSE"), text("LICENSE"), "the license's own text, whole");
+  assert.match(text("approvals-page/src/owner-signature.mjs"), /^\/\/ SPDX-License-Identifier: MIT\n/, "the one file with other terms, which the front page names");
+  // What a tool leaves behind (.wrangler, node_modules) isn't part of the folder.
+  const there = readdirSync(here("approvals-page")).filter((n) => !n.startsWith(".") && n !== "node_modules");
+  const says = /\*\*You see:\*\* (`src`.*)/.exec(text("approvals-page/SETUP.md"))![1];
+  assert.deepEqual([...says.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort(), there.sort());
+  const files = ["README.md", "SETUP.md", "wrangler.jsonc", ...readdirSync(here("approvals-page/src")).map((n) => `src/${n}`)];
+  assert.equal(files.length, 9);
+  assert.match(text("approvals-page/README.md"), /\*\*The code\*\* is six files in `src\/`/);
+  for (const f of files) assert.ok(!text(`approvals-page/${f}`).replace(".match(/../g)", "").includes("../"), `${f} points out of the folder`);
 });

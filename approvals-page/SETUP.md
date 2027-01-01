@@ -48,7 +48,7 @@ Your page runs in a free account of your own at Cloudflare, a hosting company.
    ```
    cd "$env:USERPROFILE\approvals-page"; dir
    ```
-   - **You see:** `src`, `README.md`, `SETUP.md` and `wrangler.jsonc`.
+   - **You see:** `src`, `LICENSE`, `README.md`, `SETUP.md` and `wrangler.jsonc`.
    - **If not:** the folder lies elsewhere, or inside a second one, as after unzipping. `SETUP.md` must lie directly in `approvals-page` in your user folder.
 5. This one line lets Cloudflare's program into your account, puts the page online, and shuts the door again. Copy the whole line.
    ```
@@ -169,6 +169,7 @@ Its gate gives it a text like the one in part F, or a link that brings the text 
    - the card says something else than your agent says,
    - somebody tells you that it's only a test. A test doesn't need you.
 4. **Your phone's question is the same every time.** It names your page, never the step. What you approve stands on the card and nowhere else.
+   - **Sign only on the screen that shows you the card.** Say no if your phone asks when you haven't just tapped its button, or if somebody gives you a QR code to scan for this page: then your page is open on another screen, with a card that you don't see.
 
 What you have signed counts until it ends, without asking you again, once at each gate. Until then you can take it back.
 
@@ -183,7 +184,7 @@ What you have signed counts until it ends, without asking you again, once at eac
   4. On your new phone, sign in to Cloudflare. If the authenticator app was on the lost phone, use a backup code and set the app up again as in part A, step 3. Then set a new `SETUP_TOKEN` as in part C: tap the old one to change it. The list looks the same afterwards.
   5. Open your page there, tap `My phone is gone`, then **Set up this page anew,** and go on with part D at step 2. Both old keys are out with that, and whatever they had approved is void.
   6. Do part E again. The same security key or device will do. If you meet two passkeys called `Main key` or `Spare key` later on, the one with the older date opens nothing any more.
-  7. On your new phone, tap **Lift the freeze** and sign. Cross out the old groups on your paper, write down the new ones, and give the gate the new keys. Your gates' address stays the same.
+  7. On your new phone, tap **Lift the freeze** and sign. Cross out the old groups on your paper, write down the new ones, and give the gate the new keys. Then tap **Make a new address** and sign, and give the gate that address too: whoever has the lost phone may have read the old one.
 - **Your phone and the spare are both gone:** quit the AI app on the computer first. Then steps 2 to 7 above.
 - **Somebody got into your Apple or Google account:** the key may be in their hands too. Lock them out, then do the same as for a lost phone.
 - **Somebody got into your Cloudflare account,** or has seen both of your papers: nothing on that page can be trusted any more. Quit the AI app, end both keys in the gate's settings, and start at part A with a new account.
@@ -202,7 +203,12 @@ An agent can't approve anything by itself: that takes your phone and your face, 
 - **Somebody who gets into the owner's Apple or Google account.** The key travels with that account to the owner's other devices, and can be got back through it. Who has the account, with its codes and the phone's passcode, has the key. The log says whether a key is one that syncs; a hardware security key doesn't.
 - **A false key at setup.** A page in the wrong hands on that day can show a key of its own. So the key is made right after the owner's own deploy of the page from a checked commit, and never on a day when something looks off.
 - **An agent whose shell runs on your own computer** isn't covered yet.
+- **Your page on another screen.** Anybody can open the page, also an agent with a browser on your computer. That computer can then ask your phone, and the phone names the site, never the step. So sign only on the screen that shows you the card, and say no to a question or a QR code that comes by itself.
+- **Whoever has the gate's own computer.** Which keys count stands in a file there, and after a lost phone the way back goes through it by hand. So somebody who can write that file can put in a key of their own. Each start of the gate says which keys it goes by.
+- **Who held the phone.** The log says which key gave a yes, never which person. Two people who share one phone's key count as one.
 - **A yes typed in a chat.** Nothing here stands on that road.
+- **An agent that has the owner's mouse and keyboard.** It can do at that computer what the owner does there by hand, and put in a key of its own that way too. Each start of the gate says which keys it goes by.
+- **Somebody who has the gates' address** can read what is approved. They can approve nothing.
 - **A step that never comes to the gate,** unless the service it goes to has a lock of its own.
 - **A yes to the wrong thing.** A card shows facts and judges nothing.
 
@@ -210,7 +216,7 @@ An agent can't approve anything by itself: that takes your phone and your face, 
 
 And three things to know:
 
-- **Whoever has the gates' address can read what you approved** in the last week, and can approve nothing. Keep secrets out of a target all the same. If the address got out, tap **Make a new address** and give it to your gates.
+- **Keep secrets out of a target.** Whoever has the gates' address can read what you approved in the last week. If the address got out, tap **Make a new address** and give it to your gates.
 - **A flood of requests can stop the page until midnight UTC** on Cloudflare's free plan. Every gate refuses meanwhile, so nothing gets through, but you can't approve anything either.
 - **An approval is used once at each gate.** A gate that is set up twice under one agent's name can use it once in each place.
 

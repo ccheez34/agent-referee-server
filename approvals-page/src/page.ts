@@ -71,7 +71,12 @@ summary{cursor:pointer;font-weight:600;padding:.2rem 0}ul{padding-left:1.2rem;ma
 <li><b>Somebody who gets into the owner's Apple or Google account.</b> The key travels with that account to the owner's other devices, and can be got back through it. Who has the account, with its codes and the phone's passcode, has the key. The log says whether a key is one that syncs; a hardware security key doesn't.</li>
 <li><b>A false key at setup.</b> A page in the wrong hands on that day can show a key of its own. So the key is made right after the owner's own deploy of the page from a checked commit, and never on a day when something looks off.</li>
 <li><b>An agent whose shell runs on your own computer</b> isn't covered yet.</li>
+<li><b>Your page on another screen.</b> Anybody can open the page, also an agent with a browser on your computer. That computer can then ask your phone, and the phone names the site, never the step. So sign only on the screen that shows you the card, and say no to a question or a QR code that comes by itself.</li>
+<li><b>Whoever has the gate's own computer.</b> Which keys count stands in a file there, and after a lost phone the way back goes through it by hand. So somebody who can write that file can put in a key of their own. Each start of the gate says which keys it goes by.</li>
+<li><b>Who held the phone.</b> The log says which key gave a yes, never which person. Two people who share one phone's key count as one.</li>
 <li><b>A yes typed in a chat.</b> Nothing here stands on that road.</li>
+<li><b>An agent that has the owner's mouse and keyboard.</b> It can do at that computer what the owner does there by hand, and put in a key of its own that way too. Each start of the gate says which keys it goes by.</li>
+<li><b>Somebody who has the gates' address</b> can read what is approved. They can approve nothing.</li>
 <li><b>A step that never comes to the gate,</b> unless the service it goes to has a lock of its own.</li>
 <li><b>A yes to the wrong thing.</b> A card shows facts and judges nothing.</li></ul></details>
 </main>
@@ -85,21 +90,26 @@ const nameOf=async(key)=>[...new Uint8Array(await sha(bytes(key)))].map((b)=>b.t
 const groups=(name)=>name.slice(0,20).match(/.{4}/g).join(" ");
 const when=(iso)=>new Date(iso).toLocaleString([],{weekday:"short",hour:"numeric",minute:"2-digit"});
 const line=(card,label)=>(new RegExp("^"+label+": (.*)$","m").exec(card)||["",""])[1];
-let busy=false,keys=[],pass="",live=[],mine=null,wish=null,challenge=null,signed=null,waiting=false;
+let busy=false,keys=[],pass="",live=[],mine=null,wish=null,challenge=null,signed=null,waiting=false,fresh=false;
 
 function say(words,how){$("say").textContent=words;$("say").className=how||""}
-const REASONS={NotAllowedError:"Nothing was signed: your phone's question was closed, or it ran out of time.",InvalidStateError:"The device that you chose already holds one of your keys. Take one with another Apple or Google account, or another security key.",AbortError:"Nothing was signed: the question was closed."};
-async function run(f){if(busy)return;busy=true;for(const b of document.querySelectorAll("button"))b.disabled=true;
+const LEFT="You signed the last card, and no answer came: it may have been done all the same. Open your list and look.";
+const REASONS={NotAllowedError:"Nothing was signed: your phone's question was closed, it ran out of time, or this device has none of your keys.",InvalidStateError:"The device that you chose already holds one of your keys. Take one with another Apple or Google account, or another security key.",AbortError:"Nothing was signed: the question was closed."};
+async function run(f){if(busy)return;busy=true;fresh=false;for(const b of document.querySelectorAll("button"))b.disabled=true;
 try{await f()}catch(e){say(REASONS[e.name]||e.message||String(e),"no")}
+// A new card stands there for a second before a button answers, so the second tap of a double tap signs nothing and drops nothing.
+if(fresh)await new Promise((go)=>setTimeout(go,1000));
+// The choice of the time says what the card on the screen says, whatever was chosen meanwhile and also where a new card didn't come.
+if(wish&&wish.ask.hours)$("hours").value=String(wish.ask.hours);
 busy=false;for(const b of document.querySelectorAll("button"))b.disabled=false}
 async function call(path,sent){let r,b;try{r=await fetch(path,sent?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(sent)}:{});b=await r.json()}
 catch{throw new Error("No answer. Look at your connection, then press the same button again: nothing is done twice.")}
-if(r.status!==200)throw Object.assign(new Error((r.status<500?"Refused: ":"Not done: ")+b.error),{status:r.status});return b}
+if(r.status!==200)throw Object.assign(new Error((r.status<500?"Refused: ":"No clear answer: ")+b.error),{status:r.status});return b}
 
 // ---------- what is on the screen ----------
 const VIEWS={notice:["notice"],begin:["begin"],card:["card"],shut:["ask","now","stop","device","lost","limits"],open:["ask","now","stop","keys","gates","limits"]};
 function view(name){for(const part of document.querySelectorAll("main>*"))part.hidden=!VIEWS[name].includes(part.id);scrollTo(0,0)}
-async function home(){const b=await call("/pubkey");keys=b.keys;wish=signed=null;
+async function home(){const b=await call("/pubkey");keys=b.keys;wish=signed=null;$("hours").value="1";
 if(b.page&&b.page!==location.origin){$("halt").textContent="Your keys work at "+b.page+" only. Open the page there.";return view("notice")}
 if(!keys.length)return view("begin");
 if(pass)try{draw(await call("/status",{pass}));return view("open")}catch(e){if(e.status!==401)throw e;pass=""}
@@ -118,18 +128,18 @@ $("mine").replaceChildren(...b.keys.map((k)=>{const row=el("div","","row");row.a
 if(!ready)$("mine").prepend(el("p",spare?"Setup isn't finished: the spare has to sign something once.":"Setup isn't finished: there is no spare yet. If you lose this phone, only your Cloudflare account leads back.","soft"))}
 
 // ---------- a card, and its signature ----------
-async function show(w){const {card}=await call("/card",w.ask);wish=w;signed=null;
+async function show(w){const {card}=await call("/card",w.ask),left=signed;wish=w;signed=null;
 $("text").replaceChildren(...card.split("\\n").flatMap((l,i)=>{const at=l.indexOf(": ")+2;return [i?"\\n":"",el("span",at>1?l.slice(0,at):l),el("b",at>1?l.slice(at):"")]}));
 if($("text").textContent!==card)throw new Error("This card can't be shown as it is.");
 challenge=await sha(new TextEncoder().encode($("text").textContent));
-$("title").textContent=w.title(card);$("sign").textContent=w.button||"Sign with my key";$("lead").textContent=w.lead(card);$("long").hidden=w.ask.do!=="approve";say("");view("card");$("title").focus()}
+$("title").textContent=w.title(card);$("sign").textContent=w.button||"Sign with my key";$("lead").textContent=w.lead(card);$("long").hidden=w.ask.do!=="approve";say(left?LEFT:"",left?"no":"");view("card");fresh=true;$("title").focus()}
 $("sign").onclick=()=>run(async()=>{const w=wish;
 if(!signed){const got=await navigator.credentials.get({publicKey:{challenge,rpId:location.hostname,userVerification:"required",allowCredentials:w.by.map((k)=>({type:"public-key",id:bytes(k.id)}))}});
 const r=got.response,by=w.by.find((k)=>k.id===text(got.rawId));if(!by)throw new Error("Nothing was signed: that isn't one of your keys.");
 signed={card:$("text").textContent,signature:{key:by.name,authenticator_data:text(r.authenticatorData),client_data:text(r.clientDataJSON),signature:text(r.signature)}}}
-let b;try{b=await call("/sign",{...w.more,record:signed})}catch(e){if(e.status===401)await home();else if(e.status)await show(w);throw e}
+let b;try{b=await call("/sign",{...w.more,record:signed})}catch(e){if(e.status===401){signed=null;await home();if(mine&&keys.some((k)=>k.name===mine.name))return say("This page has your key already: only the answer got lost. Next: a spare.","ok")}else if(e.status<500){signed=null;await show(w)}throw e}
 if(b.pass)pass=b.pass;const words=w.done(signed.card,b);wish=signed=null;view("shut");await home().catch(()=>{});say(words,"ok")});
-$("drop").onclick=()=>run(async()=>{await home();say("Nothing was signed.")});
+$("drop").onclick=()=>run(async()=>{const left=signed;await home();say(left?LEFT:"Nothing was signed.",left?"no":"")});
 
 // ---------- what a card is asked for ----------
 const always=(words)=>()=>words;
@@ -165,7 +175,7 @@ on("offer",async()=>{const k=await key("Spare key",keys);$("made").textContent="
 on("send",async()=>{const t=$("made").textContent;if(navigator.share)await navigator.share({text:t});else{await navigator.clipboard.writeText(t);say("Copied. Send it to your phone.","ok")}});
 
 // ---------- the beginning ----------
-async function asked(){const m=/^#ask=(.+)$/.exec(location.hash);if(!m)return;history.replaceState(null,"","/");$("asked").value=decodeURIComponent(m[1]);if(keys.length&&$("notice").hidden)await show(approve())}
+async function asked(){const m=/^#ask=(.+)$/.exec(location.hash);if(!m)return;history.replaceState(null,"","/");$("asked").value=decodeURIComponent(m[1]);$("hours").value="1";if(keys.length&&$("notice").hidden)await show(approve())}
 $("host").textContent=location.host;
 addEventListener("hashchange",()=>run(asked));
 // While the spare hasn't signed yet, the phone looks every five seconds whether it has, on its own device.

@@ -5,9 +5,9 @@ A small web page of your own, for people who let AI agents work for them. Some s
 - **To set it up from nothing,** on Windows and a phone, in 30 to 45 minutes: [SETUP.md](SETUP.md).
 - **The page holds no key.** It checks what was signed, keeps it and hands it to the gates. Each gate checks it again by itself, against the keys that its own policy names, so not even this page can approve anything.
 - **It is separate from the Agent Referee service.** It runs in your own Cloudflare account and calls nothing of ours.
-- **The code** is five files in `src/`, with no packages to install. The tests are in `../test/approvals-page.test.ts` and `../test/owner-signature.test.ts`.
+- **The code** is six files in `src/`, one of them only a list of types, with no packages to install. Its tests are in its repository, [agent-referee-server](https://github.com/ccheez34/agent-referee-server), as `test/approvals-page.test.ts` and `test/owner-signature.test.ts`.
 
-*It takes the place of `../owner-approvals/`, whose page still signs with a key of its own. The two share nothing: another name, another address, another store.*
+*It takes the place of the older page in the same repository, `owner-approvals`, which still signs with a key of its own. The two share nothing: another name, another address, another store.*
 
 ## What gets signed
 
@@ -61,3 +61,7 @@ What the page does for you is signed in the same way, on cards that no gate take
 - **The keys work at one address only.** Another name for the page, or a domain of your own in front of it, means a new setup.
 - **On Cloudflare's Free plan** an account gets 100,000 requests a day. A flood could stop the page until midnight UTC. Gates then refuse, so nothing opens, but you couldn't approve or take back.
 - SETUP.md ends with what this doesn't stop.
+
+## License
+
+The **GNU Affero General Public License v3.0**, as for the whole repository; its text is in [LICENSE](LICENSE). One file has freer terms, the MIT License, as its first lines say: `src/owner-signature.mjs`, so that a gate or any other program can carry it. You can use, study, change and share this page. If you change it and let other people use your version over a network, offer them your changed code under the same license.

@@ -68,7 +68,7 @@ export class ApprovalsStore {
   async fetch(req: Request): Promise<Response> {
     const what = new URL(req.url).pathname.slice(1), sent: any = await req.json();
     const out: Out = await this.state.blockConcurrencyWhile(() =>
-      this.act(what, sent).catch((e: unknown) => no(503, `The page's store didn't answer (${said(e)}). Look at the list before you try again.`)),
+      this.act(what, sent).catch((e: unknown) => no(503, `The page's store didn't answer (${said(e)}). Press the same button again: nothing is done twice.`)),
     );
     return new Response(JSON.stringify(out.body), { status: out.status });
   }
