@@ -24,6 +24,8 @@ export type PriceRow = {
 export const MODEL_PRICES: Record<string, PriceRow[]> = {
   "claude-opus-5-5": [{ from: "2026-01-01", in: 4, out: 20, source: "Anthropic's list price (usagepricing.com rate card, layer3labs.io, read Oct 28, 2026)" }],
   "claude-sonnet-5-5": [{ from: "2026-01-01", in: 2, out: 10, source: "Anthropic's list price (usagepricing.com rate card, read Oct 28, 2026)" }],
+  // Every review here is far under 100,000 tokens; above that Haiku costs five times as much.
+  "claude-haiku-5-5": [{ from: "2026-10-07", in: 0.1, out: 0.5, source: "Anthropic's price for prompts up to 100,000 tokens (usagepricing.com and developersdigest.tech, each from Anthropic's pricing page; read Jan 1, 2027)" }],
   "openai/gpt-6-luna": [{ from: "2026-01-01", in: 0.1, out: 0.5, source: "OpenRouter's compare pages, read Oct 28, 2026" }],
   "google/gemini-4-argon": [
     { from: "2026-10-13", in: 2, out: 10, source: "Google's Gemini API pricing page: introductory through Nov 30, 2026 (as quoted by several outlets, re-read Nov 23)" },
@@ -45,6 +47,9 @@ export const MODEL_PRICES: Record<string, PriceRow[]> = {
   "deepseek/deepseek-v4.1-flash": [{ from: "2026-09-10", in: 0.3, out: 1.2, source: "OpenRouter's DeepSeek V4.1 Flash page, the provider's list price before discounts (read Nov 28, 2026)" }],
   "x-ai/grok-4.7": [{ from: "2026-09-21", in: 2, out: 6, source: "OpenRouter's Grok 4.7 page, standard routing (Amazon Bedrock and xAI), read Dec 1, 2026" }],
   "moonshotai/kimi-k3.1-pro": [{ from: "2026-10-23", in: 2, out: 10, source: "OpenRouter's Kimi K3.1 Pro page (read Nov 28, 2026)" }],
+  "moonshotai/kimi-k3": [{ from: "2026-07-16", in: 3, out: 15, source: "OpenRouter's Kimi K3 pricing page, Moonshot AI's own price (read Jan 1, 2027)" }],
+  "qwen/qwen3.8-max-0902": [{ from: "2026-09-03", in: 2, out: 6, source: "OpenRouter's Qwen3.8 Max (0902) page, Alibaba, its only host (read Jan 1, 2027)" }],
+  "z-ai/glm-5.3": [{ from: "2026-08-18", in: 1.4, out: 4.4, source: "OpenRouter's GLM 5.3 page (read Jan 1, 2027)" }],
   "google/gemini-4-carbon": [
     { from: "2026-11-10", in: 2, out: 10, source: "Google's Gemini API pricing page, through Nov 30, 2026 (as quoted; OpenRouter's page, read Nov 23, 2026)" },
     { from: "2026-12-01", in: 4, out: 20, source: "Google's Gemini API pricing page: from Dec 1, 2026 (as quoted, read Nov 23, 2026)" },

@@ -15,7 +15,7 @@ import { signReceipt } from "./receipt.ts";
 import { REQUEST_RULE, SUBMIT_RULE, intakeCheck, intakeRefusal, screenMode } from "./screen.ts";
 import { NEVER_AN_APPROVAL, observeGithub, parseProofRequest, proofPayload } from "./proof.ts";
 import {
-  FAIL_WEIGHT, failedOnProviders, REVIEW_TIERS, CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
+  FAIL_WEIGHT, failedOnProviders, REVIEW_TIERS, CLAUDE_REVIEWER_SETTINGS, REVIEW_LIMITS, REVIEW_MESSAGE_FORMAT, longReviewRule, freeReviewTakes, REVIEW_SYSTEM, REVIEW_VERDICTS, REVIEWER_BUDGET_MS, EFFORT_SETTINGS, EFFORT_DEFAULTS, EFFORT_NOT_OFFERED_AT, effortBand, effortRefusal, missingReviewKey, fourOfFive, reviewCommitment, type ReviewerCall, type ReviewerHow, reviewModels, reviewPayload, runOneReviewer, validateReview, type ReviewTier, type FreeReviewTier, reviewPriceBand, isStrongerModel, heldFromReview3, reviewInputChars, REVIEW_PRESET_FORMAT_VERSION, REVIEW_SYSTEM_PRESET, REVIEW_MESSAGE_FORMAT_PRESET,
 } from "./review.ts";
 import { AGREEMENT_TEXT } from "./agreement.ts";
 import { Gate, GATE_MAX_WAIT_MS } from "./gate.ts";
@@ -1051,7 +1051,7 @@ app.get("/", (c) => {
       ...(multiJudgeOnForAll(c.env)
         ? [`Multi-part judge tiers (judge-3x2, judge-3x3): create and join as for judge-3, then POST ${base}/matches/<id>/submit {seat, seat_token, pieces: [{text}]} with exactly 2 or 3 pieces of 1 to ${MULTI_JUDGE_LIMITS.maxPiece} characters (no names). A refused submit changes nothing; you can submit again before the deadline. Receipts are receipt_format judge-multi-v1. GET ${base}/judge (multi_part) has the details and the refund rule.`]
         : []),
-      ...(freeReviewConfig(c.env).budgetMicro ? [`Free sealed review (no wallet): POST ${base}/free/review or ${base}/free/review-3 with the same body. ${freeReviewConfig(c.env).perCaller.review} single-reviewer and ${freeReviewConfig(c.env).perCaller["review-3"]} review-3 per IP address per UTC day, inside one shared daily budget; receipts are signed the same way and say "funding": "free". A busy service or a failed reviewer doesn't use up a free review.`] : []),
+      ...(freeReviewConfig(c.env).budgetMicro ? [`Free sealed review (no wallet): POST ${base}/free/review or ${base}/free/review-3 with the same body. ${freeReviewConfig(c.env).perCaller.review} single-reviewer and ${freeReviewConfig(c.env).perCaller["review-3"]} review-3 per IP address per UTC day, inside one shared daily budget; receipts are signed the same way and say "funding": "free". A free single review takes its usual reviewer or a named one that costs no more than it (GET ${base}/reviewers, free.single_review_takes). A busy service or a failed reviewer doesn't use up a free review.`] : []),
       `GET ${base}/matches/<id> for status, result and signed receipt; GET ${base}/pubkey to verify receipts`,
       `Records: GET ${base}/agents/<wallet> shows a paying wallet's judge record, luck record, completed vs forfeited matches and badges, so an agent can check a counterparty before trusting it. Records only cover matches the wallet actually joined, so an empty record means unknown, not reliable. Add "private_record": true (or false) to any paid join to hide (or show) your own record; the setting sticks to your wallet until you change it. The same wallet in two seats never counts.`,
       `Free demo (no wallet): add "demo": true to POST /matches, then join at ${base}/demo/join/<tier> instead of /join/<tier>. Same protocol, signed receipts marked demo, nothing recorded, no judge tier, up to ${c.env.DEMO_PER_IP_LIMIT || 20} demo matches per day per IP address (${c.env.DEMO_DAILY_LIMIT || 2000} across all users).`,
@@ -2301,6 +2301,8 @@ function freeReviewInfo(env: Env) {
   return {
     available: true,
     how: "POST /free/review or /free/review-3 with the same body as the paid routes (panel and preset included; a preset's suggested panel isn't taken on free reviews). No wallet or payment.",
+    single_review_takes: allowedModels(env).filter((m) => freeReviewTakes(env, m) && (newModelsOpen(env) || !isNewModel(env, m))),
+    reviewers: `A free single review takes its usual reviewer (${reviewModels("review", env)[0]}) or one you name that costs no more than it that day (single_review_takes lists them now); "rotate" draws from those. A free review-3 takes any panel without a model priced above Opus's.`,
     per_address_per_day: cfg.perCaller,
     shared_daily_limit: "One daily budget covers everyone's free reviews; once it's used up, free reviews pause until 00:00 UTC.",
     receipts: 'Signed like paid ones, with "funding": "free" and no payer.',
@@ -2342,7 +2344,7 @@ async function handleFreeReview(c: any, tier: FreeReviewTier, ext?: { caller: st
   }
   let commitment;
   try {
-    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { preset: !!v.value.preset }, v.value.prejudge ? [v.value.prejudge.writer] : []);
+    commitment = await reviewCommitment(tier, c.env, v.value.panel, undefined, reviewInputChars(v.value), Date.now(), { preset: !!v.value.preset, free: true }, v.value.prejudge ? [v.value.prejudge.writer] : []);
     // Free reviews never take a model priced above Opus (that's review-3's plus price, paid only).
     // Checked on the named models themselves, whatever the free tier (found by the review-3 of Nov 28, part B).
     if (namedModels(v.value.panel).some((m) => isStrongerModel(m))) throw new Error("Free reviews don't take models priced above Opus's (GET /reviewers lists them as stronger_models): they're on paid review-3 at its plus price.");

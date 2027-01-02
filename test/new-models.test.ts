@@ -20,7 +20,7 @@ import {
   modelPool, newModelPriceProblem, newModels, newModelsNotOpen, newModelsOpen, newUntrialed, optInModels, trialedJudges,
 } from "../src/judge.ts";
 import { defaultModelsBySetting, newModelsProblems } from "../src/settings.ts";
-import { DEFAULT_REVIEW_3_MODELS, reviewCommitment, reviewModels, reviewPriceBand } from "../src/review.ts";
+import { DEFAULT_REVIEW_3_MODELS, freeReviewTakes, reviewCommitment, reviewModels, reviewPriceBand } from "../src/review.ts";
 import {
   DEFAULT_MULTI_PART_EXCLUDE, LIVE_TEST_LONGEST_ANSWERS, MULTI_DEFAULT_PRICES, MULTI_TIERS, multiCommitment, multiExcluded, multiModels, multiReviewCostsUsd, multiReviewInputTokens, panelForcedCaseUsd, panelWorstCaseUsd,
 } from "../src/multipart.ts";
@@ -550,9 +550,92 @@ routeTest("shipped switched off, on the routes: a public or free request naming 
   const open = await post(on, "/review-3", { ...WORK, panel: [OPUS, LUNA, NEON] });
   assert.equal(open.status, 200, JSON.stringify(open.body).slice(0, 300));
   assert.deepEqual(open.body.receipt.payload.reviewers.models, [OPUS, LUNA, NEON]);
-  assert.equal((await post(on, "/free/review", { ...WORK, panel: [NEON] })).status, 200);
+  assert.equal((await post(on, "/free/review", { ...WORK, panel: [HYDROGEN] })).status, 200);
   // "TRUE" isn't "true": still off.
   assert.equal((await post(service({ NEW_MODELS_ENABLED: "TRUE" }), "/review", { ...WORK, panel: [NEON] })).status, 400);
+});
+
+// ---------- which reviewers a free single review takes ----------
+// Each free review counts the same against the day's budget, whoever answers. So a free single review takes the tier's
+// usual reviewer (Sonnet, $2 / $10), or one that costs no more than it that day.
+
+const DEC_29 = at("2026-12-29T12:00:00Z"), JAN_2 = at("2027-01-02T12:00:00Z");
+const DEARER_THAN_SONNET = [OPUS, ARGON, NEON, CARBON, ASTRA, KIMI];
+
+test("a free single review takes no reviewer that costs more than the usual one; every model that can be named has a price", async () => {
+  for (const t of [DEC_29, JAN_2]) {
+    for (const m of allowedModels({})) {
+      assert.ok(priceOn(m, t), `${m} has no price: a free review would refuse it for that alone; add its row to src/prices.ts`);
+      assert.equal(freeReviewTakes({}, m, t), !DEARER_THAN_SONNET.includes(m), m);
+    }
+  }
+  // It follows the prices: Argon cost what Sonnet does until Dec 1. A dearer input or a dearer output alone is enough.
+  assert.deepEqual([freeReviewTakes({}, ARGON, NOV_30_LAST), freeReviewTakes({}, ARGON, DEC_1)], [true, false]);
+  for (const [row, takes] of [[{ in: 2, out: 10 }, true], [{ in: 2.1, out: 1 }, false], [{ in: 0.1, out: 10.1 }, false]] as const)
+    await withPrice("x/stand-in", [{ from: "2026-11-01", ...row, source: "test" }], () => assert.equal(freeReviewTakes({}, "x/stand-in", DEC_1), takes, JSON.stringify(row)));
+  assert.equal(freeReviewTakes({}, "x/stand-in", DEC_1), false, "a model with no price isn't taken");
+  // Another usual reviewer moves the line; one with no price is the only one taken.
+  assert.deepEqual([OPUS, CARBON, ASTRA].map((m) => freeReviewTakes({ REVIEW_MODEL: OPUS }, m, DEC_1)), [true, true, false]);
+  assert.deepEqual(["x/unpriced", LUNA].map((m) => freeReviewTakes({ REVIEW_MODEL: "x/unpriced" }, m, DEC_1)), [true, false]);
+});
+
+test("a free single review: a named reviewer that costs more is refused, in a list, a set or a pick; rotate draws without them; paid, team and review-3 don't change", async () => {
+  // The draw is fixed on the first set, so a refusal can't depend on which set is drawn.
+  const free = (panel?: any, tier: any = "review", chars = 100) => reviewCommitment(tier, OPEN, panel, () => 0, chars, JAN_2, { free: true });
+  for (const panel of [[OPUS], [[SONNET], [OPUS]], [NEON]])
+    await assert.rejects(free(panel), (e: any) => /^A free single review takes no reviewer that costs more than its usual one \(claude-sonnet-5-5\), so not (claude-opus-5-5|google\/gemini-4-neon)\. GET \/reviewers/.test(e.message));
+  await assert.rejects(free(["someone/else"]), (e: any) => !/free single review/.test(e.message), "a model the service doesn't know gets the usual refusal");
+  await assert.rejects(reviewCommitment("review", {}, [NEON], undefined, 100, JAN_2, { free: true }), /isn't open yet/, "and a new model that isn't open yet gets its own");
+  for (const m of allowedModels({}).filter((x) => !DEARER_THAN_SONNET.includes(x))) assert.deepEqual((await free([m])).models, [m]);
+  assert.deepEqual((await free()).models, [SONNET]);
+  const taken = modelPool({}).filter((m) => !DEARER_THAN_SONNET.includes(m));
+  const draw = async (c: any, chars: number) => {
+    const seen = new Set<string>();
+    let x = 1;
+    for (let i = 0; i < 200; i++) {
+      const r = await reviewCommitment("review", OPEN, "rotate", () => (x = (x * 48271) % 2147483647) / 2147483647, chars, JAN_2, c);
+      for (const m of r.models) seen.add(m);
+      assert.deepEqual([...r.panel_selection!.pool!].sort(), (c.free ? taken : modelPool({})).filter((m) => chars < 7000 || m !== HAIKU).sort(), "the receipt says what was drawn from");
+    }
+    return [...seen].sort();
+  };
+  assert.deepEqual(await draw({ free: true }, 100), [...taken].sort());
+  assert.deepEqual(await draw({ free: true }, 9000), taken.filter((m) => m !== HAIKU).sort());
+  assert.deepEqual(await draw({}, 100), modelPool({}).sort(), "a paid one draws from the whole pool, as before");
+  for (const c of [{}, { team: true }]) assert.deepEqual((await reviewCommitment("review", OPEN, [OPUS], undefined, 100, JAN_2, c)).models, [OPUS]);
+  assert.deepEqual((await free([OPUS, LUNA, CARBON], "review-3")).models, [OPUS, LUNA, CARBON]);
+});
+
+routeTest("a free single review, on both free routes: a reviewer that costs more is refused before anything is used, and GET /reviewers, the front page, llms.txt and GET / say which ones are taken", async () => {
+  const INTERNAL = "i".repeat(40);
+  const e = service({ ...OPEN, INTERNAL_TOKEN: INTERNAL, EXT_FREE_DAILY_BUDGET_USD: "1.00" });
+  for (const [path, headers] of [["/free/review", {}], ["/internal/free/review", { "x-internal-auth": INTERNAL, "x-caller-id": "someone" }]] as const) {
+    for (const panel of [[OPUS], [CARBON], [[OPUS], [ARGON]]]) {
+      const r = await post(e, path, { ...WORK, panel }, headers);
+      assert.equal(r.status, 400, `${path} ${JSON.stringify(panel)}: ${JSON.stringify(r.body).slice(0, 200)}`);
+      assert.match(r.body.error, /costs more than its usual one .* the paid review \(POST \/review\) takes the others too\. Your free review wasn't used\.$/);
+    }
+    for (let i = 1; i <= 3; i++) {
+      const r = await post(e, path, { ...WORK, panel: i === 1 ? "rotate" : [HYDROGEN] }, headers);
+      assert.deepEqual([r.status, r.body.free?.used_today], [200, i], `${path}: the refusals used none of the day's three`);
+      assert.ok(!DEARER_THAN_SONNET.includes(r.body.receipt.payload.reviewers.models[0]));
+    }
+  }
+  assert.equal((await post(e, "/review", { ...WORK, panel: [OPUS] })).status, 200, "the paid review takes it");
+  // A model priced above Opus: the paid single review refuses it too, so the free refusal sends its caller to review-3.
+  const astra = await post(e, "/free/review", { ...WORK, panel: [ASTRA] }, { "cf-connecting-ip": "203.0.113.8" });
+  assert.match(astra.body.error, /so not openai\/gpt-6-astra\. .* takes those priced up to Opus's, and paid review-3 takes one priced above it, at its plus price\. Your free review wasn't used\.$/);
+  assert.deepEqual([astra.status, (await post(e, "/review", { ...WORK, panel: [ASTRA] })).status, (await post(e, "/review-3", { ...WORK, panel: [ASTRA, SONNET, HYDROGEN] })).status], [400, 400, 200]);
+  const page = async (path: string, env: any = e) => (await app.fetch(new Request(`https://x${path}`, { headers: { accept: path === "/" ? "text/html" : "*/*" } }), env, ctx)).text();
+  const { free } = JSON.parse(await page("/reviewers"));
+  assert.deepEqual(free.single_review_takes, allowedModels({}).filter((m) => !DEARER_THAN_SONNET.includes(m)));
+  assert.match(free.reviewers, /^A free single review takes its usual reviewer \(claude-sonnet-5-5\) or one you name that costs no more/);
+  const shut = JSON.parse(await page("/reviewers", service())).free.single_review_takes;
+  assert.deepEqual(shut, free.single_review_takes.filter((m: string) => !NEW.includes(m)), "new models that aren't open yet aren't offered");
+  assert.match(await page("/"), /A single free review takes the usual reviewer or one that costs no more/);
+  assert.match(await page("/llms.txt"), /A free single review takes its usual reviewer or a named one that costs no more than it \(free\.single_review_takes at https:\/\/x\/reviewers\)/);
+  const root = await (await app.fetch(new Request("https://x/", { headers: { accept: "application/json" } }), e, ctx)).text();
+  assert.match(root, /A free single review takes its usual reviewer or a named one that costs no more than it/);
 });
 
 // ---------- the multi-part tiers ----------
