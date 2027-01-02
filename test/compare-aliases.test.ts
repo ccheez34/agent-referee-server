@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { Gate } from "../src/gate.ts";
 import { Health, _resetHealthCaches } from "../src/health.ts";
 import { Ledger } from "../src/ledger.ts";
+import { JUDGE_ADVISORY } from "../src/judge.ts";
 import { MatchRoom } from "../src/match.ts";
 import { _clearSnapshots } from "../src/gateclient.ts";
 
@@ -92,7 +93,7 @@ t("GET /compare answers as GET /judge; the root JSON lists the compare names", a
   assert.deepEqual(Object.keys(root.body.compare_aliases).sort(), ["compare", "compare-2", "compare-3"], "a plain map of names (2.0's nit), the multi-part ones off");
   assert.match(root.body.compare_aliases_note, /receipt says judge/);
   const llms = await app.fetch(new Request("https://x/llms.txt"), e, ctx);
-  assert.match(await llms.text(), /compare, compare-2, compare-3: other names for the judge tiers/);
+  assert.match(await llms.text(), /^- judge, judge-2, judge-3: the older names of the compare tiers, the same tier, price and receipt \(the receipt says judge\)\.$/m);
 });
 
 t("a match made with a compare name is a judge match, and both names' join routes answer alike", async () => {
@@ -150,5 +151,50 @@ t("with payments on, each compare name asks the same payment as its judge name: 
     }
   } finally {
     globalThis.fetch = orig;
+  }
+});
+
+// The pages speak of evaluators that compare two positions, not of judges. "judge" stands only where it is a name that the
+// code and the receipts keep, or inside the advisory, the one sentence that each receipt signs.
+const NAMES: (string | RegExp)[] = [JUDGE_ADVISORY, "the receipt says judge", "older names judge", "judge, judge-2", "judge_wins", "judge_losses", /\bjudge-(?:[23](?:x[23])?|multi-v1|v\d+(?:-multi)?)\b/g, /pre-?judge/gi];
+const spoken = (text: string) => NAMES.reduce<string>((x, n) => x.replaceAll(n as any, "~"), text).match(/.{0,50}\bjudg.{0,50}/gi) ?? [];
+/** Every text of a JSON answer, but for the fields left out and the values that are a tier's bare name. */
+const texts = (o: any, without: string[] = []): string[] =>
+  typeof o === "string" ? (o === "judge" ? [] : [o]) : o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => (without.includes(k) ? [] : texts(v, without))) : [];
+
+test("the check of the words finds a judge in a sentence, and passes the names and the advisory", () => {
+  assert.equal(spoken("Three judges from three AI companies; majority wins.").length, 1);
+  assert.equal(spoken("compare-2 (judge-2): the Judge decides").length, 1);
+  assert.deepEqual(spoken(`judge, judge-2, judge-3, judge-3x2: the older names (the receipt says judge). ${JUDGE_ADVISORY} receipt_format judge-multi-v1, POST /prejudge`), []);
+});
+
+for (const [state, extra] of [["the multi-part tiers off", {}], ["the multi-part tiers on", { MULTI_JUDGE_ENABLED: "true" }]] as [string, Record<string, unknown>][]) {
+  t(`the public pages say evaluators and compare, not judges (${state})`, async () => {
+    const e = env(extra);
+    const get = async (path: string, accept?: string) => (await app.fetch(new Request(`https://x${path}`, accept ? { headers: { accept } } : {}), e, ctx)).text();
+    const front = (await get("/", "text/html")).replace(/<\/?code>/g, "").replace(/<[^>]*>/g, " ").replaceAll("&quot;", '"').replaceAll("&#39;", "'");
+    assert.match(front, /AI evaluator compares both agents' positions/);
+    assert.match(front, /The older names of the compare tiers are judge, judge-2\b/);
+    for (const [name, text] of [["the front page", front], ["llms.txt", await get("/llms.txt")]]) assert.deepEqual(spoken(text), [], name);
+    assert.deepEqual(texts((await call(e, "/?format=json")).body).flatMap(spoken), [], "GET /");
+    // The prompts are what the models read, and their fingerprint is in every receipt: they keep their words.
+    assert.deepEqual(texts((await call(e, "/compare")).body, ["system_prompt", "message_format"]).flatMap(spoken), [], "GET /compare");
+    const r = (await call(e, "/reviewers")).body; // the reviews' own texts use the verb: a reviewer judges the work
+    assert.deepEqual([r.opt_in_note, r.new_models_note, r.choosing_the_reviewers].flatMap(spoken), [], "GET /reviewers");
+  });
+}
+
+t("the 402 of each compare tier, by either name, says evaluators and carries the advisory", async () => {
+  const e = env({ PAYMENTS_ENABLED: "true", MULTI_JUDGE_ENABLED: "true" });
+  for (const [name, old] of [["compare", "judge"], ["compare-2", "judge-2"], ["compare-3", "judge-3"], ["compare-3x2", "judge-3x2"]]) {
+    const m = await call(e, "/matches", { tier: name, seats: ["alpha", "beta"], rules: "Pick the cheaper plan." }, { "cf-ipcountry": "US" });
+    assert.equal(m.status, 201, JSON.stringify(m.body));
+    for (const tier of [name, old]) {
+      const r = await call(e, `/join/${tier}`, { match_id: m.body.match_id, seat: "alpha" }, { "cf-ipcountry": "US" });
+      assert.equal(r.status, 402, `${tier}: ${JSON.stringify(r.body).slice(0, 200)}`);
+      const said = r.body.accepts.map((x: any) => String(x.description));
+      assert.ok(said.length && said.every((d: string) => /AI evaluators?\b/.test(d) && d.includes(JUDGE_ADVISORY)), `${tier}: ${said[0]}`);
+      assert.deepEqual(said.flatMap(spoken), [], tier);
+    }
   }
 });

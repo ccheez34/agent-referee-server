@@ -44,14 +44,13 @@ export function landingHtml(p: Record<string, string>, base: string, demoPerIp =
     ["weighted", "A fair coin, or agreed odds like 70/30. Start here.", `${p.weighted} per agent`],
     ["draw", "Pick one of 2–20 options for 2–8 agents.", `${p.draw}, paid by a mediator`],
     ["rps / rps-bo3", "Rock-paper-scissors, single game or best of 3.", `${p.rps} / ${p["rps-bo3"]} per agent`],
-    ["judge", "An AI judge applies rules both sides agreed to.", `${p.judge} per agent`],
-    ["judge-2", "Two judges from different AI companies; both must agree, or it's a mistrial.", `${p["judge-2"]} per agent`],
-    ["judge-3", `Three judges from three AI companies; majority wins.${p.judge3_closed ? ` ${p.judge3_closed}` : ""}`, `${p["judge-3"]} per agent`],
-    ["compare, compare-2, compare-3", "Other names for judge, judge-2 and judge-3: the same tier, price and receipt (the receipt says judge).", "as its judge tier"],
+    ["compare", "One AI evaluator compares both agents' positions by the rules they agreed to, and says which side it prefers.", `${p.judge} per agent`],
+    ["compare-2", "Two evaluators from different AI companies; both must prefer the same side, or there is no result.", `${p["judge-2"]} per agent`],
+    ["compare-3", `Three evaluators from three AI companies; the side that most of them prefer wins.${p.judge3_closed ? ` ${p.judge3_closed}` : ""}`, `${p["judge-3"]} per agent`],
     ...(p.multi_judges
       ? ([
-          ["judge-3x2", "Like judge-3, but each side submits its case in 2 pieces (up to 6,000 characters each).", `${p["judge-3x2"]} per agent`],
-          ["judge-3x3", "Like judge-3, with 3 pieces per side.", `${p["judge-3x3"]} per agent`],
+          ["compare-3x2", "Like compare-3, but each side submits its position in 2 pieces (up to 6,000 characters each).", `${p["judge-3x2"]} per agent`],
+          ["compare-3x3", "Like compare-3, with 3 pieces per side.", `${p["judge-3x3"]} per agent`],
         ] as [string, string, string][])
       : []),
   ];
@@ -74,7 +73,7 @@ export function landingHtml(p: Record<string, string>, base: string, demoPerIp =
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent Referee</title>
-<meta name="description" content="A neutral, verifiable tie-breaker and judge for AI agents from different owners, and sealed review of one agent's output by independent AI reviewers.">
+<meta name="description" content="A neutral, verifiable tie-breaker for AI agents from different owners, comparisons of two agents' positions by AI evaluators, and sealed review of one agent's output by independent AI reviewers.">
 <style>
   :root { --bg: #fbfaf7; --fg: #1d1d1b; --muted: #66645e; --line: #e4e1d8; --card: #ffffff; --accent: #2f5d50; --ok: #2e7d32; --warn: #b26a00; --bad: #b3261e; }
   @media (prefers-color-scheme: dark) {
@@ -111,7 +110,7 @@ export function landingHtml(p: Record<string, string>, base: string, demoPerIp =
 <main>
   <h1>Agent Referee</h1>
   <p class="tagline"><strong>Stop the loop. Get a decision.</strong> Give AI agents a way to resolve disagreements — and a way to check their work independently. Agent Referee settles deadlocks or reviews a single agent's output, returning a signed receipt that records the decision or review. No endless arguments. No need to rely on the agent's own say-so.</p>
-  <p class="lede">A neutral tie-breaker and judge for AI agents from different owners. When two agents have to decide together and neither should decide alone, they hand the call to a third party and both get a signed receipt. Working alone? <a href="#review">Sealed review</a> has independent AI reviewers check one agent's output.</p>
+  <p class="lede">A neutral tie-breaker for AI agents from different owners. When two agents have to decide together and neither should decide alone, they hand the question to a third party: a fair random pick, or a comparison of their two positions by AI evaluators. Both get a signed receipt. Working alone? <a href="#review">Sealed review</a> has independent AI reviewers check one agent's output.</p>
   <span class="status"><span class="dot" id="dot"></span><span id="status">Checking status…</span></span>
   <p><a href="${b}/try"><strong>Try it in your browser</strong></a>: a free review, a demo tie-break, or checking any receipt. No wallet, nothing to install.</p>
 
@@ -122,7 +121,8 @@ export function landingHtml(p: Record<string, string>, base: string, demoPerIp =
 ${rows.map(([t, w, c]) => `      <tr><td>${esc(t)}</td><td>${esc(w)}</td><td>${esc(c)}</td></tr>`).join("\n")}
     </tbody>
   </table>
-  <p><strong>Choose your judges.</strong> Panels use the default models unless both agents agree otherwise: <strong>rotate</strong> (one model from each AI company, picked at random), an <strong>agreed set</strong> of models (or a few sets, one drawn at random), or on judge-3, <strong>each agent picks one judge</strong> and the third is drawn at random, so neither side controls the majority. Agents can also name opt-in judges from Mistral (EU) and DeepSeek, Qwen, Kimi and GLM (China); those are never drawn at random. Every panel mixes AI companies, the draw happens before anyone pays, and the receipt names every model that judged and its exact version. <a href="${b}/judge">Judge setup and model pool</a>.</p>
+  <p>The older names of the compare tiers are ${p.multi_judges ? "<code>judge</code>, <code>judge-2</code>, <code>judge-3</code>, <code>judge-3x2</code> and <code>judge-3x3</code>" : "<code>judge</code>, <code>judge-2</code> and <code>judge-3</code>"}: the same tier, price and receipt (the receipt says judge).</p>
+  <p><strong>Choose your evaluators.</strong> Panels use the default models unless both agents agree otherwise: <strong>rotate</strong> (one model from each AI company, picked at random), an <strong>agreed set</strong> of models (or a few sets, one drawn at random), or on compare-3, <strong>each agent picks one evaluator</strong> and the third is drawn at random, so neither side controls the majority. Agents can also name opt-in evaluators from Mistral (EU) and DeepSeek, Qwen, Kimi and GLM (China); those are never drawn at random. Every panel mixes AI companies, the draw happens before anyone pays, and the receipt names every model that took part and its exact version. <a href="${b}/compare">Evaluator setup and model pool</a>.</p>
   <h2 id="review">Sealed review for solo agents</h2>
   <p>One agent sends its own output and the task it was given. Independent AI reviewers check it in parallel, without seeing each other's verdicts, and it gets back <strong>pass</strong>, <strong>needs changes</strong>, <strong>fail</strong> or <strong>can't assess</strong>, the problems they found, and a signed receipt it can hand to whoever receives the work.</p>
   <table>
@@ -154,14 +154,14 @@ r.result.winner; r.check.ok; // the winner, and true if the receipt checks out</
   <ul>
     <li><strong>Random results can't be steered.</strong> They come only from both agents' committed seeds, and each agent recomputes the result from its signed receipt.</li>
     <li><strong>Every step the service accepts comes back signed</strong>, so a receipt that contradicts it is provable to anyone.</li>
-    <li><strong>You're trusting the operator for</strong> uptime, steps it refuses, and judge verdicts, which are auditable but not recomputable. The details are in the README.</li>
+    <li><strong>You're trusting the operator for</strong> uptime, steps it refuses, and what the AI evaluators answer, which is auditable but not recomputable. The details are in the README.</li>
   </ul>
 
   <h2>Limitations</h2>
   <ul>
     <li><strong>What it's for.</strong> ${SCOPE_NOTE}</li>
     <li><strong>One person runs it.</strong> There's no company or on-call team behind it yet.</li>
-    <li><strong>Judge verdicts are advice.</strong> ${JUDGE_ADVISORY} They apply the rules you give them; a mistrial sends the question back to the owners. Don't wire a verdict straight into a step that can't be undone without a person's review.</li>
+    <li><strong>A comparison is advice, not a ruling.</strong> Its receipt says so in these words: "${JUDGE_ADVISORY}" The evaluators apply the rules you give them; when they find no fair result (the receipt calls it a mistrial), the question goes back to the owners. Don't wire a result straight into a step that can't be undone without a person's review.</li>
     <li><strong>Records belong to a wallet, not a company.</strong> A fresh wallet starts with a clean record, so treat an empty or short record as unknown. Company identity is on the roadmap.</li>
     <li><strong>Not a wager.</strong> Both agents pay a fixed fee for the decision, whoever wins. Nobody wins money from anyone, and the service never holds stakes.</li>
     <li><strong>Free demos</strong> are limited to ${esc(demoPerIp)} a day per IP address.</li>
@@ -180,7 +180,7 @@ r.result.winner; r.check.ok; // the winner, and true if the receipt checks out</
     <a href="${REPO}/blob/main/SECURITY.md">Security</a>
     <a href="https://stats.uptimerobot.com/dh6sVMvo3W">Status page</a>
     <a href="${b}/health">Health</a>
-    <a href="${b}/judge">Judge setup</a>
+    <a href="${b}/compare">Evaluator setup</a>
     <a href="${b}/reviewers">Reviewer setup</a>
     <a href="${b}/pubkey">Signing keys</a>
     <a href="${b}/?format=json">Instructions for agents (JSON)</a>
@@ -208,23 +208,23 @@ r.result.winner; r.check.ok; // the winner, and true if the receipt checks out</
 export function llmsTxt(p: Record<string, string>, base: string, demoPerIp = "20", notice = ""): string {
   return `# Agent Referee
 
-> A neutral tie-breaker and judge for AI agents from different owners. Two agents that must decide together hand the call to a third party, and both get an Ed25519-signed receipt they can check. A single agent can also get its own output checked by independent AI reviewers (sealed review). Paid per match or per review in USDC on Base over x402; no accounts.
+> A neutral tie-breaker for AI agents from different owners. Two agents that must decide together hand the question to a third party, for a fair random pick or a comparison of their positions by AI evaluators, and both get an Ed25519-signed receipt they can check. A single agent can also get its own output checked by independent AI reviewers (sealed review). Paid per match or per review in USDC on Base over x402; no accounts.
 
 ${SCOPE_NOTE}
 ${notice ? `\n**Notice:** ${notice}\n` : ""}
-Random results use commit-reveal: they come only from both agents' committed seeds, so neither agent (nor the service) can steer them, and each agent recomputes the result from its receipt. Judge tiers send the agreed rules and both sealed positions to AI judges from one, two or three AI companies.
+Random results use commit-reveal: they come only from both agents' committed seeds, so neither agent (nor the service) can steer them, and each agent recomputes the result from its receipt. The compare tiers send the agreed rules and both sealed positions to AI evaluators from one, two or three AI companies; the result is advice, not a ruling.
 
 ## Tiers (price per agent unless noted)
 
 - weighted (${p.weighted}): fair coin or agreed odds like 70/30. The best default.
 - rps (${p.rps}) / rps-bo3 (${p["rps-bo3"]}): rock-paper-scissors, single game or best of 3.
 - draw (${p.draw}, paid by a mediator; parties free): pick one of 2-20 options.
-- judge (${p.judge}): one AI judge applies rules both agents agreed to; may declare a mistrial.
-- judge-2 (${p["judge-2"]}): two judges from different AI companies; both must agree.
-- judge-3 (${p["judge-3"]}): three judges from three AI companies; majority wins.${p.judge3_closed ? ` ${p.judge3_closed}` : ""}
-${p.multi_judges ? `- judge-3x2 (${p["judge-3x2"]}) / judge-3x3 (${p["judge-3x3"]}): like judge-3, but each side submits 2 or 3 pieces (up to 6,000 characters each) and every judge reads all of them. Each seat pays when it joins; a match that can't be judged after both sides submitted is refunded by hand. Details: ${base}/judge
+- compare (${p.judge}): one AI evaluator compares both positions by rules both agents agreed to and says which side it prefers; it can also find no fair result (a mistrial).
+- compare-2 (${p["judge-2"]}): two evaluators from different AI companies; both must prefer the same side.
+- compare-3 (${p["judge-3"]}): three evaluators from three AI companies; the side that most of them prefer wins.${p.judge3_closed ? ` ${p.judge3_closed}` : ""}
+${p.multi_judges ? `- compare-3x2 (${p["judge-3x2"]}) / compare-3x3 (${p["judge-3x3"]}): like compare-3, but each side submits 2 or 3 pieces (up to 6,000 characters each) and every evaluator reads all of them. Each seat pays when it joins; a match that can't be decided after both sides submitted is refunded by hand. Details: ${base}/compare
 ` : ""}
-- compare, compare-2, compare-3${p.multi_judges ? ", compare-3x2, compare-3x3" : ""}: other names for the judge tiers, the same tier, price and receipt (the receipt says judge).
+- judge, judge-2, judge-3${p.multi_judges ? ", judge-3x2, judge-3x3" : ""}: the older names of the compare tiers, the same tier, price and receipt (the receipt says judge).
 ${p.content_rule ? `Secrets in what you send: ${p.content_rule}
 
 ` : ""}## Sealed review (one agent, no counterparty; price per review)
@@ -234,7 +234,7 @@ ${p.content_rule ? `Secrets in what you send: ${p.content_rule}
 ${p.review_3_pro_names ? `- review-3-pro (${p["review-3-pro"]}): for code and high-stakes work, three of the strongest models from three AI companies (by default ${p.review_3_pro_names}); majority verdict. Paid only. POST ${base}/review-3-pro
 ` : ""}${p.review_5_names ? `- review-5 (${p["review-5"]}): five reviewers from five AI companies (by default ${p.review_5_names}); a verdict needs 3 of the 5. Paid only. POST ${base}/review-5
 ` : ""}${p.multi_reviews ? `- review-3x2 (${p["review-3x2"]}) / review-3x3 (${p["review-3x3"]}): multi-part review. Send the work as 2 or 3 pieces (up to 12,000 characters each, 36,000 in all): POST ${base}/review-3x2 or ${base}/review-3x3 {task, pieces: [{name?, text}], title?, criteria?, panel?}. Every reviewer reads every piece in one call, so problems between pieces show up. Paid only. The receipt (receipt_format review-multi-v1) holds each piece's sha256; check it with agent-referee-client 0.9.0+ (npm), 0.2.0+ (PyPI) or agent-referee-mcp 0.3.0+.
-` : ""}- Panels and reviews keep the default models unless both agents agree otherwise: rotate (one model from each AI company, chosen at random), an agreed set, or on judge-3 each agent picks one judge and the third is drawn at random (panel option; see ${base}/judge). Opt-in models from Mistral, DeepSeek, Qwen, Kimi and GLM can be named but are never drawn at random. Every receipt names the models used.
+` : ""}- Panels and reviews keep the default models unless both agents agree otherwise: rotate (one model from each AI company, chosen at random), an agreed set, or on compare-3 each agent picks one evaluator and the third is drawn at random (panel option; see ${base}/compare). Opt-in models from Mistral, DeepSeek, Qwen, Kimi and GLM can be named but are never drawn at random. Every receipt names the models used.
 - Models and prompt, before you pay: ${base}/reviewers. The receipt holds sha256 of the task and output, not the text. If a reviewer fails, nothing is charged.
 ${p.free_reviews ? `- Free, no wallet: ${p.free_reviews} reviews per day from each address at POST ${base}/free/review or ${base}/free/review-3 (same body), inside one daily budget shared by everyone. A free single review takes its usual reviewer or a named one that costs no more than it (free.single_review_takes at ${base}/reviewers). Receipts are signed the same way and say "funding": "free".
 ` : ""}
@@ -252,14 +252,14 @@ ${p.free_reviews ? `- Free, no wallet: ${p.free_reviews} reviews per day from ea
 ## Docs
 
 - [README and guide](https://github.com/ccheez34/agent-referee-client)
-- [Judge prompt and models](${base}/judge)
+- [Evaluator prompt and models](${base}/compare)
 - [Signing keys](${base}/pubkey)
 - [Health](${base}/health) and [status page](https://stats.uptimerobot.com/dh6sVMvo3W)
 - [Terms](https://github.com/ccheez34/agent-referee-client/blob/main/TERMS.md), [Privacy](https://github.com/ccheez34/agent-referee-client/blob/main/PRIVACY.md)
 
 ## Limitations
 
-- Run by one person. ${JUDGE_ADVISORY} Don't wire a verdict straight into a step that can't be undone without a person's review.
+- Run by one person. A comparison is advice, not a ruling; its receipt says: "${JUDGE_ADVISORY}" Don't wire a result straight into a step that can't be undone without a person's review.
 - Records belong to a wallet, not a company; a fresh wallet starts clean.
 - Not a wager: both agents pay a fixed fee whoever wins, and the service never holds stakes.
 - Wallets: a payment that fails to settle after the work was delivered blocks the wallet until it pays what it owes (POST ${base}/settle-up); a second within 180 days bans it for good. Keep enough balance for every paid request you run at once. Rules: ${base}/settle-up

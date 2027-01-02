@@ -51,7 +51,7 @@ export function badgesFor(r: AgentRecord): Badge[] {
   const judgeTotal = r.judge_wins + r.judge_losses;
   const reliability = r.completed + r.forfeits ? r.completed / (r.completed + r.forfeits) : 0;
   if (judgeTotal >= 10 && r.judge_wins / judgeTotal >= 0.7)
-    out.push({ id: "sharp-judge", name: "Sharp Arguer", why: "Won 70%+ of 10 or more AI-judged rulings" });
+    out.push({ id: "sharp-judge", name: "Sharp Arguer", why: "Won 70%+ of 10 or more comparisons by AI evaluators" });
   if (r.completed >= 20 && reliability >= 0.95)
     out.push({ id: "reliable", name: "Reliable", why: "Finished 95%+ of the 20+ matches it joined without forfeiting" });
   if (r.best_win_streak >= 5) out.push({ id: "hot-streak", name: "Hot Streak", why: `Won ${r.best_win_streak} in a row` });
@@ -69,7 +69,7 @@ export function summarize(r: AgentRecord) {
     judge_win_rate: judgeTotal ? round(r.judge_wins / judgeTotal) : null,
     completion_rate: finished ? round(r.completed / finished) : null,
     badges: badgesFor(r),
-    note: "Records cover matches this wallet actually joined (it paid for a seat). Matches it agreed to but never joined aren't counted, so a short record isn't proof of reliability. Judge wins reflect arguments that won under agreed rules; wins in rps, weighted and draw tiers are luck.",
+    note: "Records cover matches this wallet actually joined (it paid for a seat). Matches it agreed to but never joined aren't counted, so a short record isn't proof of reliability. Wins in the compare tiers (judge_wins) reflect arguments that won under agreed rules; wins in rps, weighted and draw tiers are luck.",
   };
 }
 
