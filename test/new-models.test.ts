@@ -580,7 +580,8 @@ test("a free single review takes no reviewer that costs more than the usual one;
 });
 
 test("a free single review: a named reviewer that costs more is refused, in a list, a set or a pick; rotate draws without them; paid, team and review-3 don't change", async () => {
-  const free = (panel?: any, tier: any = "review", chars = 100) => reviewCommitment(tier, OPEN, panel, undefined, chars, JAN_2, { free: true });
+  // The draw is fixed on the first set, so a refusal can't depend on which set is drawn.
+  const free = (panel?: any, tier: any = "review", chars = 100) => reviewCommitment(tier, OPEN, panel, () => 0, chars, JAN_2, { free: true });
   for (const panel of [[OPUS], [[SONNET], [OPUS]], [NEON]])
     await assert.rejects(free(panel), (e: any) => /^A free single review takes no reviewer that costs more than its usual one \(claude-sonnet-5-5\), so not (claude-opus-5-5|google\/gemini-4-neon)\. GET \/reviewers/.test(e.message));
   await assert.rejects(free(["someone/else"]), (e: any) => !/free single review/.test(e.message), "a model the service doesn't know gets the usual refusal");
@@ -621,6 +622,10 @@ routeTest("a free single review, on both free routes: a reviewer that costs more
     }
   }
   assert.equal((await post(e, "/review", { ...WORK, panel: [OPUS] })).status, 200, "the paid review takes it");
+  // A model priced above Opus: the paid single review refuses it too, so the free refusal sends its caller to review-3.
+  const astra = await post(e, "/free/review", { ...WORK, panel: [ASTRA] }, { "cf-connecting-ip": "203.0.113.8" });
+  assert.match(astra.body.error, /so not openai\/gpt-6-astra\. .* takes those priced up to Opus's, and paid review-3 takes one priced above it, at its plus price\. Your free review wasn't used\.$/);
+  assert.deepEqual([astra.status, (await post(e, "/review", { ...WORK, panel: [ASTRA] })).status, (await post(e, "/review-3", { ...WORK, panel: [ASTRA, SONNET, HYDROGEN] })).status], [400, 400, 200]);
   const page = async (path: string, env: any = e) => (await app.fetch(new Request(`https://x${path}`, { headers: { accept: path === "/" ? "text/html" : "*/*" } }), env, ctx)).text();
   const { free } = JSON.parse(await page("/reviewers"));
   assert.deepEqual(free.single_review_takes, allowedModels({}).filter((m) => !DEARER_THAN_SONNET.includes(m)));

@@ -313,8 +313,11 @@ export async function reviewCommitment(
   const news = [...new Set(namedModels(panel).filter((m) => isNewModel(env, m) && !own.includes(m)))];
   if (news.length && !newModelsOpen(env) && caller.team !== true) throw new Error(newModelsNotOpen(news));
   const tooDear = freeSingle ? [...new Set(namedModels(panel).filter((m) => !freeReviewTakes(env, m, at)))] : [];
-  if (tooDear.length)
-    throw new Error(`A free single review takes no reviewer that costs more than its usual one (${reviewModels("review", env)[0]}), so not ${tooDear.join(", ")}. GET /reviewers lists the ones it takes (free.single_review_takes); the paid review (POST /review) takes the others too.`);
+  if (tooDear.length) {
+    // The paid single review doesn't take a model priced above Opus either: that one is on paid review-3, at its plus price.
+    const paid = tooDear.some((m) => isStrongerModel(m, at)) ? "the paid review (POST /review) takes those priced up to Opus's, and paid review-3 takes one priced above it, at its plus price" : "the paid review (POST /review) takes the others too";
+    throw new Error(`A free single review takes no reviewer that costs more than its usual one (${reviewModels("review", env)[0]}), so not ${tooDear.join(", ")}. GET /reviewers lists the ones it takes (free.single_review_takes); ${paid}.`);
+  }
   // And each is taken only while its price is at or under the dearest model this request could take: the pool, without
   // the light models on a long input (a model the request can't name can't be the one that covers the new model's price).
   // A team-allowance call skips the price cover (his 07:05 Nov 28: team-only until there's a better price): the
